@@ -67,7 +67,7 @@ async (page) => {
         const parsed = request.url().match(/^https?:\/\/([^/]+)(\/[^?]*)?/);
         const hostname = parsed?.[1] || '';
         const path = parsed?.[2] || '/';
-        if (!['producer-producer-api.fly.dev', 'api.producer-producer.com'].includes(hostname)) {
+        if (!['producer-producer-api.fly.dev', 'api.producer-producer.com', 'api2.producer-producer.com'].includes(hostname)) {
             return route.continue();
         }
 
@@ -128,8 +128,12 @@ async (page) => {
 
     await page.click('[data-opportunity-id="1"] .pp-card');
     await page.waitForFunction(() => document.querySelector('[data-opportunity-id="1"]')?.textContent?.includes('BOOK daily guests'));
-    const firstCardText = await page.locator('[data-opportunity-id="1"]').textContent();
-    assert(!firstCardText.includes('award-winning shows'), 'Expanded card used generic company boilerplate instead of role summary');
+    const firstCard = page.locator('[data-opportunity-id="1"]');
+    const bulletsText = await firstCard.locator('.pp-bullets').textContent();
+    assert(bulletsText.includes('BOOK daily guests'), 'Role summary missing from AT A GLANCE');
+    assert(!bulletsText.includes('award-winning shows'), 'AT A GLANCE used company boilerplate instead of role summary');
+    const descriptionText = await firstCard.locator('.pp-description').textContent();
+    assert(descriptionText.includes(jobs[0].description), 'FULL POSTING omitted the job description');
 
     await page.fill('#newsletter-email', 'notanemail');
     await page.click('#newsletter-form button[type="submit"]');

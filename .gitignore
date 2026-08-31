@@ -30,6 +30,7 @@ node_modules/
 dist/
 build/
 .cache/
+.playwright-cli/
 
 # Thumbnails
 Thumbs.db
