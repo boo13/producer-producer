@@ -69,7 +69,7 @@ async (page) => {
             const match = query.match(new RegExp(`(?:^|&)${name}=([^&]*)`));
             return match ? decodeURIComponent(match[1]) : null;
         };
-        if (!['producer-producer-api.fly.dev', 'api.producer-producer.com'].includes(hostname)) {
+        if (!['producer-producer-api.fly.dev', 'api.producer-producer.com', 'api2.producer-producer.com'].includes(hostname)) {
             return route.continue();
         }
 
@@ -88,7 +88,11 @@ async (page) => {
                 opportunities_added_7d: 3,
             });
         }
-        if (path === '/opportunities/feed') return json(jobs);
+        if (path === '/opportunities/feed') {
+            const offset = Number(queryParam('offset') || 0);
+            const limit = Number(queryParam('limit') || 50);
+            return json(jobs.slice(offset, offset + limit));
+        }
 
         if (path === '/auth/magic-link' && request.method() === 'POST') {
             const body = request.postDataJSON();
@@ -166,7 +170,9 @@ async (page) => {
                     score: jobs.find((job) => job.id === id).score,
                     opportunity: jobs.find((job) => job.id === id),
                 }));
-            return json(records);
+            const offset = Number(queryParam('offset') || 0);
+            const limit = Number(queryParam('limit') || 50);
+            return json(records.slice(offset, offset + limit));
         }
         if (/^\/users\/me\/opportunities\/\d+$/.test(path) && request.method() === 'PUT') {
             const user = requireUser(request);
@@ -302,6 +308,39 @@ async (page) => {
     await page.click('#m-account-btn');
     await page.waitForFunction(() => !localStorage.getItem('pp_auth_token'));
     await page.waitForSelector('#m-sign-in-btn:not(.is-hidden)');
+
+    const paginationUser = getUser('pagination@example.com');
+    for (const status of ['todo', 'applied']) {
+        for (let index = 1; index <= 125; index += 1) {
+            const job = {
+                ...jobs[0],
+                id: jobs.length + 1,
+                title: `${status} Producer ${index}`,
+            };
+            jobs.push(job);
+            actions.get(paginationUser.email).set(job.id, status);
+        }
+    }
+    await page.evaluate(() => localStorage.clear());
+    await page.setViewportSize({ width: 1180, height: 900 });
+    await page.reload();
+    await signIn(paginationUser.email);
+    await page.click('#status-chips [data-status="saved"]');
+    await page.waitForFunction(
+        () => document.querySelectorAll('#company-list .pp-card-wrap').length === 125,
+        null,
+        { timeout: 5000 },
+    );
+    await expectText('#company-list', 'todo Producer 125');
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.click('[data-mobile-status="true"][data-status="applied"]');
+    await page.waitForFunction(
+        () => document.querySelectorAll('#m-feed .pp-card-wrap').length === 125,
+        null,
+        { timeout: 5000 },
+    );
+    await expectText('#m-feed', 'applied Producer 125');
 
     const errors = await page.evaluate(() => window.__browserErrors || []);
     return {

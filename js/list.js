@@ -624,8 +624,17 @@
                 status_filter: statusMap[state.statusFilter],
                 limit: PAGE_SIZE,
             };
-            var results = await window.api.getUserOpportunities(params);
-            var normalized = (results || []).map(normalizeUserOpportunity).filter(Boolean);
+            var results = [];
+            for (var page = 0; page < MAX_PAGES; page += 1) {
+                var batch = await window.api.getUserOpportunities({
+                    ...params,
+                    offset: results.length,
+                });
+                if (!Array.isArray(batch) || batch.length === 0) break;
+                results.push(...batch);
+                if (batch.length < PAGE_SIZE) break;
+            }
+            var normalized = results.map(normalizeUserOpportunity).filter(Boolean);
 
             normalized.forEach(function(opp) {
                 if (opp.user_status === 'todo') state.savedIds.add(opp.id);
@@ -634,7 +643,7 @@
             saveLocalSet('savedIds');
             saveLocalSet('appliedIds');
 
-            return normalized;
+            return dedupeListings(normalized);
         }
 
         const items = [];
