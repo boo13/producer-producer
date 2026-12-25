@@ -256,6 +256,19 @@ async (page) => {
     await expectText('#digest-preferences-copy', 'subscribed to new-listing');
     const subscriber = users.get('subscriber@example.com');
     if (!subscriber.config?.digest_enabled) throw new Error('Newsletter verification did not opt in');
+    await expectText('#digest-preferences-copy', 'Waiting for the next daily check');
+    subscriber.config.last_digest_at = new Date().toISOString();
+    subscriber.config.last_digest_status = 'accepted';
+    subscriber.config.last_digest_jobs = 1;
+    await page.reload();
+    await expectText('#digest-preferences-copy', 'Email provider accepted 1 listing');
+    subscriber.config.last_digest_status = 'no_matches';
+    subscriber.config.last_digest_jobs = 0;
+    await page.reload();
+    await expectText('#digest-preferences-copy', 'No new listings met your score');
+    subscriber.config.last_digest_status = 'failed';
+    await page.reload();
+    await expectText('#digest-preferences-copy', 'Email could not be sent');
 
     await page.goto(`http://localhost:8080/unsubscribe/?token=${subscriber.config.unsubscribe_token}`);
     await page.click('#unsubscribe-btn');
@@ -268,6 +281,12 @@ async (page) => {
     await page.reload();
     await signIn('mobile@example.com', true);
     await expectText('#m-digest-btn', 'Digest off');
+    await page.click('#m-digest-btn');
+    await expectText('#m-digest-btn', 'Digest on');
+    await expectText('#m-digest-status', 'Waiting for the next daily check');
+    await page.click('#m-digest-btn');
+    await expectText('#m-digest-btn', 'Digest off');
+    await page.waitForSelector('#m-digest-status', { state: 'hidden' });
 
     const saveCard = page.locator('[data-opportunity-id="1"] .pp-card');
     const saveBox = await saveCard.boundingBox();
@@ -305,6 +324,20 @@ async (page) => {
     await expectText('#m-feed', 'Senior Producer');
     await page.click('[data-mobile-status="true"][data-status="applied"]');
     await expectText('#m-feed', 'Video Producer');
+    await page.click('#m-account-btn');
+    await page.waitForFunction(() => !localStorage.getItem('pp_auth_token'));
+    await page.waitForSelector('#m-sign-in-btn:not(.is-hidden)');
+
+    await page.goto('http://localhost:8080/#digest');
+    await page.waitForSelector('#auth-digest-opt-in');
+    if (await page.isChecked('#auth-digest-opt-in')) throw new Error('Email opt-in must start unchecked');
+    await page.check('#auth-digest-opt-in');
+    await page.fill('#auth-email', 'mobile-subscriber@example.com');
+    await page.click('#auth-form button[type="submit"]');
+    await page.fill('#auth-otp-input', '123456');
+    await page.click('#auth-otp-submit');
+    await expectText('#m-digest-btn', 'Digest on');
+    await expectText('#m-digest-status', 'Waiting for the next daily check');
     await page.click('#m-account-btn');
     await page.waitForFunction(() => !localStorage.getItem('pp_auth_token'));
     await page.waitForSelector('#m-sign-in-btn:not(.is-hidden)');
