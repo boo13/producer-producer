@@ -1305,17 +1305,47 @@
         getMobileDigestBtn()?.addEventListener('click', toggleDigestPreference);
     }
 
+    function digestOutcome(config) {
+        const last = new Date(config.last_digest_at);
+        if (!config.last_digest_at || !Number.isFinite(last.getTime())) {
+            return 'Waiting for the next daily check.';
+        }
+        const date = last.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+        switch (config.last_digest_status) {
+            case 'accepted': {
+                const jobs = config.last_digest_jobs;
+                const count = jobs === 1 ? '1 listing' : jobs + ' listings';
+                return 'Email provider accepted ' + count + ' on ' + date + '.';
+            }
+            case 'no_matches':
+                return 'No new listings met your score on ' + date + '.';
+            case 'failed':
+                return 'Email could not be sent on ' + date + '.';
+            case 'preview_only':
+                return 'Email delivery was unavailable on ' + date + '.';
+            default:
+                return 'Waiting for the next daily check.';
+        }
+    }
+
     function renderDigestPreference() {
         if (!state.userConfig) return;
 
         var enabled = Boolean(state.userConfig.digest_enabled);
         var mobileDigestBtn = getMobileDigestBtn();
+        const outcome = enabled ? digestOutcome(state.userConfig) : '';
+        const threshold = state.userConfig.digest_threshold ?? 60;
+        const mobileStatus = $id('m-digest-status');
+        if (mobileStatus) {
+            mobileStatus.textContent = outcome;
+            mobileStatus.classList.toggle('is-hidden', !enabled);
+        }
         els.digestPreferences?.classList.remove('is-hidden');
         mobileDigestBtn?.classList.remove('is-hidden');
 
         if (els.digestPreferencesCopy) {
             els.digestPreferencesCopy.textContent = enabled
-                ? 'You’re subscribed to new-listing emails.'
+                ? 'You’re subscribed to new-listing emails. Minimum score ' + threshold + '. ' + outcome
                 : 'You’re signed in, but not subscribed to email updates.';
         }
         if (els.digestPreferencesToggle) {
@@ -1324,12 +1354,14 @@
         }
         if (mobileDigestBtn) {
             mobileDigestBtn.textContent = enabled ? 'Digest on' : 'Digest off';
+            mobileDigestBtn.setAttribute('aria-label', enabled ? 'Unsubscribe from daily email' : 'Subscribe to daily email');
             mobileDigestBtn.disabled = false;
         }
     }
 
     async function loadDigestPreference() {
         var mobileDigestBtn = getMobileDigestBtn();
+        $id('m-digest-status')?.classList.add('is-hidden');
         if (!isAuthenticated()) {
             state.userConfig = null;
             els.digestPreferences?.classList.add('is-hidden');
@@ -1349,7 +1381,9 @@
         }
 
         try {
-            state.userConfig = await window.api.getUserConfig();
+            const config = await window.api.getUserConfig();
+            if (!isAuthenticated() || config.user_id !== window.api.getCurrentUser()?.id) return;
+            state.userConfig = config;
             renderDigestPreference();
         } catch {
             if (els.digestPreferencesCopy) {
@@ -1439,6 +1473,11 @@
             state.userConfig = null;
             els.digestPreferences?.classList.add('is-hidden');
             getMobileDigestBtn()?.classList.add('is-hidden');
+            $id('m-digest-status')?.classList.add('is-hidden');
+            if (els.digestPreferencesStatus) {
+                els.digestPreferencesStatus.textContent = '';
+                els.digestPreferencesStatus.classList.add('is-hidden');
+            }
         }
 
         updateStatusVisibility();
@@ -1454,6 +1493,7 @@
     function openAuthDialog() {
         var dialog = document.getElementById('auth-dialog');
         if (!dialog) return;
+        $id('auth-digest-opt-in').checked = false;
         dialog.classList.remove('is-hidden');
         document.getElementById('auth-email')?.focus();
     }
@@ -1539,7 +1579,7 @@
             if (submitBtn) submitBtn.disabled = true;
 
             try {
-                await window.api.requestMagicLink(email);
+                await window.api.requestMagicLink(email, null, $id('auth-digest-opt-in').checked);
                 state.pendingAuthEmail = email;
                 state.pendingAuthContext = 'signin';
                 status.textContent = 'Check your inbox for the 6-digit sign-in code.';
@@ -1816,6 +1856,17 @@
         handleAuthChanged(e.detail || {});
     });
 
+    function showDigestSettings() {
+        if (location.hash !== '#digest') return;
+        if (state.isMobile) {
+            if (!isAuthenticated()) openAuthDialog();
+            else getMobileDigestBtn()?.focus();
+        } else {
+            $id('digest')?.scrollIntoView({ block: 'start' });
+        }
+    }
+
+    window.addEventListener('hashchange', showDigestSettings);
     document.addEventListener('DOMContentLoaded', function() {
         loadLocalSets();
         renderMobileFilters();
@@ -1831,6 +1882,7 @@
         if (window.authFunctions) {
             window.authFunctions.updateAuthUI();
         }
+        showDigestSettings();
         if (isAuthenticated()) {
             syncLocalStatusToServer();
         }

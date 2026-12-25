@@ -532,6 +532,17 @@ input {
     max-width: none;
 }
 
+.auth-digest-option {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.9rem;
+    font-size: 0.85rem;
+    line-height: 1.4;
+    color: var(--ink-body);
+    cursor: pointer;
+}
+
 .preferences-page {
     min-height: 100vh;
     margin: 0;
@@ -1484,6 +1495,14 @@ input {
   letter-spacing: 0.08em;
   text-transform: uppercase;
   cursor: pointer;
+}
+
+.m-digest-status {
+  margin: 0;
+  padding: 0 16px 8px;
+  color: var(--ink-mute);
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .m-digest-btn:disabled {

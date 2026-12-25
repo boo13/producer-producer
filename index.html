@@ -27,7 +27,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=JetBrains+Mono:wght@400;500;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/list.css?v=20260702-2">
+    <link rel="stylesheet" href="css/list.css?v=20261225-1">
 </head>
 
 <body>
@@ -80,7 +80,7 @@
 
     <main class="listings-page">
 
-        <section class="site-intro">
+        <section class="site-intro" id="digest">
             <h1 class="intro-brand">A simple Job Board<br>for Media Producers.</h1>
             <span class="intro-rule"></span>
             <p class="intro-tagline">Every listing scored. Only the best ones shown.</p>
@@ -106,7 +106,7 @@
 
             <div class="digest-preferences is-hidden" id="digest-preferences">
                 <p class="newsletter-label">Daily digest</p>
-                <p class="digest-preferences-copy" id="digest-preferences-copy">Loading your email preference…</p>
+                <p class="digest-preferences-copy" id="digest-preferences-copy" aria-live="polite">Loading your email preference…</p>
                 <button type="button" class="digest-preferences-toggle" id="digest-preferences-toggle" disabled>Update preference</button>
                 <p class="newsletter-status is-hidden" id="digest-preferences-status"></p>
             </div>
@@ -200,7 +200,7 @@
             <button type="button" class="auth-dialog-close" id="auth-dialog-close" aria-label="Close sign in">×</button>
             <p class="auth-dialog-kicker">Account access</p>
             <h2 class="auth-dialog-title" id="auth-dialog-title">Sign in to save and track jobs.</h2>
-            <p class="auth-dialog-copy">We’ll email a 6-digit code for account access. Daily digest signup remains in the newsletter section.</p>
+            <p class="auth-dialog-copy">We’ll email a 6-digit code for account access.</p>
 
             <form class="auth-form" id="auth-form" novalidate>
                 <label class="auth-label" for="auth-email">Email address</label>
@@ -208,6 +208,10 @@
                     <input type="email" class="newsletter-email" id="auth-email" placeholder="your@email.com" autocomplete="email" required>
                     <button type="submit" class="newsletter-submit">Send code</button>
                 </div>
+                <label class="auth-digest-option">
+                    <input type="checkbox" id="auth-digest-opt-in">
+                    Email me a daily digest when new listings match.
+                </label>
                 <p class="newsletter-status is-hidden" id="auth-status"></p>
             </form>
 
@@ -224,7 +228,7 @@
 
     <script src="js/api.js?v=20260702-3"></script>
     <script src="js/auth.js?v=20260408"></script>
-    <script src="js/list.js?v=20260831-1"></script>
+    <script src="js/list.js?v=20261225-1"></script>
     <script>
         (function () {
             document.addEventListener('keydown', function (e) {
@@ -247,6 +251,7 @@
           <button type="button" class="m-avatar paper-dark is-hidden" id="m-account-btn" aria-label="Sign out"></button>
         </div>
       </div>
+      <p class="m-digest-status paper-bg is-hidden" id="m-digest-status" role="status"></p>
       <div class="m-callsheet-row paper-bg">
         <span class="m-callsheet-label">Call Sheet</span>
         <span class="m-callsheet-rule"></span>
