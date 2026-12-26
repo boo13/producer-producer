@@ -889,7 +889,13 @@ async (page) => {
             pay_scope: 'Currency not stated',
             description: 'This is a remote position based in Toronto or Montreal. Candidates must be willing to travel for work.' },
         { ...base, id: 53, title: 'Supervising Producer', city: 'Los Angeles', state: 'CA',
-            description: 'This is a hybrid role based in Los Angeles, CA. The position may require more than four days per week in the office, as well as occasional weekend work.' });
+            description: 'This is a hybrid role based in Los Angeles, CA. The position may require more than four days per week in the office, as well as occasional weekend work.' },
+        { ...base, id: 54, title: 'Temporary Video Producer', salary_raw: '$92.86 - $92.86 USD',
+            description: 'Base Salary Range: $92.86—$92.86 USD' },
+        { ...base, id: 55, title: 'Temporary Producer', salary_raw: '$55 - $65 USD',
+            description: 'Base Salary Range: $55—$65 USD' },
+        { ...base, id: 56, title: 'Temporary Editor', salary_raw: '$40 - $50 USD',
+            description: 'The hourly range is $40–$50 USD.' });
     await page.goto('http://localhost:8080/');
     await card(43).waitFor();
     check(await card(43).locator('.pp-data-loc').textContent() === 'Remote (OR) · Los Angeles, CA' &&
@@ -906,6 +912,12 @@ async (page) => {
         !(await card(51).locator('.pp-work-summary').count()), 'The pay qualification or optional work arrangement was misstated');
     check(await card(52).locator('.pp-data-loc').textContent() === 'Remote · Toronto or Montreal' &&
         (await card(52).locator('.pp-data-sal').textContent()).includes('Currency not stated'), 'Remote restrictions or currency missing');
+    check(await card(54).locator('.pp-data-sal').textContent() === '$92.86 USD · Pay period not stated' &&
+        await card(55).locator('.pp-data-sal').textContent() === '$55–$65 USD · Pay period not stated',
+        'An unspecified rate was annualized, repeated or assigned a made-up pay period');
+    check(await card(56).locator('.pp-data-sal').textContent() === '$40 - $50 USD per hour' &&
+        await search('hourly') === '56', 'The employer’s hourly rate or hourly search was lost');
+    await search('');
     await card(49).locator('.pp-card-toggle').click();
     check((await card(49).locator('.pp-work').textContent()).includes('up to 20%') &&
         !(await card(49).locator('.pp-work').textContent()).includes('___'), 'Travel requirement or office label was garbled');
