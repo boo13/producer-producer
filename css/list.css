@@ -1315,21 +1315,24 @@ input {
     cursor: default;
 }
 
-.pp-match {
+.pp-match,
+.pp-full-description {
     font-size: 0.88rem;
     line-height: 1.5;
     margin: 0.85rem 0 0;
     color: var(--ink-body);
 }
 
-.pp-match summary {
+.pp-match summary,
+.pp-full-description summary {
     padding: 0.4rem 0;
     cursor: pointer;
     font-weight: 700;
     color: var(--ink);
 }
 
-.pp-match summary:focus-visible {
+.pp-match summary:focus-visible,
+.pp-full-description summary:focus-visible {
     outline: 3px solid var(--accent);
     outline-offset: 2px;
 }
