@@ -711,6 +711,11 @@
         return { shift: null, hours: '' };
     }
 
+    function onSiteRequirement(line) {
+        return /\b(?:on[- ]?site|in[- ]office) (?:work model|work arrangement|position|role|schedule)\b|\b(?:work arrangement|workplace)\s*:\s*on[- ]?site\b/i.test(line)
+            && !/\b(?:no|not|optional|may|can|occasionally|flexible|hybrid|remote)\b/i.test(line);
+    }
+
     function postingNotes(opp) {
         if (postingNotesCache.has(opp)) return postingNotesCache.get(opp);
         const lines = postingLines(opp).filter(line => line.length >= 15 && line.length <= 320);
@@ -745,9 +750,13 @@
             && /\b(?:weekends?|nights?|overnights?|holidays?)\b/i.test(line));
         addWork(shift || days || weekends, true);
         addWork(schedule, true);
-        if (!schedule) addWork(lines.find(line =>
-            /\b(?:work in[- ]office|work on[- ]site|(?:hybrid|on[- ]site|in[- ]office) (?:position|schedule)|requires in[- ]office|in[- ]office presence|in[- ]office expectations)\b/i.test(line)
+        const onsite = !opp.is_remote && lines.find(onSiteRequirement);
+        if (!schedule) addWork(onsite || lines.find(line =>
+            /\b(?:work in[- ]office|work on[- ]site|hybrid (?:position|schedule)|requires in[- ]office|in[- ]office presence|in[- ]office expectations)\b/i.test(line)
             && !/\b(?:no regular|no in[- ]office|remote and based)\b/i.test(line)));
+        addWork(lines.find(line =>
+            /\b(?:travel frequently|frequent travel|travel on short notice|travel regularly)\b/i.test(line)
+            && !/\b(?:no|not|without|optional|rarely)\b/i.test(line)), true);
         addWork(term);
         addWork(lines.find(line =>
             /\b(?:must|requires?|required|expected|willingness|may include|may be required)\b/i.test(line)
@@ -758,7 +767,7 @@
         const deadline = lines.find(line => /\b(?:application deadline|apply by)\b/i.test(line));
         const fallback = lines.find(line => /\b(?:portfolio of (?:3d|your work)|(?:submit|provide) (?:a |your )?(?:resume|résumé|cv))\b/i.test(line));
         const apply = [...new Set([deadline, ...requested, fallback].filter(Boolean))].slice(0, 2);
-        const notes = { workplace, apply, lines, schedule, duration, hours, term, shift };
+        const notes = { workplace, apply, lines, schedule, duration, hours, term, shift, onsite };
         postingNotesCache.set(opp, notes);
         return notes;
     }
@@ -823,6 +832,26 @@
         }
 
         return roleExcerpts(opp);
+    }
+
+    function keyQualification(opp) {
+        const { lines, workplace, apply } = postingNotes(opp);
+        return lines.find(line => {
+            if (line.length > 175 || workplace.includes(line) || apply.includes(line) || employerIntro.test(line) ||
+                /\b(?:preferred|optional|a plus|nice to have|not required|not necessary)\b/i.test(line)) return false;
+            const license = /\bdriver['’]?s licen[cs]e\b/i.test(line)
+                && /\b(?:valid|must|require[ds]?|mandatory)\b/i.test(line);
+            const portfolio = /\b(?:must (?:have|submit|provide|include|share) (?:a |an |your )?(?:\w+ ){0,2}portfolio|strong portfolio demonstrating)\b/i.test(line);
+            return license || portfolio;
+        });
+    }
+
+    function cardHighlights(opp) {
+        const bullets = getBullets(opp);
+        const requirement = keyQualification(opp);
+        if (!requirement || bullets.some(line => line.includes(requirement) || requirement.includes(line))) return bullets;
+        // Use the last existing highlight for a qualification a reader could otherwise miss.
+        return [...bullets.slice(0, -1), requirement];
     }
 
     function normalizeMediaCategory(value) {
@@ -1407,8 +1436,8 @@
         const expected = isExpectedPlace(opp, city || '');
         appendDataCell(dataGrid, 'pp-data-loc', location || 'Location not listed');
         dataGrid.lastElementChild.classList.toggle('detail-only', !location || expected);
-        const { hours, duration, workplace, shift, term } = postingNotes(opp);
-        const office = expected && !hours ? officeSummary(opp) || (city !== location ? 'Hybrid' : '') : '';
+        const { hours, duration, workplace, shift, term, onsite } = postingNotes(opp);
+        const office = expected && !hours ? officeSummary(opp) || (city !== location ? 'Hybrid' : onsite ? 'On-site' : '') : '';
         const arrangement = [duration, hours || office].filter(Boolean).join(' · ');
         if (arrangement) {
             const inDetails = (!duration || workplace.includes(term)) && (!hours || workplace.includes(shift));
@@ -1509,7 +1538,7 @@
     function appendRoleDetails(opp, body, mode) {
         appendPostingNotes(opp, body);
         appendMatchReasons(opp, body);
-        var bullets = getBullets(opp);
+        var bullets = cardHighlights(opp);
         if (bullets.length) {
             var bulletsLabel = document.createElement('div');
             bulletsLabel.className = 'pp-section-lbl';
@@ -1526,16 +1555,21 @@
             body.appendChild(ul);
         }
 
-        if (mode === 'feed') {
-            var descriptionLabel = document.createElement('div');
-            descriptionLabel.className = 'pp-section-lbl';
-            descriptionLabel.textContent = 'JOB DESCRIPTION';
-            body.appendChild(descriptionLabel);
-
+        if (mode === 'feed' && (opp.description_cleaned || opp.description || opp.sentence_classifications?.length)) {
             var description = document.createElement('div');
             description.className = 'pp-description';
             renderDescription(opp, description);
-            body.appendChild(description);
+            if (bullets.length || postingNotes(opp).workplace.length || postingNotes(opp).apply.length) {
+                const details = document.createElement('details');
+                details.className = 'pp-full-description';
+                const summary = document.createElement('summary');
+                summary.textContent = 'Full description';
+                details.appendChild(summary);
+                details.appendChild(description);
+                body.appendChild(details);
+            } else {
+                body.appendChild(description);
+            }
         }
 
         if (mode === 'swipe') {
@@ -1584,8 +1618,7 @@
         const hybrid = /\bhybrid(?:[- ]permitted| (?:role|position|schedule|work model|work arrangement|workplace|work culture|work environment)| \d\s*(?:x|days?))\b|#li-hybrid\b/i;
         const excluded = /\b(?:no|not a|not eligible for)\s+(?:remote (?:or|and) )?hybrid\b|\bhybrid\b.{0,38}\b(?:not offered|not available|not permitted|not an option)\b/i;
         if (!excluded.test(text) && (/\bhybrid\b/.test(location) || hybrid.test(text))) conditions.push('hybrid');
-        if (/\b(?:on[- ]?site|in[- ]office) (?:work arrangement|position|role|schedule)\b/i.test(text)
-            || /\b(?:work arrangement|workplace)\s*:\s*on[- ]?site\b/i.test(text)) conditions.push('onsite');
+        if (postingNotes(opp).onsite) conditions.push('onsite');
         return conditions;
     }
 
@@ -2802,7 +2835,9 @@
         overlayOpener = opener;
 
         const sal = cardPay(opp);
-        const loc = getLocation(opp);
+        const place = getLocation(opp);
+        const city = place?.replace(/ · Hybrid$/, '');
+        const loc = isExpectedPlace(opp, city || '') ? (place !== city ? 'Hybrid' : '') : place;
 
         content.innerHTML = '';
 
@@ -2865,16 +2900,15 @@
 
         appendPostingNotes(opp, body);
         appendMatchReasons(opp, body);
-        const bullets = getBullets(opp);
-        if (bullets.length) {
-            const ul = document.createElement('ul');
-            ul.className = 'pp-bullets';
-            bullets.forEach(function(item) {
-                const li = document.createElement('li');
-                li.textContent = item;
-                ul.appendChild(li);
-            });
-            body.appendChild(ul);
+        const requirement = keyQualification(opp);
+        if (requirement) {
+            const note = document.createElement('div');
+            note.className = 'pp-qualification pp-apply-tip';
+            appendDataCell(note, 'pp-section-lbl', 'Qualifications');
+            const text = document.createElement('p');
+            text.textContent = requirement;
+            note.appendChild(text);
+            body.appendChild(note);
         }
 
         const textEl = document.createElement('div');
