@@ -49,9 +49,14 @@
     var overlayOpener = null;
     const descriptionCache = new WeakMap();
     const searchCache = new WeakMap();
+    const categoryCache = new WeakMap();
     var listingLoadGeneration = 0;
     var locationLoadGeneration = 0;
     var loadingLocations = false;
+    const guestHistory = new Map();
+    var guestHistoryGeneration = 0;
+    var loadingGuestHistory = false;
+    var guestHistoryIncomplete = false;
     var undoTimer = null;
     var pendingUndo = null;
 
@@ -105,6 +110,7 @@
         if (account === activeAccount) return false;
         closeOverlay();
         activeAccount = account;
+        resetGuestHistory();
         statusRevision++;
         statusWrites.clear();
         hideUndoToast();
@@ -113,7 +119,9 @@
             if (account !== null) return;
             try {
                 var raw = localStorage.getItem('pp_guest_' + key);
-                if (raw) JSON.parse(raw).forEach(function(id) { state[key].add(id); });
+                if (raw) JSON.parse(raw).forEach(function(id) {
+                    if (Number.isSafeInteger(id) && id > 0) state[key].add(id);
+                });
             } catch(e) {}
         });
         return true;
@@ -357,9 +365,16 @@
         });
     }
 
+    function listingTimestamp(value) {
+        if (typeof value !== 'string') return NaN;
+        // The API stores timestamps in UTC. Older responses can omit the zone.
+        const hasNoZone = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(value);
+        return Date.parse(hasNoZone ? value + 'Z' : value);
+    }
+
     function fmtDate(value) {
         if (!value) return 'Date unknown';
-        const date = new Date(value);
+        const date = new Date(listingTimestamp(value));
         if (Number.isNaN(date.getTime())) return 'Date unknown';
         return date.toLocaleDateString('en-US', {
             month: 'short',
@@ -370,14 +385,14 @@
     }
 
     function listingDate(opp) {
-        if (opp.posted_date && !Number.isNaN(Date.parse(opp.posted_date))) return 'Posted ' + fmtDate(opp.posted_date);
-        if (opp.first_seen && !Number.isNaN(Date.parse(opp.first_seen))) return 'Added ' + fmtDate(opp.first_seen);
+        if (Number.isFinite(listingTimestamp(opp.posted_date))) return 'Posted ' + fmtDate(opp.posted_date);
+        if (Number.isFinite(listingTimestamp(opp.first_seen))) return 'Added ' + fmtDate(opp.first_seen);
         return 'Date unknown';
     }
 
     function updateDate(opp) {
-        const updated = Date.parse(opp.source_updated_at);
-        const posted = Date.parse(opp.posted_date);
+        const updated = listingTimestamp(opp.source_updated_at);
+        const posted = listingTimestamp(opp.posted_date);
         if (!Number.isFinite(updated) || updated > Date.now()) return '';
         if (Number.isFinite(posted) && updated - posted < 86400000) return '';
         return 'Updated ' + fmtDate(opp.source_updated_at);
@@ -477,7 +492,7 @@
     function jobAge(opp) {
         const ref = opp.first_seen;
         if (!ref) return null;
-        const timestamp = new Date(ref).getTime();
+        const timestamp = listingTimestamp(ref);
         if (Number.isNaN(timestamp)) return null;
         return Math.max(0, Math.floor((Date.now() - timestamp) / 86400000));
     }
@@ -504,6 +519,7 @@
         if (/^new york$/i.test(region)) region = 'NY';
         if (region.toLowerCase() === city.toLowerCase()) region = '';
         const raw = String(opp.location_raw || '').trim();
+        if (raw.includes(';')) return raw.split(';').map(item => item.trim()).filter(Boolean).join(' · ');
         let place = [city, region].filter(Boolean).join(', ') || raw;
         const work = opp.is_remote ? 'Remote' : /\bhybrid\b/i.test(raw) ? 'Hybrid' : '';
         if (work && !place.toLowerCase().includes(work.toLowerCase())) {
@@ -518,7 +534,7 @@
     }
 
     const employerIntro = /\b(?:our mission|equal opportunity|all qualified applicants|award-winning (?:company|shows)|global leader|benefits package|we are proud|we are committed|our company|company overview|our values|we believe|we offer|we strive|who we are|accommodations|job applicants|privacy policy|terms of use|discrimination|diversity and inclusion|whatever your role|work with talented teams|in every role|opportunity to make an impact|we are an employer|we are a team)\b/i;
-    const roleVerb = /^(?:produce|plan|develop|write|edit|create|pitch|book|manage|coordinate|lead|oversee|direct|shoot|research|report|work with|partner with|collaborate|deliver|support|build|identify|monitor|record|design|supervise|schedule|prepare|capture|conduct|commission|review|maintain|own|guide|drive|execute|translate|shape|tell|craft|run|source|mentor|ensure)\b/i;
+    const roleVerb = /^(?:produce|plan|develop|write|edit|create|pitch|book|manage|coordinate|lead|oversee|direct|shoot|film|research|report|work with|partner with|collaborate|deliver|support|build|identify|monitor|record|design|supervise|schedule|prepare|capture|conduct|commission|review|maintain|own|guide|drive|execute|translate|shape|tell|craft|run|source|mentor|ensure)\b/i;
     const roleContext = /\b(?:you(?:'ll|’ll| will| must| are)|responsible for|this (?:role|position)|the (?:producer|editor|director|candidate)|as (?:a|an|the) [^,]{1,60},|seeking (?:a|an)|looking for (?:a|an)|[0-9]+\+? years? of (?:relevant |professional )?experience|experience (?:in|with|producing|editing|managing))\b/i;
 
     function roleExcerpts(opp) {
@@ -574,6 +590,7 @@
         if (cat === 'all') return true;
         if (cat === 'producer') return /\bproducers?\b/i.test(opp.title || '');
         var structuredCategory = categoryFromStructuredFields(opp);
+        if (structuredCategory === 'other') return false;
         var map = {
             news: ['news', 'editorial'],
             podcast: ['podcast'],
@@ -582,21 +599,24 @@
         };
         var categories = map[cat] || [];
 
-        if (structuredCategory) {
-            return categories.includes(structuredCategory);
-        }
+        if (structuredCategory && categories.includes(structuredCategory)) return true;
 
         var text = ((opp.title || '') + ' ' + (opp.department || '')).toLowerCase();
         if (cat === 'news' && /\b(?:dateline|60 minutes|meet the press|nightly news|today show)\b/.test(text)) return true;
         if (cat === 'news' && /\b(?:crash|field|segment|show) producer\b/.test(text) && /\btoday\b/.test(text)) return true;
         if (cat === 'news' && /\b(?:cbs news|nbc news|abc news|bbc news|cnn)\b/i.test(opp.company_name || '')) return true;
-        var fallback = {
-            news: ['news', 'journalist', 'reporter', 'assignment editor', 'anchor', 'broadcast'],
-            podcast: ['podcast', 'audio producer', 'radio producer'],
-            video: ['video', 'film', 'television', 'showrunner', 'cinematographer', 'director of photography'],
-            social: ['social', 'tiktok', 'instagram', 'short-form', 'audience editor'],
+        const fallback = {
+            news: /\b(?:news|newsroom|journalis[mt]|report(?:er|ing)|assignment editor|anchor|broadcast|investigative reporting)\b/i,
+            podcast: /\b(?:podcasts?|podcasting|vodcasts?|audio producer|radio producer)\b/i,
+            video: /\b(?:videos?|videography|videographer|film(?:ing)?|television|showrunner|cinematographer|director of photography|vodcasts?|camera(?:s| operator)?|shoot(?:ing)? interviews?)\b/i,
+            social: /\b(?:social|tiktok|instagram|short-form|audience editor)\b/i,
         };
-        return (fallback[cat] || []).some(function(kw) { return text.includes(kw); });
+        if (fallback[cat]?.test(text)) return true;
+        if (/\b(?:it|technical|technology|end user) support\b/i.test(text)) return false;
+        // Use the role-specific highlights, avoiding boilerplate about the
+        // employer's other brands, benefits and social channels.
+        if (!categoryCache.has(opp)) categoryCache.set(opp, getBullets(opp).join(' '));
+        return Boolean(fallback[cat]?.test(categoryCache.get(opp)));
     }
 
     function renderDescription(opportunity, container) {
@@ -778,9 +798,55 @@
     }
 
     function availableListings() {
-        if (!state.extraJobs || (state.statusFilter === 'all' && state.locationScope === 'local')) return state.listings;
-        if (state.statusFilter !== 'all' && isAuthenticated()) return state.listings;
-        return dedupeListings([...state.listings, ...state.extraJobs]);
+        if (state.statusFilter === 'all') {
+            if (!state.extraJobs || state.locationScope === 'local') return state.listings;
+            return dedupeListings([...state.listings, ...state.extraJobs]);
+        }
+        if (isAuthenticated()) return state.listings;
+        return dedupeListings([...state.listings, ...(state.extraJobs || []), ...guestHistory.values()]);
+    }
+
+    function resetGuestHistory() {
+        guestHistoryGeneration++;
+        loadingGuestHistory = false;
+        guestHistoryIncomplete = false;
+        guestHistory.clear();
+    }
+
+    async function loadGuestHistory() {
+        const generation = ++guestHistoryGeneration;
+        loadingGuestHistory = guestHistoryIncomplete = false;
+        if (activeAccount !== null || state.statusFilter === 'all') return;
+        const local = new Set(availableListings().map(opp => opp.id));
+        const tracked = state.statusFilter === 'saved' ? state.savedIds : state.appliedIds;
+        const missing = [...tracked].filter(id => !local.has(id));
+        if (!missing.length) return;
+        loadingGuestHistory = true;
+        // Look up only this device's missing listings. Limit concurrent requests
+        // and ignore results from a previous tab or account.
+        async function fetchNext() {
+            while (generation === guestHistoryGeneration && missing.length) {
+                const id = missing.shift();
+                try {
+                    const job = await window.api.getOpportunity(id);
+                    if (generation !== guestHistoryGeneration) return;
+                    if (job?.id === id) guestHistory.set(id, job);
+                    else guestHistoryIncomplete = true;
+                } catch (error) {
+                    if (generation !== guestHistoryGeneration) return;
+                    if (error.status === 404) {
+                        guestHistory.set(id, { id, title: 'Listing unavailable', is_active: false, unavailable: true });
+                    } else {
+                        guestHistoryIncomplete = true;
+                    }
+                }
+            }
+        }
+        await Promise.all(Array.from({ length: Math.min(3, missing.length) }, fetchNext));
+        if (generation !== guestHistoryGeneration || activeAccount !== null) return;
+        loadingGuestHistory = false;
+        if (guestHistoryIncomplete) showError('Some tracked jobs could not load. Refresh to try again.');
+        renderListings();
     }
 
     async function loadExtraJobs() {
@@ -814,7 +880,7 @@
                 if (nonAnnualRate.test(opp.salary_raw) || otherCurrency.test(opp.salary_raw)) return -1;
                 return opp.salary_max || opp.salary_min || -1;
             }
-            return Date.parse(state.sort === 'posted' ? opp.posted_date : opp.first_seen) || 0;
+            return listingTimestamp(state.sort === 'posted' ? opp.posted_date : opp.first_seen) || 0;
         };
         return listings.sort((a, b) => value(b) - value(a));
     }
@@ -1014,7 +1080,7 @@
         coRow.appendChild(coTag);
         const status = document.createElement('span');
         status.className = 'pp-card-status';
-        if (opp.is_active === false) status.textContent = 'Closed';
+        if (opp.is_active === false) status.textContent = opp.unavailable ? 'Unavailable' : 'Closed';
         coRow.appendChild(status);
         const updated = updateDate(opp);
         if (updated) appendDataCell(coRow, 'pp-co-tag', updated);
@@ -1049,7 +1115,9 @@
             body.appendChild(dept);
         }
         if (opp.is_active === false) {
-            appendDataCell(body, 'pp-closed-note', 'This opening has closed. Your history is still available.');
+            appendDataCell(body, 'pp-closed-note', opp.unavailable
+                ? 'This posting is no longer available. You can remove it from your list.'
+                : 'This opening has closed. Your history is still available.');
         }
 
         function renderDetails() {
@@ -1189,6 +1257,10 @@
         var status = state.statusFilter;
         var authed = isAuthenticated();
 
+        if (status !== 'all' && loadingGuestHistory) return { title: 'Loading tracked jobs…', body: '' };
+        if (status !== 'all' && guestHistoryIncomplete) {
+            return { title: 'Some tracked jobs could not load.', body: 'Refresh to try again.' };
+        }
         if (status === 'all' && state.locationScope !== 'local' && loadingLocations) {
             return { title: 'Loading more jobs…', body: '' };
         }
@@ -1228,6 +1300,7 @@
     function renderListings() {
         var filtered = getFilteredListings();
         updateResultsCaption(filtered.length);
+        if (!state.isMobile) renderVisibleCounts(filtered);
 
         if (state.isMobile) {
             clearListingList();
@@ -1284,44 +1357,70 @@
     function updateResultsCaption(count) {
         const status = state.statusFilter;
         const label = status === 'all' ? 'jobs' : status;
-        const total = availableListings().filter(opp => {
-            if (status === 'all') return !state.passedIds.has(opp.id) && opp.is_active !== false;
-            return state[status === 'saved' ? 'savedIds' : 'appliedIds'].has(opp.id);
-        }).length;
+        const total = status === 'all'
+            ? availableListings().filter(opp => !state.passedIds.has(opp.id) && opp.is_active !== false).length
+            : state[status === 'saved' ? 'savedIds' : 'appliedIds'].size;
         const caption = count === total ? fmtInteger(count) : fmtInteger(count) + ' of ' + fmtInteger(total);
         const score = status === 'all' && state.minScore ? ` · Score ${state.minScore}+` : '';
         const locations = status !== 'all' || state.locationScope === 'local' ? '' :
             loadingLocations ? ' · Loading more jobs…' : state.locationScope === 'remote' ? ' · Remote only' :
             state.extraJobs?.length === 0 ? ' · No additional matches today' : ' · All locations';
         if (els.resultsCaption) {
-            els.resultsCaption.textContent = caption + ' ' + (count === 1 && label === 'jobs' ? 'job' : label) + score + locations;
+            els.resultsCaption.textContent = loadingGuestHistory ? 'Loading tracked jobs…' :
+                caption + ' ' + (count === 1 && label === 'jobs' ? 'job' : label) + score + locations;
         }
         if ($id('m-results-caption')) {
-            $id('m-results-caption').textContent = status === 'all' && state.locationScope !== 'local' && loadingLocations
+            $id('m-results-caption').textContent = loadingGuestHistory || (status === 'all' && state.locationScope !== 'local' && loadingLocations)
                 ? 'Loading…' : caption + ' ' + label;
         }
+    }
+
+    function renderVisibleCounts(listings) {
+        const employers = new Set(listings.map(job => job.company_name?.trim()).filter(Boolean));
+        const paid = listings.filter(job => Boolean(job.salary_min || job.salary_max || job.salary_raw?.trim()));
+        const recent = listings.filter(job => {
+            const age = jobAge(job);
+            return age !== null && age < 7;
+        });
+        if (els.summaryTotal) els.summaryTotal.textContent = fmtInteger(listings.length);
+        if (els.summaryCompanies) els.summaryCompanies.textContent = fmtInteger(employers.size);
+        if (els.summaryNew) els.summaryNew.textContent = fmtInteger(paid.length);
+        if (els.summary7d) els.summary7d.textContent = fmtInteger(recent.length);
+        $id('featured-companies')?.classList.toggle('is-hidden', state.statusFilter !== 'all');
     }
 
     function renderFeaturedCompanies() {
         if (!els.companyTrack) return;
 
-        const counts = {};
+        const counts = new Map();
         state.listings.forEach(function(opp) {
             const name = (opp.company_name || '').trim();
-            if (!name) return;
-            counts[name] = (counts[name] || 0) + 1;
+            if (!name || opp.is_active === false) return;
+            counts.set(name, (counts.get(name) || 0) + 1);
         });
 
-        const sorted = Object.entries(counts)
+        const sorted = [...counts]
             .sort((a, b) => b[1] - a[1])
-            .slice(0, 8);
+            .slice(0, 6);
 
         if (sorted.length === 0) {
-            els.companyTrack.innerHTML = '<span class="company-placeholder">New listings daily.</span>';
+            els.companyTrack.textContent = 'No companies to show right now.';
             return;
         }
 
-        els.companyTrack.textContent = sorted.map(function(item) { return item[0]; }).join(', ');
+        els.companyTrack.replaceChildren();
+        for (const [name] of sorted) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'company-shortcut';
+            button.textContent = name;
+            button.addEventListener('click', () => {
+                state.search = name;
+                applyBrowseFilters();
+                $id('desktop-browse')?.querySelector('.listing-search')?.focus();
+            });
+            els.companyTrack.appendChild(button);
+        }
     }
 
     async function loadListings() {
@@ -1331,6 +1430,7 @@
         }
 
         var generation = ++listingLoadGeneration;
+        resetGuestHistory();
         setLoading(true);
         clearError();
 
@@ -1344,10 +1444,11 @@
                 loadingLocations = false;
                 if (state.locationScope !== 'local') loadExtraJobs();
             }
+            if (state.statusFilter !== 'all' && !isAuthenticated()) loadGuestHistory();
             renderListings();
             if (state.statusFilter === 'all') renderFeaturedCompanies();
             if (els.lastUpdated) {
-                els.lastUpdated.textContent = `Updated ${fmtDateTime(new Date())}`;
+                els.lastUpdated.textContent = `Checked ${fmtDateTime(new Date())}`;
             }
         } catch (error) {
             if (generation !== listingLoadGeneration) return;
@@ -1372,6 +1473,8 @@
         if (!STATUS_FILTERS.some(function(item) { return item.key === status; }) || status === state.statusFilter) return;
         if (isAuthenticated()) state.listings = [];
         state.statusFilter = status;
+        if (guestHistoryIncomplete) clearError();
+        if (!isAuthenticated()) loadGuestHistory();
         syncFilterControls();
         renderListings();
         if (isAuthenticated()) {
@@ -2118,25 +2221,6 @@
         overlayOpener = null;
     }
 
-    async function fetchPublicCounters() {
-        try {
-            const data = await window.api.getPublicStats();
-            if (els.summary7d && data.opportunities_added_7d != null) {
-                els.summary7d.textContent = fmtInteger(data.opportunities_added_7d);
-            }
-            if (els.summaryTotal && data.active_opportunities != null) {
-                els.summaryTotal.textContent = fmtInteger(data.active_opportunities);
-            }
-            if (els.summaryCompanies && data.active_companies != null) {
-                els.summaryCompanies.textContent = fmtInteger(data.active_companies);
-            }
-            if (els.summaryNew && data.opportunities_added_24h != null) {
-                els.summaryNew.textContent = fmtInteger(data.opportunities_added_24h);
-            }
-        } catch {
-        }
-    }
-
     document.addEventListener('pp:auth-changed', function(e) {
         handleAuthChanged(e.detail || {});
     });
@@ -2181,7 +2265,6 @@
             refreshAccountStatuses();
         }
         loadListings();
-        if (!state.isMobile) fetchPublicCounters();
     });
 
     var mq = window.matchMedia('(max-width: 767px)');
@@ -2190,7 +2273,6 @@
         state.isMobile = e.matches;
         if (!state.isMobile) {
             closeOverlay();
-            if (els.summaryTotal?.textContent === '—') fetchPublicCounters();
         }
         renderListings();
     });

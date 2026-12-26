@@ -27,7 +27,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=JetBrains+Mono:wght@400;500;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/list.css?v=20261226-3">
+    <link rel="stylesheet" href="css/list.css?v=20261226-4">
 </head>
 
 <body>
@@ -81,10 +81,10 @@
     <main class="listings-page">
 
         <section class="site-intro" id="digest">
-            <h1 class="intro-brand">A simple Job Board<br>for Media Producers.</h1>
-            <span class="intro-rule"></span>
-            <p class="intro-tagline">Explore media jobs added in the last 21 days.</p>
-            <p class="intro-body">Browse openings by role, company or location. Match scores reflect the work, pay and other details employers share. Open a listing to see the original posting.</p>
+            <div class="intro-summary">
+                <h1 class="intro-brand">Jobs for media producers.</h1>
+                <p class="intro-body">Explore jobs added in the last 21 days. Open a role to see why it matches and visit the employer’s posting.</p>
+            </div>
 
             <form class="newsletter-form" id="newsletter-form" novalidate>
                 <p class="newsletter-label">Get new listings by email</p>
@@ -113,29 +113,29 @@
         </section>
 
         <section class="featured-companies" id="featured-companies">
-            <h2 class="section-label">Hiring now at</h2>
+            <h2 class="section-label">Browse by company</h2>
             <div class="company-track" id="company-track">
                 <!-- Populated by JS -->
                 <span class="company-placeholder">Loading companies...</span>
             </div>
         </section>
 
-        <section class="summary-stats">
+        <section class="summary-stats" aria-label="Jobs shown">
             <div class="stat-item">
                 <span class="stat-value" id="summary-total">—</span>
-                <span class="stat-label">Listings Parsed</span>
+                <span class="stat-label">Jobs shown</span>
             </div>
             <div class="stat-item">
                 <span class="stat-value" id="summary-companies">—</span>
-                <span class="stat-label">Companies</span>
+                <span class="stat-label">Employers</span>
             </div>
             <div class="stat-item">
                 <span class="stat-value" id="summary-new">—</span>
-                <span class="stat-label">Parsed today</span>
+                <span class="stat-label">Pay listed</span>
             </div>
             <div class="stat-item">
                 <span class="stat-value" id="summary-7d">—</span>
-                <span class="stat-label">Parsed (7d)</span>
+                <span class="stat-label">Added in 7 days</span>
             </div>
         </section>
 
@@ -237,9 +237,9 @@
         </section>
     </dialog>
 
-    <script src="js/api.js?v=20261226-2"></script>
+    <script src="js/api.js?v=20261226-4"></script>
     <script src="js/auth.js?v=20260408"></script>
-    <script src="js/list.js?v=20261226-3"></script>
+    <script src="js/list.js?v=20261226-4"></script>
     <script>
         (function () {
             document.addEventListener('keydown', function (e) {

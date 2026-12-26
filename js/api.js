@@ -327,7 +327,9 @@ class APIClient {
                 const data = await this.parseResponseBody(response);
 
                 if (!response.ok) {
-                    throw new Error(this.buildHttpErrorMessage(response, data));
+                    const error = new Error(this.buildHttpErrorMessage(response, data));
+                    error.status = response.status;
+                    throw error;
                 }
 
                 return data;
