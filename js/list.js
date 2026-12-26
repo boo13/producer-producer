@@ -51,6 +51,7 @@
     var overlayOpener = null;
     const descriptionCache = new WeakMap();
     const searchCache = new WeakMap();
+    const postingNotesCache = new WeakMap();
     const categoryCache = new WeakMap();
     var listingLoadGeneration = 0;
     var locationLoadGeneration = 0;
@@ -268,8 +269,11 @@
         if (!url) return null;
         try {
             var parsed = new URL(String(url));
-            if (!parsed.username && !parsed.password &&
-                (parsed.protocol === 'http:' || parsed.protocol === 'https:')) return parsed.href;
+            if (parsed.username || parsed.password || !['http:', 'https:'].includes(parsed.protocol)) return null;
+            if (parsed.protocol === 'http:' && ['boards.greenhouse.io', 'job-boards.greenhouse.io'].includes(parsed.hostname)) {
+                parsed.protocol = 'https:';
+            }
+            return parsed.href;
         } catch (e) {}
         return null;
     }
@@ -404,6 +408,17 @@
 
     const nonAnnualRate = /\b(?:hourly|daily|weekly|monthly|per\s+(?:hour|day|week|month|shift|project))\b|\/\s*(?:hr|hour|day|wk|week|mo|month)\b/i;
     const otherCurrency = /\b(?:CAD|EUR|GBP|AUD|INR|JPY|MXN)\b|[£€¥]|(?:CA|C|AU)\$/i;
+
+    function listedPay(opp) {
+        const raw = String(opp.salary_raw || '').trim();
+        // Older saved jobs can have a numeric pay block without its heading.
+        // Only restore a unit explicitly stated in the employer's description.
+        if (/^\$\s*\d{1,3}(?:\.\d{1,2})?\s*[-–—]\s*\$?\d{1,3}(?:\.\d{1,2})?(?:\s+USD)?$/i.test(raw)
+            && /\bhourly (?:(?:pay |salary )?range|rate of base pay)\b/i.test(listingDescription(opp))) {
+            return raw + ' per hour';
+        }
+        return raw;
+    }
 
     function formatSalary(min, max, salaryRaw) {
         const formatAmount = (amount) => {
@@ -541,13 +556,71 @@
     const roleVerb = /^(?:produce|plan|develop|write|edit|create|pitch|book|manage|coordinate|lead|oversee|direct|shoot|film|research|report|work with|partner with|collaborate|deliver|support|build|identify|monitor|record|design|supervise|schedule|prepare|capture|conduct|commission|review|maintain|own|guide|drive|execute|translate|shape|tell|craft|run|source|mentor|ensure)\b/i;
     const roleContext = /\b(?:you(?:'ll|’ll| will| must| are)|responsible for|this (?:role|position)|the (?:producer|editor|director|candidate)|as (?:a|an|the) [^,]{1,60},|seeking (?:a|an)|looking for (?:a|an)|[0-9]+\+? years? of (?:relevant |professional )?experience|experience (?:in|with|producing|editing|managing))\b/i;
 
+    function postingLines(opp) {
+        return listingDescription(opp).split(/\n+|[•●▪]+|(?<=[.!?])\s+(?=[A-Z])/)
+            .map(line => line.replace(/^[\s*–-]+/, '').replace(/[\s*]+$/, '').replace(/\s+/g, ' ').trim());
+    }
+
+    function postingNotes(opp) {
+        if (postingNotesCache.has(opp)) return postingNotesCache.get(opp);
+        const lines = postingLines(opp).filter(line => line.length >= 15 && line.length <= 320);
+        const workplace = [];
+        const addWork = (line) => {
+            if (line && workplace.length < 2 && !workplace.includes(line)) workplace.push(line);
+        };
+        // Keep employers' qualifications and exceptions intact. A remote role
+        // can require local contacts, travel or a specific home base.
+        if (opp.is_remote) {
+            addWork(lines.find(line => /\b(?:must|should|need to|are required to) (?:be |live |reside |have |work )?(?:deeply rooted|based in|in |within |near |local to|ties to|connections to)\b/i.test(line)));
+            addWork(lines.find(line => /\b(?:remote and based in|remote position based in|in-person meetings|in person meetings|must reside in|must live in)\b/i.test(line)));
+            addWork(lines.find(line => /\b(?:must be eligible|must be authorized|must have authorization) to work in\b/i.test(line)));
+        }
+        const schedule = lines.find(line =>
+            /\b(?:office|attendance|on[- ]site)\b/i.test(line) &&
+            /\b(?:[1-5]|one|two|three|four|five)\s+days?\s+(?:a|each|per)\s+week\b|\b(?:monday|tuesday|wednesday|thursday|friday) (?:through|to|and) (?:tuesday|wednesday|thursday|friday)\b|\bhybrid [1-5]x a week\b/i.test(line))
+            || lines.find(line => /\b\d{1,2}\s*(?:-|–|to)\s*\d{1,2}\s+hours? (?:per|a|each) week\b/i.test(line));
+        addWork(schedule || lines.find(line =>
+            /\b(?:work in[- ]office|work on[- ]site|(?:hybrid|on[- ]site|in[- ]office) (?:position|schedule)|requires in[- ]office|in[- ]office presence|in[- ]office expectations)\b/i.test(line)
+            && !/\b(?:no regular|no in[- ]office|remote and based)\b/i.test(line)));
+        addWork(lines.find(line =>
+            /\b(?:must|requires?|required|expected|willingness|may include|may be required)\b/i.test(line)
+            && /\b(?:nights? and weekends?|weekend coverage|working weekends?|evening or weekend work|weekends? as needed|in-person meetings|travel to .{1,55}required)\b/i.test(line)));
+        const materials = /\b(?:cover letters?|work samples?|demo reels?|writing samples?|portfolio of your work|links to (?:a |your )?portfolio)\b/i;
+        const requested = lines.filter(line => materials.test(line)
+            && /\b(?:submit|provide|include|attach|send|applicants?|applications?|please|your)\b/i.test(line));
+        const deadline = lines.find(line => /\b(?:application deadline|apply by)\b/i.test(line));
+        const fallback = lines.find(line => /\b(?:portfolio of (?:3d|your work)|(?:submit|provide) (?:a |your )?(?:resume|résumé|cv))\b/i.test(line));
+        const apply = [...new Set([deadline, ...requested, fallback].filter(Boolean))].slice(0, 2);
+        const notes = { workplace, apply, lines };
+        postingNotesCache.set(opp, notes);
+        return notes;
+    }
+
+    function appendPostingNotes(opp, body) {
+        const { workplace, apply } = postingNotes(opp);
+        for (const [name, title, lines] of [
+            ['pp-work', 'Location and schedule', workplace],
+            ['pp-apply-tip', 'Application details', apply],
+        ]) {
+            if (!lines.length) continue;
+            const note = document.createElement('div');
+            note.className = name;
+            appendDataCell(note, 'pp-section-lbl', title);
+            for (const line of lines) {
+                const p = document.createElement('p');
+                p.textContent = line;
+                note.appendChild(p);
+            }
+            body.appendChild(note);
+        }
+    }
+
     function roleExcerpts(opp) {
-        const text = listingDescription(opp);
-        const candidates = text.split(/\n+|[•●▪]+|(?<=[.!?])\s+(?=[A-Z])/);
+        const { workplace, apply, lines } = postingNotes(opp);
         const highlights = [];
-        for (const item of candidates) {
-            const line = item.replace(/^[\s*–-]+/, '').replace(/[\s*]+$/, '').replace(/\s+/g, ' ').trim();
+        for (const line of lines) {
             if (line.length < 24 || line.length > 245 || employerIntro.test(line)) continue;
+            if (apply.includes(line) || workplace.includes(line) || /\$\s*\d|\b(?:salary range|pay range|base pay|compensation package)\b/i.test(line)) continue;
             if (!roleVerb.test(line) && !roleContext.test(line)) continue;
             if (!highlights.includes(line)) highlights.push(line);
             if (highlights.length === 3) break;
@@ -899,7 +972,8 @@
         const value = (opp) => {
             if (state.sort === 'score') return opp.score ?? -1;
             if (state.sort === 'pay') {
-                if (nonAnnualRate.test(opp.salary_raw) || otherCurrency.test(opp.salary_raw)) return -1;
+                const raw = listedPay(opp);
+                if (nonAnnualRate.test(raw) || otherCurrency.test(raw)) return -1;
                 return opp.salary_max || opp.salary_min || -1;
             }
             return listingTimestamp(state.sort === 'posted' ? opp.posted_date : opp.first_seen) || 0;
@@ -1115,7 +1189,7 @@
         var dataGrid = document.createElement('div');
         dataGrid.className = 'pp-data-grid';
 
-        var sal = formatSalary(opp.salary_min, opp.salary_max, opp.salary_raw);
+        var sal = formatSalary(opp.salary_min, opp.salary_max, listedPay(opp));
         appendDataCell(dataGrid, 'pp-data-lbl', 'PAY');
         appendDataCell(dataGrid, 'pp-data-sal', sal);
         appendDataCell(dataGrid, 'pp-data-lbl', 'LOCATION');
@@ -1197,6 +1271,7 @@
     }
 
     function appendRoleDetails(opp, body, mode) {
+        appendPostingNotes(opp, body);
         if (mode === 'feed') appendMatchReasons(opp, body);
         var bullets = getBullets(opp);
         if (bullets.length) {
@@ -1248,8 +1323,51 @@
         parent.appendChild(span);
     }
 
+    function searchText(value) {
+        return String(value || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+            .replace(/[’']/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+            .replace(/\b(part|full) time\b/g, '$1time').replace(/\bon site\b/g, 'onsite')
+            .replace(/\b(producer|editor|journalist|videographer|photographer|sample)s\b/g, '$1');
+    }
+
+    function searchFields(opp) {
+        if (searchCache.has(opp)) return searchCache.get(opp);
+        const title = searchText(opp.title);
+        const company = searchText(opp.company_name);
+        const location = searchText([getLocation(opp), opp.location_raw].join(' '));
+        const placeAlias = /\bnew york(?: city)?\b/.test(location) ? 'nyc' : '';
+        const employerAlias = /^(?:the )?new york times$/.test(company) ? 'nyt' : company === 'nbcuniversal' ? 'nbc' : '';
+        const raw = listedPay(opp);
+        const pay = /\b(?:hourly|per hour)\b|\/\s*(?:hr|hour)\b/i.test(raw) ? 'hourly' : '';
+        const metadata = [title, company, employerAlias, location, placeAlias, searchText(opp.department), pay].join(' ');
+        const body = searchText([opp.requirements, listingDescription(opp)].join(' '));
+        const fields = { title, company, metadata, body };
+        searchCache.set(opp, fields);
+        return fields;
+    }
+
+    function searchRank(opp, query, terms) {
+        if (!query) return 1;
+        const { title, company, metadata, body } = searchFields(opp);
+        const contains = (text, word) => (' ' + text + ' ').includes(' ' + word + ' ');
+        // Interviewing someone remotely does not make the opening remote.
+        if (terms.includes('remote') && !opp.is_remote && !contains(body, query)) return 0;
+        if (query === 'remote') return opp.is_remote ? 1 : 0;
+        if (contains(title, query)) return 6;
+        if (contains(company, query)) return 5;
+        if (terms.every(term => contains(title, term))) return 4;
+        const missing = terms.filter(term => !contains(metadata, term));
+        if (!missing.length) return 3;
+        if (contains(body, query)) return 2;
+        // Combine a skill with a company, role or location. Avoid matching
+        // unrelated words scattered through a long employer description.
+        return missing.length === 1 && contains(body, missing[0]) ? 1 : 0;
+    }
+
     function getFilteredListings() {
-        const terms = state.search.toLowerCase().split(/\s+/).filter(Boolean);
+        const query = searchText(state.search);
+        const terms = [...new Set(query.split(' ').filter(Boolean))];
+        const ranks = new Map();
         const matches = availableListings().filter(function(opp) {
             if (state.statusFilter === 'all' && (state.passedIds.has(opp.id) || opp.is_active === false)) return false;
             if (state.statusFilter === 'all' && state.locationScope === 'remote' && opp.is_remote !== true) return false;
@@ -1257,16 +1375,13 @@
             if (state.statusFilter === 'applied' && !state.appliedIds.has(opp.id)) return false;
             if (state.statusFilter === 'all' && state.minScore && Math.round(opp.score ?? -1) < state.minScore) return false;
             if (!matchesCategory(opp, state.category)) return false;
-            if (!terms.length) return true;
-            if (!searchCache.has(opp)) {
-                const searchable = [
-                    opp.title, opp.company_name, opp.department, getLocation(opp), opp.location_raw,
-                    opp.requirements, listingDescription(opp),
-                ].join(' ').toLowerCase();
-                searchCache.set(opp, searchable);
-            }
-            return terms.every(term => searchCache.get(opp).includes(term));
+            const rank = searchRank(opp, query, terms);
+            if (rank) ranks.set(opp, rank);
+            return rank > 0;
         });
+        if (query && state.sort === 'recommended') {
+            return matches.sort((a, b) => ranks.get(b) - ranks.get(a));
+        }
         return sortListings(matches);
     }
 
@@ -2175,7 +2290,7 @@
         overlayOpener = opener;
 
         const hot = isHot(opp);
-        const sal = formatSalary(opp.salary_min, opp.salary_max, opp.salary_raw);
+        const sal = formatSalary(opp.salary_min, opp.salary_max, listedPay(opp));
         const loc = getLocation(opp);
 
         content.innerHTML = '';
@@ -2235,6 +2350,7 @@
             body.appendChild(applied);
         }
 
+        appendPostingNotes(opp, body);
         appendMatchReasons(opp, body);
         const bullets = getBullets(opp);
         if (bullets.length) {
