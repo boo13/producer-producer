@@ -838,6 +838,7 @@ input {
 }
 
 .browse-controls :focus-visible,
+.listing-updates:focus-visible,
 .m-filter-pill:focus-visible,
 .pp-card :focus-visible,
 .m-overlay :focus-visible,
@@ -1140,11 +1141,35 @@ input {
     cursor: pointer;
 }
 
-#location-help {
+#location-help,
+#updates-help {
     margin: 0.55rem 0 0;
     font-size: 0.78rem;
     line-height: 1.45;
     color: var(--ink-body);
+}
+
+.rail-section .listing-updates {
+    width: 100%;
+    margin-top: 0.85rem;
+    padding: 0.5rem;
+    min-height: 40px;
+    border: 1px solid var(--rule);
+    background: var(--card);
+    color: var(--ink);
+    font: 600 0.85rem var(--font-sans);
+    cursor: pointer;
+}
+
+.rail-section .listing-updates.is-active {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: var(--paper);
+}
+
+.listing-updates:disabled {
+    opacity: 0.65;
+    cursor: default;
 }
 
 .pp-match {
@@ -2230,6 +2255,22 @@ input {
         gap: 4px;
     }
 
+    .m-filter-views {
+        display: grid;
+        grid-template-columns: 1fr 0.87fr 1fr 1.27fr 1.2fr;
+    }
+
+    .m-filter-views > * {
+        min-width: 0;
+        padding-inline: 3px;
+        letter-spacing: 0;
+        font-size: 11px;
+    }
+
+    .m-filter-views .m-filter-pill--status {
+        font-size: 10px;
+    }
+
     .m-filter-categories .m-filter-pill {
         padding-left: 4px;
         padding-right: 4px;
@@ -2266,6 +2307,16 @@ input {
     }
 
     .last-updated {
+        display: none;
+    }
+}
+
+@media (max-width: 389px) {
+    .m-filter-views {
+        grid-template-columns: 1fr 0.95fr 1fr 1.39fr 0.8fr;
+    }
+
+    .m-filter-views .listing-updates span {
         display: none;
     }
 }
