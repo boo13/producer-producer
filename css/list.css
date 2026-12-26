@@ -851,10 +851,11 @@ input {
 .filter-label {
     display: block;
     font-family: var(--font-mono);
-    font-size: 0.55rem;
+    font-size: 0.68rem;
+    font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.14em;
-    color: var(--ink-faint);
+    color: var(--ink-body);
     margin-bottom: 0.75rem;
 }
 
@@ -914,7 +915,7 @@ input {
 .chip {
     border: 1px solid var(--rule);
     background: transparent;
-    color: var(--ink-mute);
+    color: var(--ink-body);
     border-radius: 2px;
     padding: 0.35rem 0.75rem;
     font-size: 0.7rem;
@@ -1012,6 +1013,16 @@ input {
     color: var(--accent);
 }
 
+.pp-score::after {
+    content: "Match";
+    display: block;
+    text-transform: uppercase;
+    font: 700 0.58rem var(--font-mono);
+    letter-spacing: 0.08em;
+    color: var(--ink-body);
+    margin-top: 0.15rem;
+}
+
 .pp-card {
     border: 1px solid var(--rule);
     border-radius: 2px;
@@ -1098,15 +1109,51 @@ input {
     color: var(--save);
 }
 
-.pp-extra-location {
-    color: var(--accent);
-    font-weight: 700;
+.location-select {
+    width: 100%;
+    padding: 0.45rem 0.55rem;
+    font: 500 0.88rem var(--font-sans);
+    border: 1px solid var(--rule);
+    color: var(--ink);
+    background: var(--card);
+    min-height: 40px;
+    cursor: pointer;
 }
 
-.location-toggle.chip {
-    width: 100%;
-    white-space: normal;
+#location-help {
+    margin: 0.55rem 0 0;
+    font-size: 0.78rem;
     line-height: 1.45;
+    color: var(--ink-body);
+}
+
+.pp-match {
+    font-size: 0.88rem;
+    line-height: 1.5;
+    margin: 0.85rem 0 0;
+    color: var(--ink-body);
+}
+
+.pp-match summary {
+    padding: 0.4rem 0;
+    cursor: pointer;
+    font-weight: 700;
+    color: var(--ink);
+}
+
+.pp-match summary:focus-visible {
+    outline: 3px solid var(--accent);
+    outline-offset: 2px;
+}
+
+.pp-match ul {
+    padding-left: 1.25rem;
+    margin: 0.4rem 0 0.75rem;
+}
+
+.pp-match li {
+    margin-bottom: 0.3rem;
+    overflow-wrap: anywhere;
 }
 
 .is-closed .pp-card-status,
@@ -1668,28 +1715,20 @@ input {
   flex-shrink: 0;
 }
 
-.m-location-toggle {
-  color: var(--ink);
-  font-size: 11px;
-  border: 1px solid var(--rule);
-  background: transparent;
-  padding: 5px 7px;
-  min-height: 30px;
-  white-space: nowrap;
-  cursor: pointer;
+.m-location-select {
+  width: auto;
+  min-width: 0;
+  font-size: 12px;
+  padding: 4px;
+  min-height: 34px;
 }
 
-.m-location-toggle.is-active {
-  color: var(--paper);
-  background: var(--ink);
-}
-
-.location-toggle:disabled {
+.location-select:disabled {
   cursor: default;
   opacity: 0.52;
 }
 
-.location-toggle:focus-visible {
+.location-select:focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
 }
@@ -2161,9 +2200,9 @@ input {
         letter-spacing: 0.06em;
     }
 
-    .m-location-toggle {
-        padding: 5px;
-        font-size: 10px;
+    .m-location-select {
+        padding: 3px;
+        font-size: 11px;
     }
 
     .m-callsheet-counts {
