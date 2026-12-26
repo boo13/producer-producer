@@ -712,6 +712,8 @@
         return { term, duration };
     }
 
+    const workDays = /\b(?:sun(?:day)?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?)\s*(?:[-–—]|to|through)\s*(?:sun(?:day)?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?)\b/i;
+
     function workShift(lines) {
         for (const line of lines) {
             if (!/\b(?:schedule|work|shift|hours|sunday|saturday|monday|tuesday|wednesday|thursday|friday)\b/i.test(line)
@@ -778,8 +780,9 @@
             || lines.find(line => /\b\d{1,2}\s*(?:-|–|to)\s*\d{1,2}\s+hours? (?:per|a|each) week\b/i.test(line));
         const { term, duration } = workTerm(lines);
         const { shift, hours } = workShift(lines);
-        const days = lines.find(line => /\b(?:schedule|shift|work)\b/i.test(line)
-            && /\b(?:sun(?:day)?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?)\s*(?:[-–—]|to|through)\s*(?:sun(?:day)?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?)\b/i.test(line));
+        const days = lines.find(line => /\b(?:schedule|shift|work|role|position)\b/i.test(line)
+            && !/\b(?:deadline|apply|applications?|interviews?|broadcasts? at|airs? at)\b/i.test(line)
+            && workDays.test(line));
         const weekends = lines.find(line =>
             line !== shift && line !== days && /\b(?:work(?:ing)?|schedule|shifts?|hours?|overtime|coverage)\b/i.test(line)
             && /\b(?:must|may|can include|expected|require[ds]?|willing(?:ness)?|ability to|able to|flexibility|regular weekend)\b/i.test(line)
@@ -1737,7 +1740,25 @@
         return String(value || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
             .replace(/[’']/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
             .replace(/\b(part|full) time\b/g, '$1time').replace(/\bon site\b/g, 'onsite')
-            .replace(/\b(producer|editor|journalist|videographer|photographer|sample)s\b/g, '$1');
+            .replace(/\b(producer|editor|director|journalist|videographer|photographer|sample|weekend|night|evening)s\b/g, '$1');
+    }
+
+    function shiftConditions(opp, title) {
+        // A reference to weekend news, a nighttime broadcast or a list of
+        // benefits doesn't establish the applicant's working hours.
+        const lines = postingNotes(opp).lines.filter(line =>
+            /\b(?:shifts?|schedul(?:e|ing)|hours?|work(?:ing)?|availability|flexibility|willing(?:ness)?|on[- ]site)\b/i.test(line)
+            || /\b(?:coverage|role|position)\b/i.test(line) && (workDays.test(line)
+                || /\b(?:must|may include|expected|required|responsib(?:le|ility)|regularly|willing(?:ness)?)\b/i.test(line)));
+        const schedules = lines.filter(line => !/\b(?:no|not required|optional|benefits?|paid holidays?|time off|deadline|interviews?|broadcasts? at|airs? at)\b/i.test(line));
+        const text = [title, ...schedules].join(' ')
+            .replace(/\b(?:weekend|night|evening) (?:broadcast|newscast|show|program|news)\b/gi, '');
+        const conditions = [];
+        if (/\b(?:weekends?|saturdays?|sundays?)\b/i.test(text)
+            || schedules.some(line => /\b(?:sat|sun)\b/i.test(line.match(workDays)?.[0] || ''))) conditions.push('weekend');
+        if (/\b(?:nights?|overnights?)\b/i.test(text)) conditions.push('night');
+        if (/\bevenings?\b/i.test(text)) conditions.push('evening');
+        return conditions;
     }
 
     function jobConditions(opp, title, location) {
@@ -1755,11 +1776,11 @@
             );
             if (title.split(' ').includes(keyword) || explicit.test(text)) conditions.push(keyword);
         }
-        const hybrid = /\bhybrid(?:[- ]permitted| (?:role|position|schedule|work model|work arrangement|workplace|work culture|work environment)| \d\s*(?:x|days?))\b|#li-hybrid\b/i;
+        const hybrid = /\bhybrid(?:[- ]permitted| (?:role|position|schedule|work model|work arrangement|workplace)| \d\s*(?:x|days?))\b|#li-hybrid\b/i;
         const excluded = /\b(?:no|not a|not eligible for)\s+(?:remote (?:or|and) )?hybrid\b|\bhybrid\b.{0,38}\b(?:not offered|not available|not permitted|not an option)\b/i;
         if (!excluded.test(text) && (/\bhybrid\b/.test(location) || hybrid.test(text) || postingNotes(opp).remoteDay)) conditions.push('hybrid');
         if (postingNotes(opp).onsite) conditions.push('onsite');
-        return conditions;
+        return conditions.concat(shiftConditions(opp, title));
     }
 
     function searchFields(opp) {
@@ -1767,12 +1788,15 @@
         const title = searchText(opp.title);
         const company = searchText(opp.company_name);
         const location = searchText([getLocation(opp), opp.location_raw].join(' '));
-        const placeAlias = /\b(?:nyc|new york(?: city)?)\b/.test(location) ? 'nyc' : '';
+        const offices = locationChoices(opp.location_raw || '');
+        const city = getLocation(opp).replace(/ · (?:Hybrid|Remote)$/i, '');
+        const placeAlias = [city, ...offices].some(place => cityKey(place) === 'new york') ? 'nyc' : '';
         const employerAlias = /^(?:the )?new york times$/.test(company) ? 'nyt' : company === 'nbcuniversal' ? 'nbc' : '';
         const raw = listedPay(opp);
         const pay = /\b(?:hourly|per hour)\b|\/\s*(?:hr|hour)\b/i.test(raw) ? 'hourly' : '';
         const conditions = jobConditions(opp, title, location);
-        const metadata = [title, company, employerAlias, location, placeAlias, searchText(opp.department), pay, ...conditions].join(' ');
+        if (pay) conditions.push(pay);
+        const metadata = [title, company, employerAlias, location, placeAlias, searchText(opp.department), ...conditions].join(' ');
         const body = searchText([opp.requirements, listingDescription(opp)].join(' '));
         const fields = { title, company, metadata, body, placeAlias, conditions };
         searchCache.set(opp, fields);
@@ -1815,18 +1839,63 @@
         return applicant ? 4 : skill ? 3 : 1;
     }
 
-    function searchRank(opp, query, terms) {
-        if (!query) return 1;
+    function searchIntent(value) {
+        // Resolve employer names before looking for a city. A query for the
+        // New York Post should never match a job that says "post a video".
+        let text = searchText(value);
+        const publisher = text.match(/\b(?:the )?(?:(?:new york|ny) (?:post|times)|washington post|cbs news)\b(?! production\b)/);
+        let company = '';
+        if (publisher) {
+            company = publisher[0].replace(/^the /, '').replace(/^ny /, 'new york ');
+            text = text.replace(publisher[0], ' ');
+        }
+        const city = /\b(?:nyc|new york(?: city)?)\b/.test(text);
+        if (city) text = text.replace(/\b(?:nyc|new york(?: city)?)\b/g, ' ');
+        const qualifiers = ['parttime', 'fulltime', 'hybrid', 'onsite', 'hourly', 'weekend', 'night', 'evening'];
+        const words = text.trim().split(/\s+/).filter(Boolean);
+        const conditions = words.filter(term => qualifiers.includes(term));
+        const hasQualifier = city || company || conditions.length;
+        const rest = words.filter(term => !conditions.includes(term)
+            && !(hasQualifier && ['in', 'at', 'for', 'and'].includes(term)));
+        return { company, city, conditions, query: rest.join(' '), terms: [...new Set(rest)] };
+    }
+
+    function searchRank(opp, intent) {
+        const { query, terms } = intent;
+        if (!query && !intent.city && !intent.company && !intent.conditions.length) return 1;
         const { title, company, metadata, body, placeAlias, conditions } = searchFields(opp);
         const contains = (text, word) => (' ' + text + ' ').includes(' ' + word + ' ');
-        if (query === 'nyc' || query === 'new york' || query === 'new york city') return placeAlias ? 1 : 0;
-        if (terms.some(term => ['parttime', 'fulltime', 'hybrid', 'onsite'].includes(term) && !conditions.includes(term))) return 0;
+        if (intent.city && !placeAlias) return 0;
+        const cbsNews = intent.company === 'cbs news' && company === 'cbs'
+            && (contains(title, 'cbs news') || contains(body, 'cbs news'));
+        if (intent.company && !contains(company, intent.company) && !cbsNews) return 0;
+        if (intent.conditions.some(term => !conditions.includes(term))) return 0;
+        if (!query) return 1;
         // Interviewing someone remotely does not make the opening remote.
         if (terms.includes('remote') && !opp.is_remote && !contains(body, query)) return 0;
         if (query === 'remote') return opp.is_remote ? 1 : 0;
         if (contains(title, query)) return 6;
         if (contains(company, query)) return 5;
+        // A publisher called "Post" and a production department aren't evidence
+        // of post-production work. Keep this phrase together across fields.
+        if (query === 'post production') {
+            if (contains(searchText(opp.department), query)) return 3;
+            if (!contains(body, query)) return 0;
+            const excerpt = matchingExcerpt(opp, query, false);
+            if (excerpt) searchExcerpts.set(opp, excerpt);
+            return 2;
+        }
         if (terms.every(term => contains(title, term))) return 4;
+        // Searching for a role should find the person being hired. "Work
+        // with producers" is useful context, but isn't a producer opening.
+        if (terms.length === 1 && ['producer', 'editor', 'director', 'journalist', 'videographer', 'photographer'].includes(query)) {
+            const wanted = new RegExp('\\b(?:seeking|hiring|looking for|serve as|as (?:a|an|the)|role for)\\b' +
+                '(?: [a-z]+){0,5} ' + query + '\\b');
+            const line = postingNotes(opp).lines.find(item => !employerIntro.test(item) && wanted.test(searchText(item)));
+            if (!line) return 0;
+            searchExcerpts.set(opp, shortExcerpt(line, query));
+            return 2;
+        }
         const missing = terms.filter(term => !contains(metadata, term));
         if (!missing.length) return 3;
         // A producer who edits video is relevant even without "editor" in
@@ -1854,8 +1923,7 @@
 
     function getFilteredListings(ignoreScore = false) {
         if (state.sharedId) return state.sharedJob ? [state.sharedJob] : [];
-        const query = searchText(state.search);
-        const terms = [...new Set(query.split(' ').filter(Boolean))];
+        const query = searchIntent(state.search);
         const ranks = new Map();
         const tracked = state[currentStatusFilter().store];
         const matches = availableListings().filter(function(opp) {
@@ -1864,11 +1932,11 @@
             if (tracked && !tracked.has(opp.id)) return false;
             if (!ignoreScore && state.statusFilter === 'all' && state.minScore && Math.round(opp.score ?? -1) < state.minScore) return false;
             if (!matchesCategory(opp, state.category)) return false;
-            const rank = searchRank(opp, query, terms);
+            const rank = searchRank(opp, query);
             if (rank) ranks.set(opp, rank);
             return rank > 0;
         });
-        if (query && state.sort === 'recommended') {
+        if (state.search.trim() && state.sort === 'recommended') {
             return matches.sort((a, b) => ranks.get(b) - ranks.get(a));
         }
         return sortListings(matches);

@@ -681,6 +681,42 @@ async (page) => {
     await page.goto('http://localhost:8080/?job=-1');
     await card(1).waitFor();
     check(!await urlParam('job'), 'Invalid job ID stayed in the link');
+
+    // A second feed isolates names that overlap with cities, production tasks and shifts.
+    jobs.splice(0, jobs.length,
+        { ...base, id: 21, company_name: 'The New York Post', title: 'Video Producer',
+            description: 'The shift starts on a Wed-Sun schedule before moving to weekdays. Edit video for the daily show.' },
+        { ...base, id: 22, company_name: 'The New York Times', title: 'Producer, Audio/Video',
+            description: 'This is a Sunday-Thursday role and requires some evening work. Work with a video editor.' },
+        { ...base, id: 23, company_name: 'CBS', title: 'Senior Video Editor', location_raw: 'New York, NY · Hybrid',
+            description: 'Edit for the CBS News Washington bureau. Ability to work nights and weekends.' },
+        { ...base, id: 24, company_name: 'CBS', title: 'Production Manager, CBS Media Ventures',
+            description: 'Post clips for the weekend news. We work with producers. No weekend work is required. ' +
+                'Salaries or hourly rates depend on location. Positions in the studio span full-time and part-time roles.',
+            salary_raw: '$100,000 per year' },
+        { ...base, id: 25, company_name: 'Studio Two', title: 'Video Editor', city: 'Los Angeles', state: 'CA',
+            description: 'Roll out our New York City coverage. Work on the occasional post production assignment.' },
+        { ...base, id: 26, company_name: 'The Washington Post', title: 'Producer', city: 'Washington', state: 'DC',
+            location_raw: 'Washington, DC or New York', salary_raw: '$45/hour',
+            description: 'Manage the desk. The show airs at night. Work on post production for the evening broadcast.' });
+    await page.goto('http://localhost:8080/');
+    await card(21).waitFor();
+    check(await search('NY Post') === '21' && await search('The New York Post producer') === '21',
+        'An employer name matched a city and a publishing task');
+    check(await search('New York Times') === '22' && await search('Washington Post') === '26',
+        'A publisher matched a job in the same city');
+    check(await search('CBS News') === '23', 'A different division matched the newsroom');
+    check(await search('producer') === '21,22,26', 'A colleague was mistaken for the advertised role');
+    check(await search('New York City video editors') === '23,21,22', 'Location displaced the exact title or matched a market');
+    check(await search('NYC video editor') === '23,21,22', 'Location aliases changed the ranking');
+    check(await search('producer in New York City') === '21,22,26', 'A second office was ignored');
+    check(await search('weekend producer') === '21,22' && await search('weekends producer') === '21,22',
+        'A shift range was missed or an unrelated mention of a weekend matched');
+    check(await search('evening producer') === '22', 'A broadcast time was mistaken for working hours');
+    check(await search('night editor') === '23', 'Night shifts were missed');
+    check(await search('hourly producer') === '26' && await search('hourly') === '26',
+        'A general compensation policy matched an hourly search');
+    check(await search('post production') === '25,26', 'A production task was mistaken for an employer');
     check(statsRequests === 0, 'Summary made an unnecessary stats request');
     check(!errors.length, 'Browser errors ' + errors.join(', '));
     return { jobs: jobs.length, feedRequests, moreRequests, olderRequests, errors };
