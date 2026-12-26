@@ -861,6 +861,44 @@ async (page) => {
     await card(38).locator('.pp-work').waitFor();
     check(await card(38).locator('.pp-data-loc').textContent() === 'New York, NY' &&
         (await card(38).locator('.pp-work').textContent()).includes('Los Angeles'), 'A shared link depended on the sender’s city');
+
+    jobs.splice(0, jobs.length,
+        { ...remoteUS, id: 43, title: 'Executive Producer', state: 'OR',
+            location_raw: 'Remote, OR,US, US; Los Angeles, CA,US, US',
+            description: 'Los Angeles metro area preferred\nRemote OK with regular travel to LA' },
+        { ...remoteUS, id: 44, title: 'Remote Associate Director', city: 'Worker Location', state: 'RI',
+            location_raw: 'Remote Worker Location, Rhode Island, United States of America' },
+        { ...base, id: 45, title: 'Managing Editor', city: 'Norwalk', state: null, is_remote: false,
+            location_raw: 'Norwalk, CT, United States',
+            description: 'Onsite: This full-time role is based in Norwalk, Connecticut and is not eligible for remote candidates.' },
+        { ...base, id: 46, title: 'Data Editor',
+            description: 'This position is full-time. This role follows a hybrid work schedule. ' +
+                'Edit the daily newsletter. Plan options include medical and dental coverage. ' +
+                'Develop story ideas for the weekly show. This role is also eligible for various benefits.' },
+        { ...base, id: 47, title: 'Creative Director', city: 'Los Gatos', state: 'CA',
+            location_raw: 'Los Gatos, CA,US, US; Los Angeles, CA,US, US' },
+        { ...remoteUS, id: 48, title: 'Video Producer', state: 'OR', location_raw: 'Remote, OR,US, US' });
+    await page.goto('http://localhost:8080/');
+    await card(43).waitFor();
+    check(await card(43).locator('.pp-data-loc').textContent() === 'Remote (OR) · Los Angeles, CA' &&
+        await card(43).locator('.pp-work-summary').textContent() === 'Regular travel to LA',
+        'Remote state, alternate office or travel requirement lost');
+    check(await card(44).locator('.pp-data-loc').textContent() === 'Remote (RI)' &&
+        await card(48).locator('.pp-data-loc').textContent() === 'Remote (OR)', 'A state-specific remote role lost its state');
+    check(await card(45).locator('.pp-data-loc').textContent() === 'Norwalk, CT' &&
+        await card(45).locator('.pp-work-summary').textContent() === 'On-site', 'Office location or requirement missing');
+    check(await card(47).locator('.pp-data-loc').textContent() === 'Also Los Gatos, CA', 'Repeated country or familiar office');
+    check(await search('remote LA') === '43' && await search('on-site') === '45' &&
+        await search('full-time') === '45,46' && await search('hybrid') === '46', 'Workplace and employment searches diverged');
+    await card(46).locator('.pp-card-toggle').click();
+    const duties = await card(46).locator('.pp-bullets').textContent();
+    check(duties.includes('daily newsletter') && duties.includes('story ideas') && !/medical|benefits/i.test(duties),
+        'Benefits crowded out editorial work');
+    await page.goto('http://localhost:8080/?job=43');
+    await card(43).locator('.pp-work').waitFor();
+    const travel = await card(43).locator('.pp-work').textContent();
+    check(travel.includes('Los Angeles metro area preferred') && travel.includes('regular travel to LA'),
+        'The shared role lost its travel conditions');
     check(statsRequests === 0, 'Summary made an unnecessary stats request');
     check(!errors.length, 'Browser errors ' + errors.join(', '));
     return { jobs: jobs.length, feedRequests, moreRequests, olderRequests, errors };
