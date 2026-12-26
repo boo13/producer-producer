@@ -185,8 +185,8 @@ async (page) => {
     check(await card(1).locator('.pp-score').isHidden(), 'Default view showed an unlabelled score');
     check(await card(5).locator('.pp-data-loc').isHidden(), 'A local location crowded the card');
     check(await card(1).locator('.pp-work-summary').textContent() === '4 days/week in office', 'Office days missing');
-    check(await card(3).locator('.pp-work-summary').textContent() === 'Up to 6 months · Sun–Thu 12 pm–9 pm ET',
-        'Contract limit, Sunday shift or time zone lost');
+    check(await card(3).locator('.pp-work-summary').textContent() === 'Up to 6 months · Sun–Thu 12 pm–9 pm ET · 3+ days/week in office',
+        'Contract limit, Sunday shift, time zone or attendance lost');
     check(!(await card(4).locator('.pp-work-summary').count()), 'Application hours or experience treated as a shift');
     check(await card(1).locator('.pp-data-loc').isHidden(), 'The office requirement repeated the city');
     check(await card(2).locator('.pp-data-loc').isVisible(), 'Remote eligibility hidden');
@@ -224,6 +224,8 @@ async (page) => {
     check((await card(6).locator('.pp-bullets').textContent()).includes('strong portfolio'), 'Required portfolio lost to years of experience');
     await card(6).locator('.pp-card-toggle').click();
     check(await card(5).locator('.pp-data-loc').isVisible(), 'Another city was hidden');
+    check(await card(1).locator('.pp-work-summary').textContent() === '4 days/week in office',
+        'Showing the city hid office attendance');
     check(await card(2).locator('.pp-data-loc').isVisible(), 'Remote option disappeared');
     check((await ids('#company-list')).length === 6, 'City preference excluded jobs');
     check(!await urlParam('city'), 'A private display preference leaked into the URL');
@@ -717,6 +719,41 @@ async (page) => {
     check(await search('hourly producer') === '26' && await search('hourly') === '26',
         'A general compensation policy matched an hourly search');
     check(await search('post production') === '25,26', 'A production task was mistaken for an employer');
+    const remoteUS = { ...base, country: 'US', city: null, state: null, is_remote: true, location_raw: 'US - United States' };
+    jobs.splice(0, jobs.length,
+        { ...remoteUS, id: 31, title: 'Producer',
+            description: 'This role can be remote in the US or hybrid in Culver City, LA.' },
+        { ...remoteUS, id: 32, title: 'Senior Producer',
+            description: 'Join the team based in the U.S. remotely or from our Culver City hub.' },
+        { ...base, id: 33, title: 'Morning Editor',
+            description: 'The standard work schedule for this opportunity is Sunday through Thursday from 10am ET - 7pm ET.' },
+        { ...base, id: 34, title: 'Video Producer',
+            description: 'The shift for this position will start out on a Wed-Sun schedule before moving to weekdays after a period of time.' },
+        { ...base, id: 35, title: 'Camera Operator',
+            description: 'This role requires onsite presence at an office or stadium, and remote and/or hybrid working options are not offered.' },
+        { ...base, id: 36, title: 'Senior Editor', location_raw: 'Los Angeles, CA; New York, NY',
+            description: 'These are in-office positions based in New York and include regular attendance in the office four days each week. ' +
+                'We are open to an editor working out of our LA office for the News role only.' });
+    await page.goto('http://localhost:8080/');
+    await card(31).waitFor();
+    check(await card(31).locator('.pp-data-loc').textContent() === 'Remote (US)', 'Full country label repeated');
+    check(await card(31).locator('.pp-work-summary').textContent() === 'Hybrid in Culver City', 'Hybrid alternative missing');
+    check(await card(32).locator('.pp-work-summary').textContent() === 'Culver City hub available', 'Office choice treated as hybrid');
+    check(await card(33).locator('.pp-work-summary').textContent() === 'Sun–Thu 10 am–7 pm ET', 'Repeated time zone lost');
+    check(await card(34).locator('.pp-work-summary').textContent() === 'Wed–Sun, then weekdays', 'Temporary shift looked permanent');
+    check(await card(36).locator('.pp-work-summary').textContent() === '4 days/week in New York office',
+        'An office-specific schedule appeared to apply to both cities');
+    check(await search('hybrid') === '31' && await search('on-site') === '35',
+        'A denial of remote work hid the actual office requirement');
+    check(await search('Culver City') === '31,32', 'The alternate office was not searchable');
+    await page.click('.listings-rail .city-settings');
+    await page.fill('#work-city', 'Culver City, CA');
+    await page.click('#city-form [type=submit]');
+    check(await card(31).locator('.pp-work-summary').textContent() === 'Hybrid option', 'A familiar alternative city repeated');
+    check(await card(32).locator('.pp-data-loc').textContent() === 'Remote (US)', 'A familiar city hid remote eligibility');
+    await page.goto('http://localhost:8080/?job=32');
+    await card(32).locator('.pp-work').waitFor();
+    check((await card(32).locator('.pp-work').textContent()).includes('Culver City hub'), 'A shared job lost its office option');
     check(statsRequests === 0, 'Summary made an unnecessary stats request');
     check(!errors.length, 'Browser errors ' + errors.join(', '));
     return { jobs: jobs.length, feedRequests, moreRequests, olderRequests, errors };
