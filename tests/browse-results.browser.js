@@ -8,6 +8,7 @@ async (page) => {
     };
     const jobs = [
         { ...base, id: 1, title: 'Field Producer, Dateline', score: 74.87, posted_date: '2025-12-20',
+            source_updated_at: '2025-12-24', match_reasons: ['The title points to video work.', '<b>Editorial work</b>'],
             salary_min: 93500, salary_max: 137500, description: [
                 '&lt;p&gt;Our mission is to make award-winning shows for all audiences.&lt;/p&gt;',
                 '&lt;p&gt;Book guests and shoot interviews in the field using a Sony camera.&lt;/p&gt;',
@@ -16,18 +17,20 @@ async (page) => {
         { ...base, id: 2, title: 'Video Editor', score: 62, salary_raw: '$16.50 per hour',
             salary_min: 34320, first_seen: ago(1), city: 'Trenton', state: 'NJ', is_remote: true },
         { ...base, id: 3, title: 'Crash Producer, TODAY', score: 92, first_seen: ago(18),
+            source_updated_at: '2025-12-25', match_reasons: ['The title points to production work.'],
             salary_max: 155000, posted_date: '2025-12-25', description: 'Produce breaking news. '.repeat(350) },
         { ...base, id: 4, title: 'Social Producer', score: 50, salary_min: 95000, url: 'javascript:void(0)',
             description: 'Our mission is to create award-winning shows for the next generation of viewers.' },
         { ...base, id: 5, title: 'Senior Story Editor, 60 Minutes', score: null, salary_raw: '$105,000 CAD',
             description: null, company_name: 'CBS', city: 'New York', state: 'NEW YORK' },
         { ...base, id: 6, title: 'Podcast Producer', score: 87, media_category: 'podcast',
-            description: 'Record interviews and cut narrative audio segments for the weekly podcast.' },
+            description: 'Record remote interviews and cut narrative audio segments for the weekly podcast.' },
     ];
     const check = (ok, message) => { if (!ok) throw new Error(message); };
     const errors = [];
     let feedRequests = 0;
     let moreRequests = 0;
+    let failExtras = false;
     page.on('pageerror', error => errors.push(error.message));
     page.setDefaultTimeout(5000);
     await page.route('**/*', async route => {
@@ -40,7 +43,10 @@ async (page) => {
         if (path === '/opportunities/feed') {
             if (url.searchParams.get('filter_status') === 'exception') {
                 moreRequests++;
+                if (failExtras) return route.fulfill({ status: 503, body: 'Please try again' });
                 return json([{ ...base, id: 7, title: 'Senior Editor, Local Reporting', score: 88,
+                    posted_date: '2025-01-14', source_updated_at: '2025-12-19',
+                    match_reasons: ['The employer updated this older posting recently.'],
                     city: null, state: null, location_raw: 'Remote', is_remote: true, filter_status: 'exception' }]);
             }
             feedRequests++;
@@ -67,6 +73,8 @@ async (page) => {
     check(await card(5).locator('.pp-data-loc').textContent() === 'New York, NY', 'Location repeated');
     check(await card(5).locator('.pp-score').textContent() === '—', 'Missing score appeared as zero');
     check((await card(1).textContent()).includes('Posted Dec 20, 2025'), 'Employer posting date missing');
+    check((await card(1).textContent()).includes('Updated Dec 24, 2025'), 'Employer update missing');
+    check(!(await card(3).textContent()).includes('Updated'), 'Same-day update duplicated the posting date');
     check((await card(2).textContent()).includes('Added'), 'Discovery date mislabeled');
     check(!(await card(3).textContent()).includes('EXPIRES'), 'Unsupported expiration claim');
     await card(1).locator('.pp-card-toggle').focus();
@@ -78,11 +86,16 @@ async (page) => {
     check(summary.includes('Book guests') && summary.includes('documentary') && !summary.includes('Our mission'),
         'Role highlights omitted work or used boilerplate');
     check(await card(1).locator('.pp-action-link').getAttribute('href') === jobs[0].url, 'Original link missing');
+    await card(1).locator('.pp-match summary').click();
+    check(await card(1).locator('.pp-match li').count() === 2, 'Missing explanations');
+    check(!(await card(1).locator('.pp-match b').count()), 'Employer text rendered as markup');
+    await card(1).locator('.pp-card-toggle').focus();
     await page.keyboard.press('Space');
     check(await card(1).locator('.pp-card-toggle').getAttribute('aria-expanded') === 'false', 'Keyboard collapse failed');
     await card(4).locator('.pp-card-toggle').click();
     check(!(await card(4).locator('.pp-action-link').count()), 'Unsafe original URL became a link');
     check(!(await card(4).locator('.pp-bullets').count()), 'Generic employer introduction displayed as role summary');
+    check(!(await card(4).locator('.pp-match').count()), 'Invented an explanation for a job without evidence');
 
     await page.click('#category-chips [data-category="news"]');
     check((await ids('#company-list')).join() === '1,3,5', 'News missed a named show');
@@ -108,23 +121,29 @@ async (page) => {
     await page.click('#desktop-browse .listing-reset');
     check(feedRequests === 1, 'Local filters made a repeat API request');
     check(moreRequests === 0, 'Additional locations loaded without a user request');
-    await page.click('.listings-rail .location-toggle');
+    await page.focus('#listing-location');
+    await page.keyboard.press('End');
     await card(7).waitFor();
-    check(await page.evaluate(() => document.activeElement.classList.contains('location-toggle')),
+    check(await page.evaluate(() => document.activeElement.classList.contains('location-select')),
         'Location selection lost keyboard focus');
     check(await urlParam('locations') === 'extended', 'Additional locations were not preserved in the URL');
     check((await card(7).textContent()).includes('Remote'), 'Remote match was not identified');
-    await page.click('.listings-rail .location-toggle');
+    await page.selectOption('#listing-location', 'remote');
+    check((await ids('#company-list')).join() === '2,7', 'Remote search included a mention of remote interviews');
+    check(await urlParam('locations') === 'remote', 'Remote selection was not shareable');
+    await page.selectOption('#listing-location', 'local');
     check((await ids('#company-list')).length === 6, 'NYC area did not restore the default feed');
-    await page.click('.listings-rail .location-toggle');
+    await page.selectOption('#listing-location', 'extended');
     check(moreRequests === 1, 'Previously loaded matches were fetched again');
     await page.click('#desktop-browse .listing-reset');
     check(await urlParam('locations') === null, 'Reset did not restore the location scope');
     await page.setViewportSize({ width: 390, height: 820 });
     await page.waitForSelector('#m-feed .pp-card-wrap');
-    await page.click('.m-location-toggle');
+    await page.selectOption('.m-location-select', 'extended');
     check((await ids('#m-feed')).length === 7, 'Additional locations missing on mobile');
-    await page.click('.m-location-toggle');
+    await page.selectOption('.m-location-select', 'remote');
+    check((await ids('#m-feed')).join() === '2,7', 'Remote filter failed on mobile');
+    await page.selectOption('.m-location-select', 'local');
     await page.selectOption('#m-min-score', '75');
     check((await ids('#m-feed')).join() === '1,3,6', 'Mobile threshold did not match the rounded score');
     check(await urlParam('min_score') === '75', 'Mobile score filter missing from the URL');
@@ -134,6 +153,8 @@ async (page) => {
     await page.waitForSelector('dialog[open]');
     const link = await page.locator('.m-overlay-apply').boundingBox();
     check(link && link.y < 460, 'Original posting link was buried below the description');
+    await page.click('dialog[open] .pp-match summary');
+    check(await page.textContent('dialog[open] .pp-match li') === jobs[2].match_reasons[0], 'Mobile explanation missing');
     await page.keyboard.press('Escape');
     await page.waitForSelector('dialog[open]', { state: 'hidden' });
     check(await page.evaluate(() => document.activeElement.classList.contains('pp-read-btn')), 'Focus not restored after Escape');
@@ -168,10 +189,26 @@ async (page) => {
         await page.setViewportSize({ width, height: 820 });
         await page.waitForSelector((width < 768 ? '#m-feed' : '#company-list') + ' .pp-card-wrap');
         const overflow = await page.evaluate(() => [...document.querySelectorAll(
-            '.mobile-app, .m-filters, .browse-controls, .pp-card, .pp-data-grid, .listings-content-area'
+            '.mobile-app, .m-filters, .m-callsheet-row, .browse-controls, .pp-card, .pp-data-grid, .listings-content-area'
         )].filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1).map(el => el.className));
         check(!overflow.length, 'Horizontal overflow at ' + width + 'px in ' + overflow.join(', '));
     }
+    await page.goto('http://localhost:8080/?locations=remote');
+    await card(7).waitFor();
+    check((await ids('#company-list')).join() === '2,7', 'Direct remote URL did not restore its filter');
+    check(await page.locator('#listing-location').inputValue() === 'remote', 'Remote filter control did not restore');
+    await card(7).locator('.pp-card-toggle').click();
+    await card(7).locator('.pp-action-save').click();
+    await page.click('#status-filter-group [data-status="saved"]');
+    check((await ids('#company-list')).join() === '7', 'Guest saved job from another location disappeared');
+    check(await page.locator('#listing-location').isDisabled(), 'Location filter was active for saved jobs');
+    failExtras = true;
+    await page.goto('http://localhost:8080/?locations=remote');
+    await page.waitForSelector('#error-banner:not(.is-hidden)');
+    check((await ids('#company-list')).join() === '2', 'Failure showed jobs that were not remote');
+    check(await urlParam('locations') === 'remote', 'Missing results silently changed location');
+    await page.selectOption('#listing-location', 'local');
+    check((await ids('#company-list')).length === 6, 'Could not restore the default after a failed request');
     check(!errors.length, 'Browser errors ' + errors.join(', '));
     return { jobs: jobs.length, feedRequests, moreRequests, errors };
 }

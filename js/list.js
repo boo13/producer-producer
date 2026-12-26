@@ -7,6 +7,7 @@
     const LIFECYCLE_DAYS = 21;
     const CATEGORIES = ['all', 'producer', 'news', 'podcast', 'video', 'social'];
     const SORTS = ['recommended', 'score', 'newest', 'posted', 'pay'];
+    const LOCATIONS = ['local', 'remote', 'extended'];
     const STATUS_FILTERS = [
         { key: 'all', label: 'All Jobs' },
         { key: 'saved', label: 'Saved' },
@@ -27,7 +28,7 @@
         category: 'all',
         search: '',
         sort: 'recommended',
-        moreLocations: false,
+        locationScope: 'local',
         extraJobs: null,
         statusFilter: 'all',
         listings: [],
@@ -288,7 +289,7 @@
             category: state.category === 'all' ? null : state.category,
             sort: state.sort === 'recommended' ? null : state.sort,
             q: state.search.trim(),
-            locations: state.moreLocations ? 'extended' : null,
+            locations: state.locationScope === 'local' ? null : state.locationScope,
         };
         Object.entries(filters).forEach(([key, value]) => {
             if (value) url.searchParams.set(key, String(value));
@@ -335,7 +336,7 @@
         state.search = '';
         state.category = 'all';
         state.sort = 'recommended';
-        state.moreLocations = false;
+        state.locationScope = 'local';
         commitMinScore(DEFAULT_MIN_SCORE);
     }
 
@@ -372,6 +373,14 @@
         if (opp.posted_date && !Number.isNaN(Date.parse(opp.posted_date))) return 'Posted ' + fmtDate(opp.posted_date);
         if (opp.first_seen && !Number.isNaN(Date.parse(opp.first_seen))) return 'Added ' + fmtDate(opp.first_seen);
         return 'Date unknown';
+    }
+
+    function updateDate(opp) {
+        const updated = Date.parse(opp.source_updated_at);
+        const posted = Date.parse(opp.posted_date);
+        if (!Number.isFinite(updated) || updated > Date.now()) return '';
+        if (Number.isFinite(posted) && updated - posted < 86400000) return '';
+        return 'Updated ' + fmtDate(opp.source_updated_at);
     }
 
     const nonAnnualRate = /\b(?:hourly|daily|weekly|monthly|per\s+(?:hour|day|week|month|shift|project))\b|\/\s*(?:hr|hour|day|wk|week|mo|month)\b/i;
@@ -769,13 +778,13 @@
     }
 
     function availableListings() {
-        if (!state.extraJobs || (state.statusFilter === 'all' && !state.moreLocations)) return state.listings;
+        if (!state.extraJobs || (state.statusFilter === 'all' && state.locationScope === 'local')) return state.listings;
         if (state.statusFilter !== 'all' && isAuthenticated()) return state.listings;
         return dedupeListings([...state.listings, ...state.extraJobs]);
     }
 
-    async function loadMoreLocations() {
-        if (loadingLocations || state.extraJobs !== null || !state.moreLocations) return;
+    async function loadExtraJobs() {
+        if (loadingLocations || state.extraJobs !== null || state.locationScope === 'local') return;
         const generation = ++locationLoadGeneration;
         loadingLocations = true;
         syncFilterControls();
@@ -785,9 +794,9 @@
             state.extraJobs = extras;
         } catch (error) {
             if (generation !== locationLoadGeneration) return;
-            state.moreLocations = false;
-            updateFiltersInUrl();
-            showError('Could not load additional locations. The NYC-area jobs are still available.');
+            if (state.locationScope !== 'local' && state.statusFilter === 'all') {
+                showError('Some jobs could not load. Refresh to try again.');
+            }
         } finally {
             if (generation === locationLoadGeneration) {
                 loadingLocations = false;
@@ -959,6 +968,7 @@
         var scoreEl = document.createElement('div');
         scoreEl.className = 'pp-score' + (isHot(opp) ? ' is-hot' : '');
         scoreEl.textContent = opp.score == null ? '—' : Math.round(opp.score);
+        scoreEl.setAttribute('role', 'img');
         scoreEl.setAttribute('aria-label', opp.score == null ? 'No match score' : 'Match score ' + scoreEl.textContent + ' out of 100');
         scoreEl.title = scoreEl.getAttribute('aria-label');
         wrap.appendChild(scoreEl);
@@ -1006,9 +1016,8 @@
         status.className = 'pp-card-status';
         if (opp.is_active === false) status.textContent = 'Closed';
         coRow.appendChild(status);
-        if (opp.filter_status === 'exception' && opp.is_active !== false) {
-            appendDataCell(coRow, 'pp-extra-location', opp.is_remote ? 'Remote' : 'Other location');
-        }
+        const updated = updateDate(opp);
+        if (updated) appendDataCell(coRow, 'pp-co-tag', updated);
         titleArea.appendChild(coRow);
         titleArea.appendChild(title);
         head.appendChild(titleArea);
@@ -1078,7 +1087,27 @@
         return wrap;
     }
 
+    function appendMatchReasons(opp, body) {
+        if (!Array.isArray(opp.match_reasons)) return;
+        const reasons = [...new Set(opp.match_reasons.filter(reason => typeof reason === 'string' && reason.trim()))].slice(0, 5);
+        if (!reasons.length) return;
+        const details = document.createElement('details');
+        details.className = 'pp-match';
+        const summary = document.createElement('summary');
+        summary.textContent = 'Why this match?';
+        details.appendChild(summary);
+        const list = document.createElement('ul');
+        reasons.forEach(reason => {
+            const item = document.createElement('li');
+            item.textContent = reason;
+            list.appendChild(item);
+        });
+        details.appendChild(list);
+        body.appendChild(details);
+    }
+
     function appendRoleDetails(opp, body, mode) {
+        if (mode === 'feed') appendMatchReasons(opp, body);
         var bullets = getBullets(opp);
         if (bullets.length) {
             var bulletsLabel = document.createElement('div');
@@ -1133,6 +1162,7 @@
         const terms = state.search.toLowerCase().split(/\s+/).filter(Boolean);
         const matches = availableListings().filter(function(opp) {
             if (state.statusFilter === 'all' && (state.passedIds.has(opp.id) || opp.is_active === false)) return false;
+            if (state.statusFilter === 'all' && state.locationScope === 'remote' && opp.is_remote !== true) return false;
             if (state.statusFilter === 'saved' && !state.savedIds.has(opp.id)) return false;
             if (state.statusFilter === 'applied' && !state.appliedIds.has(opp.id)) return false;
             if (state.statusFilter === 'all' && state.minScore && Math.round(opp.score ?? -1) < state.minScore) return false;
@@ -1152,13 +1182,16 @@
 
     function browsingIsFiltered() {
         return state.category !== 'all' || Boolean(state.search.trim()) ||
-            (state.statusFilter === 'all' && state.minScore > 0);
+            (state.statusFilter === 'all' && (state.minScore > 0 || state.locationScope === 'remote'));
     }
 
     function getEmptyStateCopy() {
         var status = state.statusFilter;
         var authed = isAuthenticated();
 
+        if (status === 'all' && state.locationScope !== 'local' && loadingLocations) {
+            return { title: 'Loading more jobs…', body: '' };
+        }
         if (browsingIsFiltered()) {
             return { title: 'No jobs match these filters.', body: 'Try another search or reset the filters.' };
         }
@@ -1257,12 +1290,16 @@
         }).length;
         const caption = count === total ? fmtInteger(count) : fmtInteger(count) + ' of ' + fmtInteger(total);
         const score = status === 'all' && state.minScore ? ` · Score ${state.minScore}+` : '';
-        const locations = status !== 'all' || !state.moreLocations || loadingLocations ? '' :
-            state.extraJobs?.length === 0 ? ' · No additional locations today' : ' · All locations';
+        const locations = status !== 'all' || state.locationScope === 'local' ? '' :
+            loadingLocations ? ' · Loading more jobs…' : state.locationScope === 'remote' ? ' · Remote only' :
+            state.extraJobs?.length === 0 ? ' · No additional matches today' : ' · All locations';
         if (els.resultsCaption) {
             els.resultsCaption.textContent = caption + ' ' + (count === 1 && label === 'jobs' ? 'job' : label) + score + locations;
         }
-        if ($id('m-results-caption')) $id('m-results-caption').textContent = caption + ' ' + label;
+        if ($id('m-results-caption')) {
+            $id('m-results-caption').textContent = status === 'all' && state.locationScope !== 'local' && loadingLocations
+                ? 'Loading…' : caption + ' ' + label;
+        }
     }
 
     function renderFeaturedCompanies() {
@@ -1305,7 +1342,7 @@
                 state.extraJobs = null;
                 locationLoadGeneration++;
                 loadingLocations = false;
-                if (state.moreLocations) loadMoreLocations();
+                if (state.locationScope !== 'local') loadExtraJobs();
             }
             renderListings();
             if (state.statusFilter === 'all') renderFeaturedCompanies();
@@ -1359,16 +1396,12 @@
         });
         document.querySelectorAll('.listing-sort').forEach(input => input.value = state.sort);
         document.querySelectorAll('.listing-reset').forEach(button => {
-            button.disabled = !browsingIsFiltered() && state.sort === 'recommended' && !state.moreLocations;
+            button.disabled = !browsingIsFiltered() && state.sort === 'recommended' && state.locationScope === 'local';
         });
-        document.querySelectorAll('.location-toggle').forEach(button => {
-            button.setAttribute('aria-pressed', String(state.moreLocations));
-            button.classList.toggle('is-active', state.moreLocations);
-            button.disabled = state.statusFilter !== 'all';
-            button.setAttribute('aria-busy', String(loadingLocations));
-            if (button.classList.contains('m-location-toggle')) {
-                button.textContent = loadingLocations ? 'Loading…' : state.moreLocations ? 'All locations' : 'More locations';
-            }
+        document.querySelectorAll('.location-select').forEach(select => {
+            select.value = state.locationScope;
+            select.disabled = state.statusFilter !== 'all';
+            select.setAttribute('aria-busy', String(loadingLocations));
         });
         if (els.minScoreInput) els.minScoreInput.disabled = state.statusFilter !== 'all';
         const mobileScore = $id('m-min-score');
@@ -1461,12 +1494,12 @@
         });
         els.minScoreInput?.addEventListener('input', event => commitMinScore(event.target.value));
         els.thresholdForm?.addEventListener('submit', event => event.preventDefault());
-        document.querySelectorAll('.location-toggle').forEach(button => {
-            button.addEventListener('click', () => {
-                if (loadingLocations) return;
-                state.moreLocations = !state.moreLocations;
+        document.querySelectorAll('.location-select').forEach(select => {
+            select.addEventListener('change', () => {
+                state.locationScope = select.value;
+                clearError();
+                if (state.locationScope !== 'local') loadExtraJobs();
                 applyBrowseFilters();
-                if (state.moreLocations) loadMoreLocations();
             });
         });
 
@@ -2026,7 +2059,7 @@
 
         const meta = document.createElement('div');
         meta.className = 'm-overlay-meta';
-        meta.textContent = [loc, sal, listingDate(opp), opp.is_active === false ? 'Closed' : ''].filter(Boolean).join(' · ');
+        meta.textContent = [loc, sal, listingDate(opp), updateDate(opp), opp.is_active === false ? 'Closed' : ''].filter(Boolean).join(' · ');
         body.appendChild(meta);
 
         const apply = originalLink(opp, true);
@@ -2048,6 +2081,7 @@
             body.appendChild(applied);
         }
 
+        appendMatchReasons(opp, body);
         const bullets = getBullets(opp);
         if (bullets.length) {
             const ul = document.createElement('ul');
@@ -2134,7 +2168,7 @@
         const params = new URLSearchParams(window.location.search);
         state.search = (params.get('q') || '').slice(0, 100);
         state.sort = SORTS.includes(params.get('sort')) ? params.get('sort') : 'recommended';
-        state.moreLocations = params.get('locations') === 'extended';
+        state.locationScope = LOCATIONS.includes(params.get('locations')) ? params.get('locations') : 'local';
         setScoreControlValue(state.minScore);
         updateFiltersInUrl();
         bindEvents();
