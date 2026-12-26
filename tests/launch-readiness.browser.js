@@ -135,11 +135,17 @@ async (page) => {
     const descriptionText = await firstCard.locator('.pp-description').textContent();
     assert(descriptionText.includes(jobs[0].description), 'FULL POSTING omitted the job description');
 
+    await page.click('#show-alerts');
     await page.fill('#newsletter-email', 'notanemail');
     await page.click('#newsletter-form button[type="submit"]');
     await page.waitForFunction(() => document.querySelector('#newsletter-status')?.textContent?.includes('valid email'));
     assert(magicLinkRequests.length === 0, 'Invalid newsletter email called API');
 
+    await page.click('#digest .settings-close');
+    await page.evaluate(() => { location.hash = 'digest'; });
+    await page.waitForSelector('#digest[open]');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !location.hash);
     await page.click('#sign-in-btn');
     await page.fill('#auth-email', 'notanemail');
     await page.click('#auth-form button[type="submit"]');
@@ -147,6 +153,7 @@ async (page) => {
     assert(magicLinkRequests.length === 0, 'Invalid auth email called API');
     await page.click('#auth-dialog-close');
 
+    await page.waitForSelector('.rail-options[open] #min-score');
     await page.focus('#min-score');
     await page.keyboard.press('ArrowLeft');
     await page.keyboard.press('ArrowLeft');

@@ -27,7 +27,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=JetBrains+Mono:wght@400;500;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/list.css?v=20261226-7">
+    <link rel="stylesheet" href="css/list.css?v=20261226-8">
 </head>
 
 <body>
@@ -54,6 +54,7 @@
         <div class="header-inner">
             <a class="site-wordmark" href="/">Producer-Producer</a>
             <div class="header-controls">
+                <button type="button" id="show-alerts" class="header-alerts" aria-haspopup="dialog">Email alerts</button>
                 <span class="user-greeting is-hidden" id="user-greeting"></span>
                 <button type="button" class="btn header-sign-out is-hidden" id="sign-out-btn">Sign out</button>
                 <button type="button" class="btn header-sign-in" id="sign-in-btn">Sign in →</button>
@@ -61,31 +62,23 @@
         </div>
     </header>
 
-    <div class="status-bar">
-        <div class="status-bar-inner">
-            <span class="connection-indicator" id="connection-indicator">
-                <span class="indicator-dot"></span>
-                <span class="indicator-text">Checking...</span>
-                <span class="latency-text" id="latency-text"></span>
-            </span>
-            <span class="results-group">
-                <span class="results-caption" id="results-caption" role="status">Loading listings...</span>
-                <button type="button" class="btn-refresh" id="refresh-btn" aria-label="Refresh listings">↻</button>
-            </span>
-            <span class="last-updated" id="last-updated">—</span>
-        </div>
-    </div>
-
     <div class="error-banner is-hidden" id="error-banner" role="alert"></div>
 
     <main class="listings-page">
 
-        <section class="site-intro" id="digest">
-            <div class="intro-summary">
-                <h1 class="intro-brand">Jobs for media producers.</h1>
-                <p class="intro-body">Explore jobs added in the last 21 days. Open a role to see why it matches and visit the employer’s posting.</p>
+        <section class="site-intro">
+            <h1 class="intro-brand">Jobs for media producers</h1>
+            <div class="results-group">
+                <span class="results-caption" id="results-caption" role="status">Loading jobs…</span>
+                <button type="button" class="btn-refresh" id="refresh-btn" aria-label="Refresh listings">↻</button>
             </div>
+        </section>
 
+        <dialog id="digest" class="settings-dialog" aria-labelledby="digest-title">
+            <div class="settings-heading">
+                <h2 id="digest-title">Email alerts</h2>
+                <button type="button" class="settings-close" aria-label="Close email alerts">×</button>
+            </div>
             <form class="newsletter-form" id="newsletter-form" novalidate>
                 <p class="newsletter-label">Get new listings by email</p>
                 <div class="newsletter-fields">
@@ -110,38 +103,20 @@
                 <button type="button" class="digest-preferences-toggle" id="digest-preferences-toggle" disabled>Update preference</button>
                 <p class="newsletter-status is-hidden" id="digest-preferences-status"></p>
             </div>
-        </section>
-
-        <section class="featured-companies" id="featured-companies">
-            <h2 class="section-label">Browse by company</h2>
-            <div class="company-track" id="company-track">
-                <!-- Populated by JS -->
-                <span class="company-placeholder">Loading companies...</span>
-            </div>
-        </section>
-
-        <section class="summary-stats" aria-label="Jobs shown">
-            <div class="stat-item">
-                <span class="stat-value" id="summary-total">—</span>
-                <span class="stat-label">Jobs shown</span>
-            </div>
-            <div class="stat-item">
-                <span class="stat-value" id="summary-companies">—</span>
-                <span class="stat-label">Employers</span>
-            </div>
-            <div class="stat-item">
-                <span class="stat-value" id="summary-new">—</span>
-                <span class="stat-label">Pay listed</span>
-            </div>
-            <div class="stat-item">
-                <span class="stat-value" id="summary-7d">—</span>
-                <span class="stat-label">Added in 7 days</span>
-            </div>
-        </section>
+        </dialog>
 
         <div class="listings-content-area">
             <div class="listings-main">
                 <div id="desktop-browse"></div>
+                <div class="rail-section" id="status-filter-group">
+                    <div class="rail-chips status-chips" id="status-chips">
+                        <button type="button" class="chip is-active" data-status="all">All Jobs</button>
+                        <button type="button" class="chip" data-status="saved">Saved</button>
+                        <button type="button" class="chip" data-status="applied">Applied</button>
+                        <button type="button" class="chip" data-status="passed">Passed</button>
+                    </div>
+                </div>
+
                 <section class="company-list" id="company-list" aria-label="Job listings">
                     <div class="skeleton-list" id="skeleton-list">
                         <div class="skeleton-item"></div>
@@ -156,22 +131,13 @@
             <aside class="listings-rail" aria-label="Listing filters">
                 <form class="threshold-form" id="threshold-form">
                     <div class="rail-section">
-                        <label for="min-score" class="rail-label">Minimum match score</label>
-                        <div class="slider-container">
-                            <input type="range" id="min-score" min="0" max="100" step="1" value="0" class="score-slider">
-                            <span class="score-value" id="score-value">All</span>
-                        </div>
-                    </div>
-                    <div class="rail-section">
                         <label for="listing-location" class="rail-label">Location</label>
-                        <select id="listing-location" class="location-select" aria-describedby="location-help">
+                        <select id="listing-location" class="location-select">
                             <option value="local">NYC area</option>
                             <option value="remote">Remote only</option>
                             <option value="extended">All locations</option>
                         </select>
-                        <p id="location-help">All locations also includes roles outside the NYC area.</p>
-                        <button type="button" class="listing-updates" aria-pressed="false" aria-describedby="updates-help">Include older posts</button>
-                        <p id="updates-help">Adds earlier listings that employers updated in the last 21 days.</p>
+                        <button type="button" class="city-settings" aria-haspopup="dialog">Set my city</button>
                     </div>
                     <div class="rail-section">
                         <span class="rail-label">Category</span>
@@ -184,16 +150,49 @@
                             <button type="button" class="chip" data-category="social">Social</button>
                         </div>
                     </div>
-                    <div class="rail-section" id="status-filter-group">
-                        <span class="rail-label">View</span>
-                        <div class="rail-chips status-chips" id="status-chips">
-                            <button type="button" class="chip is-active" data-status="all">All Jobs</button>
-                            <button type="button" class="chip" data-status="saved">Saved</button>
-                            <button type="button" class="chip" data-status="applied">Applied</button>
-                            <button type="button" class="chip" data-status="passed">Passed</button>
+                    <details class="rail-options">
+                        <summary>More filters</summary>
+                        <div class="rail-section">
+                            <label for="min-score" class="rail-label">Minimum match score</label>
+                            <div class="slider-container">
+                                <input type="range" id="min-score" min="0" max="100" step="1" value="0" class="score-slider">
+                                <span class="score-value" id="score-value">All</span>
+                            </div>
                         </div>
-                    </div>
+                        <button type="button" class="listing-updates" aria-pressed="false" aria-describedby="updates-help">Include older posts</button>
+                        <p id="updates-help">Updated by employers in the last 21 days.</p>
+                    </details>
                 </form>
+                <details class="rail-options" id="browse-overview">
+                    <summary>Companies &amp; totals</summary>
+                    <section class="featured-companies" id="featured-companies">
+                        <h2 class="section-label">Browse by company</h2>
+                        <div class="company-track" id="company-track">
+                            <!-- Populated by JS -->
+                            <span class="company-placeholder">Loading companies...</span>
+                        </div>
+                    </section>
+
+                    <section class="summary-stats" aria-label="Jobs shown">
+                        <div class="stat-item">
+                            <span class="stat-value" id="summary-total">—</span>
+                            <span class="stat-label">Jobs shown</span>
+                        </div>
+                        <div class="stat-item">
+                            <span class="stat-value" id="summary-companies">—</span>
+                            <span class="stat-label">Employers</span>
+                        </div>
+                        <div class="stat-item">
+                            <span class="stat-value" id="summary-new">—</span>
+                            <span class="stat-label">Pay listed</span>
+                        </div>
+                        <div class="stat-item">
+                            <span class="stat-value" id="summary-7d">—</span>
+                            <span class="stat-label">Added in 7 days</span>
+                        </div>
+                    </section>
+
+                </details>
             </aside>
         </div>
     </main>
@@ -242,7 +241,7 @@
 
     <script src="js/api.js?v=20261226-5"></script>
     <script src="js/auth.js?v=20260408"></script>
-    <script src="js/list.js?v=20261226-7"></script>
+    <script src="js/list.js?v=20261226-8"></script>
     <script>
         (function () {
             document.addEventListener('keydown', function (e) {
@@ -266,24 +265,51 @@
         </div>
       </div>
       <p class="m-digest-status paper-bg is-hidden" id="m-digest-status" role="status"></p>
+      <div class="paper-bg" id="mobile-browse"></div>
       <div class="m-callsheet-row paper-bg">
-        <span class="m-callsheet-label" id="m-results-caption" role="status">Loading jobs…</span>
-        <select class="location-select m-location-select" aria-label="Location">
-          <option value="local">NYC area</option>
-          <option value="remote">Remote only</option>
-          <option value="extended">All locations</option>
-        </select>
-        <span class="m-callsheet-counts">
-          <span class="m-saved-ct" id="m-saved-ct">0 saved</span>
-          <span>·</span>
-          <span class="m-applied-ct" id="m-applied-ct">0 applied</span>
+        <div id="m-status-tabs" class="status-chips"></div>
+        <span class="m-callsheet-label" role="status">
+          <span id="m-results-place"></span>
+          <span id="m-results-caption">Loading…</span>
         </span>
       </div>
-      <div class="paper-bg" id="mobile-browse"></div>
-      <div class="m-filters paper-bg" id="m-filters" aria-label="Job filters"></div>
       <div class="m-error is-hidden" id="m-error" role="alert"></div>
       <div class="m-feed paper-bg" id="m-feed"></div>
     </div>
+    <dialog id="m-filter-dialog" class="settings-dialog" aria-labelledby="m-filter-title">
+        <div class="settings-heading">
+            <h2 id="m-filter-title">Filters</h2>
+            <button type="button" class="settings-close" aria-label="Close filters">×</button>
+        </div>
+        <div class="m-filters" id="m-filters">
+            <label for="m-location" class="filter-label">Location</label>
+            <select class="location-select m-location-select" id="m-location">
+                <option value="local">NYC area</option>
+                <option value="remote">Remote only</option>
+                <option value="extended">All locations</option>
+            </select>
+            <button type="button" class="city-settings" aria-haspopup="dialog">Set my city</button>
+        </div>
+        <div class="filter-footer">
+            <button type="button" class="listing-reset" disabled>Reset filters</button>
+            <button type="button" class="settings-done">Done</button>
+        </div>
+    </dialog>
+    <dialog id="city-dialog" class="settings-dialog" aria-labelledby="city-title">
+        <div class="settings-heading">
+            <h2 id="city-title">My city</h2>
+            <button type="button" class="settings-close" aria-label="Close city settings">×</button>
+        </div>
+        <form id="city-form">
+            <label for="work-city" class="city-help">Hide this city on matching cards on this device. Open a job to see the full location.</label>
+            <input type="text" id="work-city" list="city-options" placeholder="City, state" maxlength="60" autocomplete="off">
+            <datalist id="city-options"></datalist>
+            <div class="filter-footer">
+                <button type="button" class="city-clear">Use default</button>
+                <button type="submit" class="settings-done">Save</button>
+            </div>
+        </form>
+    </dialog>
     <!-- Full posting flip overlay (mobile) -->
     <dialog id="m-overlay" class="m-overlay" aria-labelledby="m-overlay-title">
       <div class="m-overlay-flipper" id="m-overlay-flipper">

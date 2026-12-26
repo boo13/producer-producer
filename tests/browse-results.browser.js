@@ -41,7 +41,8 @@ async (page) => {
     const earlier = [
         { ...base, id: 11, title: 'Senior Producer, Metro', filter_status: 'pass', score: 82, first_seen: ago(44),
             posted_date: ago(44), source_updated_at: ago(4), salary_raw: '$62.61 - $93.41 USD', salary_max: 194293,
-            description: 'The hourly rate of base pay for this role is: $62.61 - $93.41 USD.' },
+            location_raw: 'New York, NY · Hybrid',
+            description: 'The hourly rate of base pay for this role is: $62.61 - $93.41 USD. Up to three days a week in the office.' },
         { ...base, id: 12, title: 'Remote Editor, Newsletters', filter_status: 'exception', score: 68, first_seen: ago(52),
             salary_max: 120000, description: 'This part-time position is based in Arkansas. Candidates must live in Bentonville.',
             city: null, state: null, location_raw: 'Remote', is_remote: true, posted_date: ago(52), source_updated_at: ago(6) },
@@ -116,6 +117,8 @@ async (page) => {
     check(await page.textContent('#summary-companies') === '2', 'Summary did not count unique employers');
     check(await page.textContent('#summary-new') === '5', 'Pay count does not match the results');
     check(await page.textContent('#summary-7d') === '5', 'Recent job count is incorrect');
+    check(await page.locator('#summary-total').isHidden(), 'Summary occupied the initial view');
+    await page.click('#browse-overview summary');
     await page.click('.company-shortcut:text-is("CBS")');
     check((await ids('#company-list')).join() === '5', 'Company shortcut did not search the displayed feed');
     check(await page.textContent('#summary-total') === '1', 'Summary did not follow employer search');
@@ -136,7 +139,37 @@ async (page) => {
     check(await card(3).locator('.pp-data-loc').textContent() === 'Washington, DC · New York, NY', 'Alternate office hidden');
     check(await card(4).locator('.pp-data-loc').textContent() === 'Culver City, CA · New York, NY · Washington, DC', 'Multiple cities lost');
     check(await card(6).locator('.pp-data-loc').textContent() === 'Portland, OR', 'Oregon abbreviation split');
-    check(await card(5).locator('.pp-score').textContent() === '—', 'Missing score appeared as zero');
+    check(await card(5).locator('.pp-score').isHidden(), 'Missing score appeared as a number');
+    check(await card(1).locator('.pp-score').isHidden(), 'Default view showed an unlabelled score');
+    check(await card(5).locator('.pp-data-loc').isHidden(), 'A local location crowded the card');
+    check(await card(1).locator('.pp-work-summary').textContent() === '4 days/week in office', 'Office days missing');
+    check(await card(1).locator('.pp-data-loc').isHidden(), 'The office requirement repeated the city');
+    check(await card(2).locator('.pp-data-loc').isVisible(), 'Remote eligibility hidden');
+    check(await card(3).locator('.pp-data-loc').isVisible(), 'A second office was hidden');
+    check(await card(6).locator('.pp-data-loc').isVisible(), 'A different city was hidden');
+    await card(5).locator('.pp-card-toggle').click();
+    check(await card(5).locator('.pp-data-loc').isVisible(), 'Location missing from the details');
+    await card(5).locator('.pp-card-toggle').click();
+    await page.click('.listings-rail .city-settings');
+    await page.fill('#work-city', 'Portland, OR');
+    await page.click('#city-form [type=submit]');
+    check(await card(6).locator('.pp-data-loc').isHidden(), 'City preference did not simplify the card');
+    check(await card(5).locator('.pp-data-loc').isVisible(), 'Another city was hidden');
+    check(await card(2).locator('.pp-data-loc').isVisible(), 'Remote option disappeared');
+    check((await ids('#company-list')).length === 6, 'City preference excluded jobs');
+    check(!await urlParam('city'), 'A private display preference leaked into the URL');
+    await page.reload();
+    await card(6).waitFor();
+    check(await card(6).locator('.pp-data-loc').isHidden(), 'City preference did not persist');
+    await page.click('.listings-rail .city-settings');
+    await page.fill('#work-city', 'New York, NY');
+    await page.keyboard.press('Escape');
+    check(await card(6).locator('.pp-data-loc').isHidden(), 'Closing the city dialog changed the preference');
+    await page.click('.listings-rail .city-settings');
+    await page.click('#city-form .city-clear');
+    check(await card(5).locator('.pp-data-loc').isHidden(), 'Default NYC location did not return');
+    check(await card(6).locator('.pp-data-loc').isVisible(), 'Other city still hidden after reset');
+    const requestsBeforeFilters = feedRequests;
     check((await card(1).textContent()).includes('Posted Dec 20, 2025'), 'Employer posting date missing');
     check((await card(1).textContent()).includes('Updated Dec 24, 2025'), 'Employer update missing');
     check(!(await card(3).textContent()).includes('Updated'), 'Same-day update duplicated the posting date');
@@ -145,6 +178,8 @@ async (page) => {
     await card(1).locator('.pp-card-toggle').focus();
     await page.keyboard.press('Enter');
     check(await card(1).locator('.pp-card-toggle').getAttribute('aria-expanded') === 'true', 'Keyboard expand failed');
+    check(await card(1).locator('.pp-work-summary').isHidden(), 'Short schedule repeated the expanded one');
+    check(await card(1).locator('.pp-data-loc').isVisible(), 'Full location missing from the opened posting');
     const summary = await card(1).locator('.pp-bullets').textContent();
     check(!summary.includes('<p>') && !(await card(1).locator('.pp-description').textContent()).includes('</p>'),
         'Escaped provider HTML was displayed as job text');
@@ -203,13 +238,15 @@ async (page) => {
     await page.selectOption('#desktop-browse .listing-sort', 'pay');
     check((await ids('#company-list')).slice(0, 3).join() === '3,1,4', 'Annual pay sorting included nonannual amounts');
     await page.selectOption('#desktop-browse .listing-sort', 'score');
+    check(await card(1).locator('.pp-score').isVisible(), 'Score ordering lacked visible scores');
     check((await ids('#company-list')).join() === '3,6,1,2,4,5', 'Score sorting failed');
+    await page.click('.rail-options summary');
     await page.focus('#min-score');
     await page.keyboard.press('End');
     await page.keyboard.press('ArrowLeft');
     check(!(await ids('#company-list')).length, 'Score threshold did not apply');
     await page.click('#desktop-browse .listing-reset');
-    check(feedRequests === 1, 'Local filters made a repeat API request');
+    check(feedRequests === requestsBeforeFilters, 'Local filters made a repeat API request');
     check(moreRequests === 0, 'Additional locations loaded without a user request');
     await page.focus('#listing-location');
     await page.keyboard.press('End');
@@ -232,24 +269,36 @@ async (page) => {
     await page.selectOption('#listing-location', 'extended');
     check(moreRequests === 1, 'Previously loaded matches were fetched again');
     check(olderRequests === 0, 'Older posts were fetched without a user request');
-    await page.click('.rail-section .listing-updates');
+    await page.click('.rail-options .listing-updates');
     await card(11).waitFor();
     check((await ids('#company-list')).join() === '1,2,3,4,5,6,7,11,12', 'Older posts did not follow the regular feed');
     check(await urlParam('older') === '1', 'Earlier posts preference is missing from the URL');
     check((await card(11).textContent()).includes('Updated'), 'Older job lacks its employer update date');
     await page.selectOption('#listing-location', 'local');
     check((await ids('#company-list')).join() === '1,2,3,4,5,6,11', 'Local filter admitted an older exception');
+    check(await card(11).locator('.pp-data-loc').isHidden(), 'Hybrid location repeated the default city');
+    check(await card(11).locator('.pp-work-summary').textContent() === 'Hybrid', 'Flexible days turned into a requirement');
     await page.selectOption('#listing-location', 'remote');
     check((await ids('#company-list')).join() === '2,7,12', 'Remote filter ignored the earlier results');
-    await page.click('.rail-section .listing-updates');
+    await page.click('.rail-options .listing-updates');
     check((await ids('#company-list')).join() === '2,7', 'Turning off older posts hid recent jobs');
-    await page.click('.rail-section .listing-updates');
+    await page.click('.rail-options .listing-updates');
     check(olderRequests === 1, 'Earlier results were fetched twice');
     await page.click('#desktop-browse .listing-reset');
     check(await urlParam('locations') === null, 'Reset did not restore the location scope');
     check(await urlParam('older') === null, 'Reset kept earlier posts');
     await page.setViewportSize({ width: 390, height: 820 });
     await page.waitForSelector('#m-feed .pp-card-wrap');
+    await page.click('#show-filters');
+    await page.waitForSelector('#m-filter-dialog[open]');
+    await page.click('#m-filters .city-settings');
+    await page.fill('#work-city', 'Portland, OR');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#city-dialog[open]', { state: 'hidden' });
+    check(await card(6).locator('.pp-data-loc').isHidden(), 'City change did not apply on mobile');
+    check(await page.locator('#m-filter-dialog').isVisible(), 'City settings dismissed other filters');
+    await page.click('#m-filters .city-settings');
+    await page.click('#city-form .city-clear');
     await page.selectOption('.m-location-select', 'extended');
     check((await ids('#m-feed')).length === 7, 'Additional locations missing on mobile');
     await page.selectOption('.m-location-select', 'remote');
@@ -261,9 +310,11 @@ async (page) => {
     await page.click('.m-filter-views .listing-updates');
     await page.selectOption('.m-location-select', 'local');
     await page.selectOption('#m-min-score', '75');
+    check(await card(1).locator('.pp-score').isVisible(), 'Score threshold lacked visible scores');
     check((await ids('#m-feed')).join() === '1,3,6', 'Mobile threshold did not match the rounded score');
     check(await urlParam('min_score') === '75', 'Mobile score filter missing from the URL');
     await page.selectOption('#m-min-score', '0');
+    await page.click('#m-filter-dialog .settings-done');
     await card(3).locator('.pp-card-toggle').click();
     await card(3).locator('.pp-read-btn').click();
     await page.waitForSelector('dialog[open]');
@@ -277,9 +328,9 @@ async (page) => {
     check(await page.evaluate(() => document.activeElement.classList.contains('pp-read-btn')), 'Focus not restored after Escape');
     await card(3).locator('.pp-action-save').click();
     await page.waitForSelector('#undo-toast-btn');
-    check(await page.textContent('#m-saved-ct') === '1 saved', 'Guest save did not appear');
+    check(await page.textContent('#m-status-tabs [data-status=saved]') === 'Saved 1', 'Guest save did not appear');
     await page.click('#undo-toast-btn');
-    check(await page.textContent('#m-saved-ct') === '0 saved', 'Mobile undo did not restore status');
+    check(await page.textContent('#m-status-tabs [data-status=saved]') === 'Saved', 'Mobile undo did not restore status');
     await card(3).locator('.pp-card-toggle').click();
     await card(3).locator('.pp-action-pass').click();
     check(!(await ids('#m-feed')).includes(3), 'Pass did not remove job');
@@ -381,10 +432,11 @@ async (page) => {
     await card(1).waitFor();
     await page.click('#status-filter-group [data-status="saved"]');
     await card(11).waitFor();
-    check(await page.locator('.rail-section .listing-updates').isDisabled(), 'Saved jobs were subject to the date filter');
+    check(await page.locator('.rail-options .listing-updates').isDisabled(), 'Saved jobs were subject to the date filter');
     await page.click('#status-filter-group [data-status="all"]');
     failOlder = true;
-    await page.click('.rail-section .listing-updates');
+    await page.click('.rail-options summary');
+    await page.click('.rail-options .listing-updates');
     await page.waitForSelector('#error-banner:not(.is-hidden)');
     check((await ids('#company-list')).length === 6, 'A failed earlier request removed existing results');
     check(!(await page.textContent('#results-caption')).includes('No older updates'), 'A failed fetch looked like an empty result');
@@ -424,10 +476,13 @@ async (page) => {
     await page.click('#m-error .listing-retry');
     await card(1).waitFor();
     emptyOlder = true;
+    await page.click('#show-filters');
     await page.click('.m-filter-views .listing-updates');
     await page.waitForSelector('.m-filter-views .listing-updates[aria-busy="false"]');
     check(await page.textContent('#m-results-caption') === '6 jobs', 'Empty older feed hid the number of jobs');
     await page.selectOption('#m-min-score', '90');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#m-filter-dialog[open]', { state: 'hidden' });
     await page.fill('#mobile-browse .listing-search', 'field producer');
     await page.waitForSelector('#m-feed .m-empty-title');
     check((await page.textContent('#m-feed')).includes('1 job matching'), 'Score-only exclusion did not explain how to see the job');
