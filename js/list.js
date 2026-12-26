@@ -499,6 +499,10 @@
 
     function listedPay(opp) {
         const raw = String(opp.salary_raw || '').trim();
+        if (!raw && !opp.salary_min && !opp.salary_max &&
+            /\bpay type\s*:\s*hourly\b/i.test(listingDescription(opp))) {
+            return 'Hourly · Rate not listed';
+        }
         // Older saved jobs can have a numeric pay block without its heading.
         // Only restore a unit explicitly stated in the employer's description.
         if (/^\$\s*\d{1,3}(?:\.\d{1,2})?\s*[-–—]\s*\$?\d{1,3}(?:\.\d{1,2})?(?:\s+USD)?$/i.test(raw)
@@ -664,6 +668,19 @@
         return cityNames.find(([, pattern]) => text.match(pattern)?.[0] === text)?.[0] || text;
     }
 
+    function statedOffices(opp) {
+        // A state-level remote tag can coexist with a narrower requirement
+        // in the actual posting. Do not take city names from company history.
+        if (!opp.is_remote || opp.country !== 'US' || opp.city || !opp.state) return [];
+        const text = listingDescription(opp).replace(/\s+/g, ' ');
+        const match = text.match(/\b(?:this|the) (?:job|position|role) is based in ([a-z ]{2,32}) or ([a-z ]{2,32})(?:[.!?]|$)/i);
+        if (!match) return [];
+        const places = match.slice(1).map(name => officeName(name.trim().replace(/^New York City$/i, 'New York')));
+        const keys = places.map(cityKey);
+        if (keys[0] === keys[1] || !keys.every(key => cityNames.some(([city]) => city === key))) return [];
+        return places;
+    }
+
     function getLocation(opp) {
         if (opp.is_remote && /\bremote in approved states\b/i.test(listingDescription(opp))) {
             return opp.country === 'US' ? 'Remote · Approved US states' : 'Remote · Approved states';
@@ -673,6 +690,10 @@
         if (/^new york$/i.test(region)) region = 'NY';
         if (region.toLowerCase() === city.toLowerCase()) region = '';
         const raw = String(opp.location_raw || '').trim();
+        if (opp.is_remote && !city && region) {
+            const offices = postingNotes(opp).offices;
+            if (offices.length) return [...offices, 'Remote (' + region + ')'].join(' · ');
+        }
         const choices = locationChoices(raw);
         if (opp.is_remote && opp.country === 'Canada' && choices.length === 2 &&
             choices.every(choice => /, Canada$/i.test(choice))) {
@@ -704,12 +725,15 @@
 
     function cardLocation(opp) {
         const place = getLocation(opp);
+        const homeCity = preferredCities()[0] || (state.statusFilter === 'all' && state.locationScope === 'local' ? 'New York' : '');
+        if (!state.sharedId && homeCity && opp.is_remote && postingNotes(opp).offices.length) {
+            const others = place.split(' · ').filter(city => cityKey(city) !== cityKey(homeCity));
+            return { place: others.join(' · '), fullPlace: place };
+        }
         // Shared links must stand alone. Remote work may still have a residency requirement.
         if (!place || state.sharedId || opp.is_remote || /\b(?:remote|on.site)\b/i.test(place)) return { place };
-        const localFeed = state.statusFilter === 'all' && state.locationScope === 'local';
-        const preferred = preferredCities()[0] || (localFeed ? 'New York' : '');
-        if (!preferred) return { place };
-        const home = cityKey(preferred);
+        if (!homeCity) return { place };
+        const home = cityKey(homeCity);
         const choices = locationChoices(opp.location_raw || '');
         if (choices.length) {
             const other = choices.filter(choice => cityKey(choice) !== home);
@@ -734,9 +758,23 @@
     const roleContext = /\b(?:you(?:'ll|’ll| will| must| are)|responsible for|this (?:role|position)|the (?:(?:executive|senior|lead) )?(?:producer|editor|director|candidate)|as (?:a|an|the) [^,]{1,60},|seeking (?:a|an)|looking for (?:a|an)|[0-9]+\+? years? of (?:relevant |professional )?experience|experience (?:in|with|producing|editing|managing))\b/i;
 
     function postingLines(opp) {
-        return listingDescription(opp).split(/\n+|[•●▪]+|(?<=[.!?])\s+(?=[A-Z]|\d{1,2}\+?\s*(?:years?|yrs)\b)(?![EPCM][DS]?T\b)/)
+        const lines = listingDescription(opp).split(/\n+|[•●▪]+|(?<=[.!?])\s+(?=[A-Z]|\d{1,2}\+?\s*(?:years?|yrs)\b)(?![EPCM][DS]?T\b)/)
             .map(line => line.replace(/^[\s*–-]+/, '').replace(/[\s*]+$/, '').replace(/\s+/g, ' ').trim())
             .map(line => line.replace(/^Workplace Location Overview\s+/i, ''));
+        // Some employer feeds flatten an entire qualifications list into
+        // one paragraph. Keep only the explicit conditions in the summary.
+        return lines.flatMap(line => {
+            const notes = [];
+            if (/\bwriting sample is required\s+(?:location|position type|time type)\s*:/i.test(line) &&
+                !/\b(?:no|not|optional) (?:a )?writing sample\b/i.test(line)) {
+                notes.push('Writing sample required.');
+            }
+            if (/\bflexibility to work morning and evening or weekend\b.{0,70}\bwork schedule changes frequently and with short notice\b/i.test(line) &&
+                !/\b(?:no|not|without) flexibility to work\b/i.test(line)) {
+                notes.push('Morning, evening or weekend shifts may change on short notice.');
+            }
+            return notes.length ? notes : [line];
+        });
     }
 
     function workTerm(lines) {
@@ -832,7 +870,7 @@
         const requested = lines.filter(line => materials.test(line)
             && /\b(?:submit|provide|include|attach|send|applicants?|applications?|please|your)\b/i.test(line));
         const deadline = lines.find(line => /\b(?:application deadline|apply by)\b/i.test(line));
-        const required = lines.find(line =>
+        const required = lines.find(line => /^writing sample (?:is )?required\.?$/i.test(line) ||
             /\bapplications? without\b.{0,95}\b(?:portfolios?|work samples?|reels?|links?)\b.{0,40}\b(?:will not be considered|will not be reviewed)\b/i.test(line));
         const fallback = lines.find(line => /\b(?:portfolio of (?:3d|your work)|(?:submit|provide) (?:a |your )?(?:resume|résumé|cv))\b/i.test(line));
         // Prefer a mandatory submission rule over a description of a good portfolio.
@@ -944,7 +982,8 @@
             /\b(?:must|requires?|required|expected|willingness|may include|may be required)\b/i.test(line)
             && /\b(?:nights? and weekends?|weekend coverage|working weekends?|evening or weekend work|weekends? as needed|in-person meetings|travel to .{1,55}required)\b/i.test(line)));
         const apply = applicationDetails(lines, allLines);
-        const notes = { workplace, apply, lines, schedule, duration, hours, term, shift, onsite, mode, partTime, remoteDay, weekly, alternative, remoteTravel, travelLimit };
+        const offices = statedOffices(opp);
+        const notes = { workplace, apply, lines, schedule, duration, hours, term, shift, onsite, mode, partTime, remoteDay, weekly, alternative, remoteTravel, travelLimit, offices };
         postingNotesCache.set(opp, notes);
         return notes;
     }
@@ -1056,6 +1095,7 @@
         for (const original of lines) {
             const line = original.replace(roleHeading, '');
             if (line.length < 24 || line.length > 245 || employerIntro.test(line)) continue;
+            if (/\b(?:vaccinat(?:ed|ion)|reference checks?|background checks?)\b/i.test(line)) continue;
             if (/\b(?:years?|yrs)\b/i.test(line) && optionalQualification.test(line)) continue;
             if (apply.includes(original) || workplace.includes(original) || genericIntro.test(line)) continue;
             if (/\$\s*\d|\b(?:salary range|pay range|base pay|compensation package)\b/i.test(line)) continue;
