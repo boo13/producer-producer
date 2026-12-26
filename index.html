@@ -254,7 +254,7 @@
 
     <script src="js/api.js?v=20261226-6"></script>
     <script src="js/auth.js?v=20260408"></script>
-    <script src="js/list.js?v=20261226-25"></script>
+    <script src="js/list.js?v=20261226-26"></script>
     <script>
         (function () {
             document.addEventListener('keydown', function (e) {
@@ -314,6 +314,7 @@
         </div>
         <form id="city-form">
             <label for="work-city" class="city-help">Hide this city on matching cards on this device.</label>
+            <div id="account-cities" class="city-help" hidden></div>
             <input type="text" id="work-city" list="city-options" placeholder="City, state" maxlength="60" autocomplete="off">
             <datalist id="city-options"></datalist>
             <div class="filter-footer">

@@ -15,6 +15,7 @@ async (page) => {
             score: 95,
             url: 'https://example.com/jobs/1',
             description: 'Lead daily video production and editorial planning.',
+            location_raw: 'New York, NY; Washington, DC',
             city: 'New York',
             state: 'NY',
             first_seen: new Date().toISOString(),
@@ -146,6 +147,8 @@ async (page) => {
                     version: 1,
                     digest_threshold: 60,
                     digest_enabled: false,
+                    locations: user.email === 'desktop@example.com' ?
+                        ['New York, NY', 'Brooklyn, NY; NYC', 'Remote (US)', 'NY'] : null,
                     created_at: new Date().toISOString(),
                     updated_at: new Date().toISOString(),
                 };
@@ -244,10 +247,36 @@ async (page) => {
     await expectText('.summary-stats', 'Added in 7 days');
     await signIn('desktop@example.com');
     await expectText('#digest-preferences-copy', 'Email alerts are off');
+    const firstLocation = page.locator('#company-list [data-opportunity-id="1"] .pp-data-loc');
+    const secondLocation = page.locator('#company-list [data-opportunity-id="2"] .pp-data-loc');
+    await expectText('.listings-rail .city-settings', 'My cities · 2');
+    await expectText('#company-list [data-opportunity-id="1"] .pp-data-loc', 'Also Washington, DC');
+    if (await secondLocation.count()) throw new Error('Second saved city was repeated');
+    await page.click('.listings-rail .city-settings');
+    await expectText('#account-cities', 'From your profile · New York, NY · Brooklyn, NY');
+    await expectText('#city-title', 'My cities');
+    await page.fill('#work-city', 'Washington, DC');
+    await page.click('#city-form [type=submit]');
+    if (await firstLocation.count()) throw new Error('A familiar office was repeated');
+    const firstButton = page.locator('#company-list [data-opportunity-id="1"] .pp-card-toggle');
+    if (await firstButton.getAttribute('aria-description') !== 'New York, NY · Washington, DC') {
+        throw new Error('Both familiar cities must remain accessible');
+    }
     await page.click('.listings-rail .city-settings');
     await page.fill('#work-city', 'Seattle, WA');
     await page.click('#city-form [type=submit]');
-    await expectText('.listings-rail .city-settings', 'Seattle, WA');
+    await expectText('.listings-rail .city-settings', 'My cities · 3');
+    if (await firstLocation.innerText() !== 'Also Washington, DC' || await secondLocation.count()) {
+        throw new Error('A device preference displaced the saved cities');
+    }
+    if (page.url().includes('Seattle') || page.url().includes('Brooklyn')) throw new Error('Private location in URL');
+    await page.click('.listings-rail .city-settings');
+    await page.click('#city-form .city-clear');
+    await expectText('.listings-rail .city-settings', 'My cities · 2');
+    if (await secondLocation.count()) throw new Error('Clearing the device also cleared saved cities');
+    await page.click('.listings-rail .city-settings');
+    await page.fill('#work-city', 'Seattle, WA');
+    await page.click('#city-form [type=submit]');
 
     await page.click('[data-opportunity-id="1"] .pp-card');
     await page.click('[data-opportunity-id="1"] .pp-action-save');
@@ -279,7 +308,7 @@ async (page) => {
 
     await page.reload();
     await expectText('#user-greeting', 'desktop@example.com');
-    await expectText('.listings-rail .city-settings', 'Seattle, WA');
+    await expectText('.listings-rail .city-settings', 'My cities · 3');
     await page.click('#status-chips [data-status="saved"]');
     await expectText('#company-list', 'Senior Producer');
     await page.click('#status-chips [data-status="passed"]');
@@ -301,6 +330,7 @@ async (page) => {
     await page.reload();
     await signIn('other-account@example.com');
     await expectText('.listings-rail .city-settings', 'Set my city');
+    if (await page.locator('#account-cities').textContent()) throw new Error('Previous user cities survived sign-out');
     await page.click('#status-chips [data-status="saved"]');
     await expectText('#company-list', 'No saved jobs yet');
     if (actions.get('other-account@example.com').size) throw new Error('Cross-account action replay');
