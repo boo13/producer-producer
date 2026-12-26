@@ -13,6 +13,7 @@ async (page) => {
                 '&lt;p&gt;Our mission is to make award-winning shows for all audiences.&lt;/p&gt;',
                 '&lt;p&gt;Book guests and shoot interviews in the field using a Sony camera.&lt;/p&gt;',
                 '&lt;p&gt;Produce an original documentary series for national broadcast.&lt;/p&gt;',
+                '&lt;p&gt;Edit video for the nightly broadcast.&lt;/p&gt;',
                 '&lt;p&gt;This position requires regular attendance in the office four days each week.&lt;/p&gt;',
                 '&lt;p&gt;Please submit a resume, cover letter and six work samples.&lt;/p&gt;',
             ].join('') },
@@ -31,16 +32,17 @@ async (page) => {
         { ...base, id: 4, title: 'Social Producer', score: 50, salary_min: 95000, url: 'javascript:void(0)',
             location_raw: 'Culver City, California, United States; New York, New York, United States; Washington, District of Columbia, United States',
             description: 'Our mission is to create award-winning shows for the next generation of viewers. ' +
+                'Benefits vary by full-time or part-time schedule. Remote and hybrid working options are not offered. ' +
                 'Application deadline is Friday from 1pm to 4pm. Manage temporary staff with 6 months of experience.' },
         { ...base, id: 5, title: 'Senior Story Editor, 60 Minutes', score: null, salary_raw: '$105,000 CAD',
             description: null, company_name: 'CBS', city: 'New York', state: 'NEW YORK' },
         { ...base, id: 6, title: 'Podcast Producer', score: 87, media_category: 'podcast',
             location_raw: 'Portland, OR', city: 'Portland', state: 'OR',
             url: 'http://boards.greenhouse.io/studio/jobs/6',
-            description: 'Record remote interviews and cut narrative audio segments for the weekly podcast. Film social-first clips for the show. Work with the video editor on each episode.' },
+            description: 'Record remote interviews and cut narrative audio segments for the weekly podcast. Film social-first clips for the show. Work with the video editor on each episode. This is a part-time position.' },
     ];
     const remoteJob = { ...base, id: 7, title: 'Senior Editor, Local Reporting', score: 88,
-        description: 'Candidates should be deeply rooted in the Twin Cities or Phoenix.',
+        description: 'Candidates should be deeply rooted in the Twin Cities or Phoenix. Video experience is a plus.',
         posted_date: '2025-01-14', source_updated_at: '2025-12-19',
         match_reasons: ['The employer updated this older posting recently.'],
         city: null, state: null, location_raw: 'Remote', country: 'US', is_remote: true, filter_status: 'exception' };
@@ -227,11 +229,20 @@ async (page) => {
     };
     check(await search('remote') === '2', 'Remote interviews counted as remote jobs');
     check((await search('remote interviews')).split(',')[0] === '6', 'Specific job skill was lost');
-    check(await search('video editors') === '2,6', 'Title match did not precede a mention in the body');
+    check(await search('video editors') === '2,1,6', 'Title, direct skill and collaborator mentions were not ranked in order');
+    check((await card(1).locator('.pp-search-excerpt').textContent()).includes('Edit video'), 'Direct editing duty was hidden');
+    check(!(await card(2).locator('.pp-search-excerpt').count()), 'Redundant excerpt for the exact role title');
+    check((await card(6).locator('.pp-search-excerpt').textContent()).includes('Work with the video editor'),
+        'A collaborator mention was presented without context');
     check(await search('NYC Sony') === '1', 'City alias did not combine with a skill');
-    check(await search('part time') === '', 'Department or other unrelated words matched part-time work');
+    check(await search('part time') === '6', 'Benefits or department boilerplate matched part-time work');
+    check(await search('part-time') === '6', 'Hyphenated part-time search changed the results');
+    check(await search('full-time') === '', 'General benefits language matched full-time work');
+    check(await search('hybrid') === '', 'A role denying hybrid work matched a hybrid search');
+    check(await search('NYC') === await search('New York'), 'City aliases return different jobs');
     check(await search('hourly') === '2', 'Pay period missing from search');
     await page.click('#desktop-browse .listing-reset');
+    check(!(await page.locator('.pp-search-excerpt').count()), 'Search excerpts persisted on the default feed');
 
     await page.click('#category-chips [data-category="news"]');
     check((await ids('#company-list')).join() === '1,3,5', 'News missed a named show');
@@ -272,6 +283,7 @@ async (page) => {
     check(await urlParam('q') === 'local reporting' && await urlParam('category') === 'news',
         'Expanding a search cleared the query or category');
     check(await page.locator('#listing-location').inputValue() === 'extended', 'Location filter did not update');
+    check(!(await search('video editor')).split(',').includes('7'), 'Video experience treated as an editing responsibility');
     await page.click('#desktop-browse .listing-reset');
     await page.focus('#listing-location');
     await page.keyboard.press('End');

@@ -59,6 +59,7 @@
     var overlayOpener = null;
     const descriptionCache = new WeakMap();
     const searchCache = new WeakMap();
+    let searchExcerpts = new WeakMap();
     const postingNotesCache = new WeakMap();
     const categoryCache = new WeakMap();
     var listingLoadGeneration = 0;
@@ -1414,6 +1415,13 @@
             dataGrid.classList.add('detail-only');
         }
         head.appendChild(dataGrid);
+        const excerpt = searchExcerpts.get(opp);
+        if (excerpt) {
+            const quote = document.createElement('q');
+            quote.className = 'pp-search-excerpt summary-only';
+            quote.textContent = excerpt;
+            head.appendChild(quote);
+        }
 
         var body = document.createElement('div');
         body.className = 'pp-card-body';
@@ -1554,26 +1562,88 @@
             .replace(/\b(producer|editor|journalist|videographer|photographer|sample)s\b/g, '$1');
     }
 
+    function jobConditions(opp, title, location) {
+        // An employer may list benefits for both full-time and part-time
+        // employees, or describe a hybrid format without offering hybrid work.
+        const text = listingDescription(opp).replace(/\s+/g, ' ')
+            .replace(/\b(?:full[- ]?time|part[- ]?time)\s*(?:or|and|\/)\s*(?:part[- ]?time|full[- ]?time)\b/gi, '');
+        const conditions = [];
+        for (const type of ['part', 'full']) {
+            const keyword = type + 'time';
+            const mode = type + '[- ]?time';
+            const explicit = new RegExp(
+                '\\b(?:employment type|job type|schedule|position type|status)\\s*[:–-]\\s*' + mode +
+                '\\b|\\b' + mode + '(?:,? (?:exempt|non-exempt|paid|temporary|permanent))? (?:job|role|position|schedule|opening|opportunity)\\b', 'i'
+            );
+            if (title.split(' ').includes(keyword) || explicit.test(text)) conditions.push(keyword);
+        }
+        const hybrid = /\bhybrid(?:[- ]permitted| (?:role|position|schedule|work model|work arrangement|workplace|work culture|work environment)| \d\s*(?:x|days?))\b|#li-hybrid\b/i;
+        const excluded = /\b(?:no|not a|not eligible for)\s+(?:remote (?:or|and) )?hybrid\b|\bhybrid\b.{0,38}\b(?:not offered|not available|not permitted|not an option)\b/i;
+        if (!excluded.test(text) && (/\bhybrid\b/.test(location) || hybrid.test(text))) conditions.push('hybrid');
+        if (/\b(?:on[- ]?site|in[- ]office) (?:work arrangement|position|role|schedule)\b/i.test(text)
+            || /\b(?:work arrangement|workplace)\s*:\s*on[- ]?site\b/i.test(text)) conditions.push('onsite');
+        return conditions;
+    }
+
     function searchFields(opp) {
         if (searchCache.has(opp)) return searchCache.get(opp);
         const title = searchText(opp.title);
         const company = searchText(opp.company_name);
         const location = searchText([getLocation(opp), opp.location_raw].join(' '));
-        const placeAlias = /\bnew york(?: city)?\b/.test(location) ? 'nyc' : '';
+        const placeAlias = /\b(?:nyc|new york(?: city)?)\b/.test(location) ? 'nyc' : '';
         const employerAlias = /^(?:the )?new york times$/.test(company) ? 'nyt' : company === 'nbcuniversal' ? 'nbc' : '';
         const raw = listedPay(opp);
         const pay = /\b(?:hourly|per hour)\b|\/\s*(?:hr|hour)\b/i.test(raw) ? 'hourly' : '';
-        const metadata = [title, company, employerAlias, location, placeAlias, searchText(opp.department), pay].join(' ');
+        const conditions = jobConditions(opp, title, location);
+        const metadata = [title, company, employerAlias, location, placeAlias, searchText(opp.department), pay, ...conditions].join(' ');
         const body = searchText([opp.requirements, listingDescription(opp)].join(' '));
-        const fields = { title, company, metadata, body };
+        const fields = { title, company, metadata, body, placeAlias, conditions };
         searchCache.set(opp, fields);
         return fields;
     }
 
+    function shortExcerpt(line, phrase) {
+        if (!line) return '';
+        if (line.length <= 145) return line;
+        const match = new RegExp(phrase.split(' ').join('[^\\p{L}\\p{N}]+'), 'iu');
+        const index = Math.max(0, line.search(match));
+        const start = Math.min(Math.max(0, index - 54), line.length - 145);
+        const end = Math.min(start + 145, line.length);
+        const before = start ? '…' : '';
+        const after = end < line.length ? '…' : '';
+        const fragment = line.slice(start, end);
+        const left = start ? fragment.replace(/^\S+\s+/, '') : fragment;
+        return before + (after ? left.replace(/\s+\S+$/, '') : left) + after;
+    }
+
+    function matchingExcerpt(opp, phrase, requireDuty) {
+        const needle = ' ' + phrase + ' ';
+        const lines = postingNotes(opp).lines.filter(line => (' ' + searchText(line) + ' ').includes(needle));
+        const duty = lines.find(line => !employerIntro.test(line) && (
+            /\b(?:edit|cut|produce|shoot|create|make|deliver|assemble|oversee|manage|develop|direct|publish|write)(?:s|ing|ed)?\b/i.test(line)
+            || /\b(?:video production|video editing|video journalism|video content|video storytelling)\b/i.test(line)
+        ));
+        const line = duty || (!requireDuty && lines.find(item => !employerIntro.test(item)));
+        return shortExcerpt(line, phrase);
+    }
+
+    function videoEditingRank(opp) {
+        const lines = postingNotes(opp).lines.filter(line => !employerIntro.test(line));
+        const applicant = lines.find(line => /\b(?:candidate|you(?:'ll|’ll| will| are)|seeking|looking for|as (?:a|an))\b.{0,55}\bvideo editors?\b/i.test(line));
+        const skill = lines.find(line => /\b(?:video[- ]editing|(?:edit(?:ing|s)?|cut)\s+(?:[a-z-]+\s+){0,2}videos?|edit and (?:publish|produce|deliver) (?:[a-z-]+\s+){0,2}videos?)\b/i.test(line));
+        const mention = lines.find(line => /\bvideo editors?\b/i.test(line));
+        const line = applicant || skill || mention;
+        if (!line) return 0;
+        searchExcerpts.set(opp, shortExcerpt(line, 'video'));
+        return applicant ? 4 : skill ? 3 : 1;
+    }
+
     function searchRank(opp, query, terms) {
         if (!query) return 1;
-        const { title, company, metadata, body } = searchFields(opp);
+        const { title, company, metadata, body, placeAlias, conditions } = searchFields(opp);
         const contains = (text, word) => (' ' + text + ' ').includes(' ' + word + ' ');
+        if (query === 'nyc' || query === 'new york' || query === 'new york city') return placeAlias ? 1 : 0;
+        if (terms.some(term => ['parttime', 'fulltime', 'hybrid', 'onsite'].includes(term) && !conditions.includes(term))) return 0;
         // Interviewing someone remotely does not make the opening remote.
         if (terms.includes('remote') && !opp.is_remote && !contains(body, query)) return 0;
         if (query === 'remote') return opp.is_remote ? 1 : 0;
@@ -1582,10 +1652,27 @@
         if (terms.every(term => contains(title, term))) return 4;
         const missing = terms.filter(term => !contains(metadata, term));
         if (!missing.length) return 3;
-        if (contains(body, query)) return 2;
+        // A producer who edits video is relevant even without "editor" in
+        // the title. A mention of a colleague is weaker, and a separate mention
+        // of the video team does not establish an editing responsibility.
+        if (terms.includes('video') && terms.includes('editor')
+            && missing.every(term => term === 'video' || term === 'editor')) {
+            return videoEditingRank(opp);
+        }
+        if (contains(body, query)) {
+            const excerpt = matchingExcerpt(opp, query, false);
+            if (excerpt) searchExcerpts.set(opp, excerpt);
+            return 2;
+        }
         // Combine a skill with a company, role or location. Avoid matching
         // unrelated words scattered through a long employer description.
-        return missing.length === 1 && contains(body, missing[0]) ? 1 : 0;
+        if (missing.length !== 1 || !contains(body, missing[0])) return 0;
+        const requireDuty = terms.length > 1 && ['video', 'audio', 'photo'].includes(missing[0])
+            && terms.some(term => ['editor', 'producer', 'director', 'journalist'].includes(term) && contains(title, term));
+        const excerpt = matchingExcerpt(opp, missing[0], requireDuty);
+        if (requireDuty && !excerpt) return 0;
+        if (excerpt) searchExcerpts.set(opp, excerpt);
+        return 1;
     }
 
     function getFilteredListings(ignoreScore = false) {
@@ -1705,6 +1792,7 @@
     }
 
     function renderListings() {
+        searchExcerpts = new WeakMap();
         updateListingError();
         var filtered = getFilteredListings();
         updateResultsCaption(filtered.length);

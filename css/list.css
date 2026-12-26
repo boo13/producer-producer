@@ -1371,6 +1371,14 @@ input {
     overflow-wrap: anywhere;
 }
 
+.pp-search-excerpt {
+    display: block;
+    font: 400 0.86rem/1.45 var(--font-sans);
+    color: var(--ink-mute);
+    margin-top: 0.5rem;
+    overflow-wrap: anywhere;
+}
+
 .pp-card-body {
     display: none;
     padding: 0 18px 18px;
