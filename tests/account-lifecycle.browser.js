@@ -235,6 +235,10 @@ async (page) => {
     await expectText('.summary-stats', 'Added in 7 days');
     await signIn('desktop@example.com');
     await expectText('#digest-preferences-copy', 'not subscribed');
+    await page.click('.listings-rail .city-settings');
+    await page.fill('#work-city', 'Seattle, WA');
+    await page.click('#city-form [type=submit]');
+    await expectText('.listings-rail .city-settings', 'Seattle, WA');
 
     await page.click('[data-opportunity-id="1"] .pp-card');
     await page.click('[data-opportunity-id="1"] .pp-action-save');
@@ -266,6 +270,7 @@ async (page) => {
 
     await page.reload();
     await expectText('#user-greeting', 'desktop@example.com');
+    await expectText('.listings-rail .city-settings', 'Seattle, WA');
     await page.click('#status-chips [data-status="saved"]');
     await expectText('#company-list', 'Senior Producer');
     await page.click('#status-chips [data-status="passed"]');
@@ -286,12 +291,14 @@ async (page) => {
 
     await page.reload();
     await signIn('other-account@example.com');
+    await expectText('.listings-rail .city-settings', 'Set my city');
     await page.click('#status-chips [data-status="saved"]');
     await expectText('#company-list', 'No saved jobs yet');
     if (actions.get('other-account@example.com').size) throw new Error('Cross-account action replay');
     await page.click('#sign-out-btn');
     await page.waitForSelector('#sign-in-btn:not(.is-hidden)');
 
+    await page.click('#show-alerts');
     await page.fill('#newsletter-email', 'subscriber@example.com');
     await page.click('#newsletter-form button[type="submit"]');
     await page.fill('#otp-input', '123456');
@@ -361,8 +368,8 @@ async (page) => {
     if (mobileActions.get(3) !== 'applied') throw new Error('Mobile applied did not persist');
 
     await page.reload();
-    await expectText('#m-saved-ct', '1 saved');
-    await expectText('#m-applied-ct', '1 applied');
+    await expectText('#m-status-tabs [data-status=saved]', 'Saved 1');
+    await expectText('#m-status-tabs [data-status=applied]', 'Applied 1');
     await page.click('[data-mobile-status="true"][data-status="saved"]');
     await expectText('#m-feed', 'Senior Producer');
     await page.click('[data-mobile-status="true"][data-status="applied"]');
@@ -379,7 +386,7 @@ async (page) => {
     await page.click('[data-mobile-status="true"][data-status="all"]');
     await expectText('#m-feed', 'Podcast Producer');
     await page.reload();
-    await expectText('#m-applied-ct', '0 applied');
+    await expectText('#m-status-tabs [data-status=applied]', 'Applied');
     await expectText('#m-feed', 'Podcast Producer');
     if (mobileActions.has(2) || mobileActions.has(3)) throw new Error('Mobile clears did not persist');
     await page.click('[data-opportunity-id="2"] .pp-card-toggle');

@@ -4,7 +4,6 @@
     const DEFAULT_MIN_SCORE = 0;
     const PAGE_SIZE = 100;
     const MAX_PAGES = 50;
-    const LIFECYCLE_DAYS = 21;
     const CATEGORIES = ['all', 'producer', 'news', 'podcast', 'video', 'social'];
     const SORTS = ['recommended', 'score', 'newest', 'posted', 'pay'];
     const LOCATIONS = ['local', 'remote', 'extended'];
@@ -30,6 +29,7 @@
         search: '',
         sort: 'recommended',
         locationScope: 'local',
+        workCity: '',
         extraJobs: null,
         includeOlder: false,
         olderJobs: null,
@@ -84,10 +84,7 @@
         statusChips: $id('status-chips'),
         statusFilterGroup: $id('status-filter-group'),
         refreshBtn: $id('refresh-btn'),
-        connectionIndicator: $id('connection-indicator'),
-        latencyText: $id('latency-text'),
         resultsCaption: $id('results-caption'),
-        lastUpdated: $id('last-updated'),
         errorBanner: $id('error-banner'),
         summaryTotal: $id('summary-total'),
         summaryCompanies: $id('summary-companies'),
@@ -119,11 +116,69 @@
         return String(user.id || user.email);
     }
 
+    function cityStorageKey() {
+        if (activeAccount === null) return 'pp_guest_city';
+        const id = window.api?.getCurrentUser()?.id;
+        return id ? 'pp_city_' + id : null;
+    }
+
+    function preferredCities() {
+        if (state.workCity) return [state.workCity];
+        if (state.userConfig?.locations?.length === 1) return state.userConfig.locations;
+        return [];
+    }
+
+    function syncCityButtons() {
+        const city = preferredCities()[0];
+        document.querySelectorAll('.city-settings').forEach(button => {
+            button.textContent = city ? 'My city · ' + city : 'Set my city';
+        });
+    }
+
+    function showCitySettings() {
+        const dialog = $id('city-dialog');
+        const field = $id('work-city');
+        field.value = state.workCity;
+        field.placeholder = preferredCities()[0] || 'City, state';
+        const options = $id('city-options');
+        const cities = new Set();
+        for (const job of availableListings()) {
+            if (job.is_remote) continue;
+            const site = getLocation(job);
+            if (site) site.split(' · ').filter(place => place !== 'Hybrid').forEach(place => cities.add(place));
+        }
+        options.replaceChildren(...[...cities].sort().map(place => new Option(place)));
+        dialog.showModal();
+        field.focus();
+        field.select();
+    }
+
+    function setWorkCity(value) {
+        state.workCity = value.trim().slice(0, 60);
+        const key = cityStorageKey();
+        if (key) {
+            try {
+                if (state.workCity) localStorage.setItem(key, state.workCity);
+                else localStorage.removeItem(key);
+            } catch {}
+        }
+        syncCityButtons();
+        $id('city-dialog').close();
+        renderListings();
+    }
+
     function changeAccount() {
         const account = accountKey();
         if (account === activeAccount) return false;
         closeOverlay();
         activeAccount = account;
+        state.userConfig = null;
+        state.workCity = '';
+        const key = cityStorageKey();
+        if (key) {
+            try { state.workCity = (localStorage.getItem(key) || '').slice(0, 60); } catch {}
+        }
+        syncCityButtons();
         resetGuestHistory();
         statusRevision++;
         statusWrites.clear();
@@ -380,19 +435,6 @@
         return Number(value || 0).toLocaleString('en-US');
     }
 
-    function fmtDateTime(value) {
-        if (!value) return '—';
-        const date = new Date(value);
-        if (Number.isNaN(date.getTime())) return '—';
-        return date.toLocaleString('en-US', {
-            month: 'short',
-            day: 'numeric',
-            year: 'numeric',
-            hour: 'numeric',
-            minute: '2-digit',
-        });
-    }
-
     function listingTimestamp(value) {
         if (typeof value !== 'string') return NaN;
         // The API stores timestamps in UTC. Older responses can omit the zone.
@@ -415,7 +457,7 @@
     function listingDate(opp) {
         if (Number.isFinite(listingTimestamp(opp.posted_date))) return 'Posted ' + fmtDate(opp.posted_date);
         if (Number.isFinite(listingTimestamp(opp.first_seen))) return 'Added ' + fmtDate(opp.first_seen);
-        return 'Date unknown';
+        return '';
     }
 
     function updateDate(opp) {
@@ -451,6 +493,12 @@
         const minLabel = formatAmount(min);
         const maxLabel = formatAmount(max);
 
+        if ([min, max].some(amount => amount >= 1000 && amount % 100 !== 0)) {
+            const full = amount => '$' + fmtInteger(amount);
+            if (minLabel && maxLabel) return min === max ? full(min) : full(min) + '–' + full(max);
+            if (maxLabel) return 'Up to ' + full(max);
+            if (minLabel) return 'From ' + full(min);
+        }
         if (minLabel && maxLabel) {
             return minLabel === maxLabel ? minLabel : `${minLabel}–${maxLabel}`;
         }
@@ -536,22 +584,6 @@
         return Math.max(0, Math.floor((Date.now() - timestamp) / 86400000));
     }
 
-    function freshColor(t) {
-        const normalized = Math.max(0, Math.min(1, t));
-        if (normalized < 0.5) {
-            const k = normalized / 0.5;
-            return `rgb(${Math.round(90 + k * 138)},${Math.round(107 - k * 7)},${Math.round(45 - k * 17)})`;
-        }
-        const k = (normalized - 0.5) / 0.5;
-        return `rgb(${Math.round(228 - k * 90)},${Math.round(100 - k * 64)},${Math.round(28 - k * 4)})`;
-    }
-
-    function ageLabel(age) {
-        if (age === 0) return 'Added today';
-        if (age === 1) return 'Added 1 day ago';
-        return `Added ${age} days ago`;
-    }
-
     function locationChoices(raw) {
         const places = raw.split(/;|(?<!,)\s+or\s+(?=[a-z])/i).map(item => item.trim()).filter(Boolean);
         if (places.length < 2) return [];
@@ -563,6 +595,27 @@
             .replace(/^Washington\s+D\.?C\.?$/i, 'Washington, DC')
             .replace(/^New York$/i, 'New York, NY')
             .replace(/^Remote\s*[-–]\s*USA?$/i, 'Remote (US)'));
+    }
+
+    function cityKey(place) {
+        const text = String(place || '').toLowerCase().replace(/\./g, '').replace(/[,\s]+/g, ' ').trim();
+        if (/^(?:nyc|new york(?: city)?(?: ny| new york)?)$/.test(text)) {
+            return 'new york';
+        }
+        if (/^(?:dc|washington dc|washington district of columbia)$/.test(text)) return 'washington dc';
+        if (/^(?:sf|san francisco(?: ca| california)?)$/.test(text)) return 'san francisco';
+        if (/^los angeles(?: ca| california)?$/.test(text)) return 'los angeles';
+        return text;
+    }
+
+    function isExpectedPlace(opp, location) {
+        // A city preference never hides travel, other offices, or a regional restriction.
+        if (state.sharedId || opp.is_remote || /\b(?:hybrid|remote|on.site)\b/i.test(location) ||
+            location.includes(' · ') || locationChoices(opp.location_raw || '').length) return false;
+        const preferred = preferredCities();
+        const places = preferred.length ? preferred : state.locationScope === 'local' ? ['New York'] : [];
+        const city = cityKey(location);
+        return places.some(place => cityKey(place) === city && city !== '');
     }
 
     function getLocation(opp) {
@@ -584,11 +637,6 @@
             place = [place, work].filter(Boolean).join(' · ');
         }
         return place || null;
-    }
-
-    function isHot(opp) {
-        const age = jobAge(opp);
-        return (opp.score || 0) >= 90 && age !== null && age <= 2;
     }
 
     const employerIntro = /\b(?:our mission|equal opportunity|all qualified applicants|award-winning (?:company|shows)|global leader|benefits package|we are proud|we are committed|our company|company overview|our values|we believe|we offer|we strive|who we are|accommodations|job applicants|privacy policy|terms of use|discrimination|diversity and inclusion|whatever your role|work with talented teams|in every role|opportunity to make an impact|we are an employer|we are a team)\b/i;
@@ -630,9 +678,21 @@
         const deadline = lines.find(line => /\b(?:application deadline|apply by)\b/i.test(line));
         const fallback = lines.find(line => /\b(?:portfolio of (?:3d|your work)|(?:submit|provide) (?:a |your )?(?:resume|résumé|cv))\b/i.test(line));
         const apply = [...new Set([deadline, ...requested, fallback].filter(Boolean))].slice(0, 2);
-        const notes = { workplace, apply, lines };
+        const notes = { workplace, apply, lines, schedule };
         postingNotesCache.set(opp, notes);
         return notes;
+    }
+
+    function officeSummary(opp) {
+        const { schedule } = postingNotes(opp);
+        if (!schedule || !/\b(?:office|on[- ]site)\b/i.test(schedule) ||
+            /\b(?:no|not|may|can|could|optional|up to|at most|less than|depending|unless|either|or)\b/i.test(schedule)) return '';
+        const matches = [...schedule.matchAll(/\b([1-5]|one|two|three|four|five)\s+days?\s+(?:a|each|per)\s+week\b/gi)];
+        if (matches.length !== 1 || /\b(?:[1-5]|one|two|three|four|five)\s*(?:[-–]|to)\s*[1-5a-z]+\s+days?\b/i.test(schedule)) return '';
+        const count = matches[0][1].toLowerCase();
+        const days = Number(count) || ['one', 'two', 'three', 'four', 'five'].indexOf(count) + 1;
+        const minimum = /\b(?:minimum|at least|no fewer than)\b/i.test(schedule) ? '+' : '';
+        return days + minimum + (days === 1 ? ' day' : ' days') + '/week in office';
     }
 
     function appendPostingNotes(opp, body) {
@@ -777,25 +837,6 @@
 
             container.appendChild(p);
         });
-    }
-
-    async function checkHealth() {
-        const dot = els.connectionIndicator?.querySelector('.indicator-dot');
-        const text = els.connectionIndicator?.querySelector('.indicator-text');
-
-        try {
-            const start = performance.now();
-            await window.api.healthCheck();
-            const latency = Math.round(performance.now() - start);
-
-            if (dot) dot.className = 'indicator-dot online';
-            if (text) text.textContent = 'Online';
-            if (els.latencyText) els.latencyText.textContent = `${latency}ms`;
-        } catch {
-            if (dot) dot.className = 'indicator-dot offline';
-            if (text) text.textContent = 'Offline';
-            if (els.latencyText) els.latencyText.textContent = '';
-        }
     }
 
     function setLoading(isLoading) {
@@ -1045,49 +1086,6 @@
         return listings.sort((a, b) => value(b) - value(a));
     }
 
-    function buildFreshBar(opp) {
-        var age = jobAge(opp);
-        if (age === null || age > LIFECYCLE_DAYS || opp.is_active === false) return null;
-        var t = Math.min(1, age / LIFECYCLE_DAYS);
-        var color = freshColor(t);
-        var label = ageLabel(age);
-
-        var fresh = document.createElement('div');
-        fresh.className = 'pp-fresh';
-        fresh.title = 'Time since this job was added to the 21-day feed';
-
-        var freshLbl = document.createElement('span');
-        freshLbl.className = 'pp-fresh-lbl';
-        freshLbl.style.color = color;
-        freshLbl.textContent = label;
-        fresh.appendChild(freshLbl);
-
-        var track = document.createElement('div');
-        track.className = 'pp-fresh-track';
-        fresh.appendChild(track);
-
-        var fill = document.createElement('div');
-        fill.className = 'pp-fresh-fill';
-        fill.style.width = (t * 100) + '%';
-        fill.style.background = color;
-        track.appendChild(fill);
-
-        [7, 14, 21].forEach(function(day) {
-            var tick = document.createElement('div');
-            tick.className = 'pp-fresh-tick';
-            tick.style.left = ((day / LIFECYCLE_DAYS) * 100) + '%';
-            track.appendChild(tick);
-        });
-
-        var marker = document.createElement('div');
-        marker.className = 'pp-fresh-marker';
-        marker.style.left = (t * 100) + '%';
-        marker.style.background = color;
-        track.appendChild(marker);
-
-        return fresh;
-    }
-
     function originalLink(opp, mobile) {
         const url = opp.is_active === false ? null : safeExternalUrl(opp.url);
         if (!url) return null;
@@ -1096,7 +1094,7 @@
         link.href = url;
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
-        link.textContent = mobile ? 'View original posting ↗' : 'View original ↗';
+        link.textContent = mobile ? 'View original posting' : 'View original';
         link.setAttribute('aria-label', 'View original posting for ' + opp.title + ' in a new tab');
         return link;
     }
@@ -1236,7 +1234,11 @@
         wrap.setAttribute('data-opportunity-id', opp.id);
 
         var scoreEl = document.createElement('div');
-        scoreEl.className = 'pp-score' + (isHot(opp) ? ' is-hot' : '');
+        scoreEl.className = 'pp-score';
+        if (state.sort !== 'score' && !(state.minScore && state.statusFilter === 'all')) {
+            scoreEl.hidden = true;
+        }
+        if (opp.score == null) scoreEl.hidden = true;
         scoreEl.textContent = opp.score == null ? '—' : Math.round(opp.score);
         scoreEl.setAttribute('role', 'img');
         scoreEl.setAttribute('aria-label', opp.score == null ? 'No match score' : 'Match score ' + scoreEl.textContent + ' out of 100');
@@ -1281,15 +1283,33 @@
         coTag.textContent = listingDate(opp);
 
         coRow.appendChild(coName);
-        coRow.appendChild(coTag);
+        if (coTag.textContent) coRow.appendChild(coTag);
         const status = document.createElement('span');
         status.className = 'pp-card-status';
         if (opp.is_active === false) status.textContent = opp.unavailable ? 'Unavailable' : 'Closed';
         coRow.appendChild(status);
         const updated = updateDate(opp);
-        if (updated) appendDataCell(coRow, 'pp-co-tag', updated);
-        titleArea.appendChild(coRow);
+        if (updated) {
+            appendDataCell(coRow, 'pp-co-tag', updated);
+            if (jobAge(opp) > 21 || listingTimestamp(opp.posted_date) < Date.now() - 21 * 86400000) {
+                coTag.classList.add('detail-only');
+            } else {
+                coRow.lastElementChild.classList.add('detail-only');
+            }
+        }
+        if (opp.posted_date && opp.first_seen) {
+            appendDataCell(coRow, 'pp-co-tag detail-only', 'Added ' + fmtDate(opp.first_seen));
+        }
+        coRow.querySelectorAll('.pp-co-tag:not(.detail-only)').forEach(tag => {
+            const year = new Date().getUTCFullYear();
+            if (tag.textContent.endsWith(', ' + year)) {
+                tag.dataset.fullDate = tag.textContent;
+                tag.dataset.shortDate = tag.textContent.replace(', ' + year, '');
+                tag.textContent = tag.dataset.shortDate;
+            }
+        });
         titleArea.appendChild(title);
+        titleArea.appendChild(coRow);
         head.appendChild(titleArea);
         card.appendChild(head);
         updateCardState(card, statusFromSnapshot(statusSnapshot(opp.id)));
@@ -1298,14 +1318,21 @@
         dataGrid.className = 'pp-data-grid';
 
         var sal = formatSalary(opp.salary_min, opp.salary_max, listedPay(opp));
-        appendDataCell(dataGrid, 'pp-data-lbl', 'PAY');
         appendDataCell(dataGrid, 'pp-data-sal', sal);
-        appendDataCell(dataGrid, 'pp-data-lbl', 'LOCATION');
-        appendDataCell(dataGrid, 'pp-data-loc', getLocation(opp) || 'Location not listed');
+        const location = getLocation(opp);
+        const city = location?.replace(/ · Hybrid$/, '');
+        const expected = isExpectedPlace(opp, city || '');
+        appendDataCell(dataGrid, 'pp-data-loc', location || 'Location not listed');
+        dataGrid.lastElementChild.classList.toggle('detail-only', !location || expected);
+        if (expected) {
+            const arrangement = officeSummary(opp) || (city !== location ? 'Hybrid' : '');
+            if (arrangement) appendDataCell(dataGrid, 'pp-work-summary summary-only', arrangement);
+        }
+        if (!opp.salary_min && !opp.salary_max && !listedPay(opp)) dataGrid.firstElementChild.classList.add('detail-only');
+        if (Array.from(dataGrid.children).every(cell => cell.classList.contains('detail-only'))) {
+            dataGrid.classList.add('detail-only');
+        }
         head.appendChild(dataGrid);
-
-        var freshBar = buildFreshBar(opp);
-        if (freshBar) head.appendChild(freshBar);
 
         var body = document.createElement('div');
         body.className = 'pp-card-body';
@@ -1334,6 +1361,10 @@
             if (expanded) renderDetails();
             body.classList.toggle('is-open', expanded);
             card.classList.toggle('is-expanded', expanded);
+            wrap.classList.toggle('is-expanded', expanded);
+            coRow.querySelectorAll('[data-short-date]').forEach(tag => {
+                tag.textContent = expanded ? tag.dataset.fullDate : tag.dataset.shortDate;
+            });
             toggle.setAttribute('aria-expanded', String(expanded));
         }
         toggle.addEventListener('click', toggleDetails);
@@ -1361,13 +1392,16 @@
     }
 
     function appendMatchReasons(opp, body) {
-        if (!Array.isArray(opp.match_reasons)) return;
-        const reasons = [...new Set(opp.match_reasons.filter(reason => typeof reason === 'string' && reason.trim()))].slice(0, 5);
-        if (!reasons.length) return;
+        const source = Array.isArray(opp.match_reasons) ? opp.match_reasons : [];
+        const reasons = [...new Set(source.filter(reason => typeof reason === 'string' && reason.trim()))].slice(0, 5);
+        if (!reasons.length) {
+            if (opp.score != null) appendDataCell(body, 'pp-score-note', 'Match score ' + Math.round(opp.score) + '/100');
+            return;
+        }
         const details = document.createElement('details');
         details.className = 'pp-match';
         const summary = document.createElement('summary');
-        summary.textContent = 'Why this match?';
+        summary.textContent = 'Why this match?' + (opp.score == null ? '' : ' · ' + Math.round(opp.score) + '/100');
         details.appendChild(summary);
         const list = document.createElement('ul');
         reasons.forEach(reason => {
@@ -1381,7 +1415,7 @@
 
     function appendRoleDetails(opp, body, mode) {
         appendPostingNotes(opp, body);
-        if (mode === 'feed') appendMatchReasons(opp, body);
+        appendMatchReasons(opp, body);
         var bullets = getBullets(opp);
         if (bullets.length) {
             var bulletsLabel = document.createElement('div');
@@ -1656,6 +1690,9 @@
         if ($id('m-results-caption')) {
             $id('m-results-caption').textContent = loadingListings || loadingGuestHistory || loadingMoreJobs()
                 ? 'Loading…' : countText;
+            const place = status !== 'all' || state.sharedId ? '' :
+                state.locationScope === 'local' ? 'NYC area' : state.locationScope === 'remote' ? 'Remote' : '';
+            $id('m-results-place').textContent = place;
         }
     }
 
@@ -1763,9 +1800,6 @@
                 if (!state.isMobile) view?.querySelector('.pp-browse-all')?.scrollIntoView({ block: 'start' });
             }
             if (state.statusFilter === 'all') renderFeaturedCompanies();
-            if (els.lastUpdated) {
-                els.lastUpdated.textContent = `Checked ${fmtDateTime(new Date())}`;
-            }
         } catch (error) {
             if (generation !== listingLoadGeneration) return;
             console.error('Failed to load listings:', error);
@@ -1775,7 +1809,6 @@
         } finally {
             if (generation === listingLoadGeneration) {
                 setLoading(false);
-                await checkHealth();
             }
         }
     }
@@ -1842,6 +1875,17 @@
         if (els.minScoreInput) els.minScoreInput.disabled = state.statusFilter !== 'all';
         const mobileScore = $id('m-min-score');
         if (mobileScore) mobileScore.disabled = state.statusFilter !== 'all';
+        const filters = $id('show-filters');
+        if (filters) {
+            const active = [state.category !== 'all', state.sort !== 'recommended',
+                state.statusFilter === 'all' && state.minScore > 0,
+                state.statusFilter === 'all' && state.locationScope !== 'local',
+                state.statusFilter === 'all' && state.includeOlder].filter(Boolean).length;
+            filters.textContent = active ? 'Filters · ' + active : 'Filters';
+            filters.classList.toggle('has-filters', active > 0);
+        }
+        const advanced = document.querySelector('.rail-options');
+        if (advanced && (state.minScore > 0 || state.includeOlder)) advanced.open = true;
     }
 
     function updateStatusVisibility() {
@@ -1851,8 +1895,6 @@
     function renderMobileFilters() {
         var el = document.getElementById('m-filters');
         if (!el) return;
-
-        el.innerHTML = '';
 
         const views = document.createElement('div');
         views.className = 'm-filter-views';
@@ -1865,7 +1907,10 @@
         });
         score.addEventListener('change', () => commitMinScore(score.value));
         views.appendChild(score);
-        el.appendChild(views);
+        const label = document.createElement('span');
+        label.className = 'filter-label';
+        label.textContent = 'Category';
+        el.appendChild(label);
 
         const categories = document.createElement('div');
         categories.className = 'm-filter-categories';
@@ -1889,38 +1934,47 @@
             pill.setAttribute('data-status', filter.key);
             pill.setAttribute('data-mobile-status', 'true');
             pill.textContent = filter.label;
-            if (filter.key === 'all') {
-                pill.textContent = 'All';
-                const jobs = document.createElement('span');
-                jobs.textContent = ' Jobs';
-                pill.appendChild(jobs);
-                pill.setAttribute('aria-label', filter.label);
-            }
             pill.addEventListener('click', function() {
                 setStatusFilter(filter.key);
             });
-            views.insertBefore(pill, score);
+            $id('m-status-tabs').appendChild(pill);
         });
         const older = document.createElement('button');
         older.type = 'button';
         older.className = 'm-filter-pill listing-updates';
-        older.textContent = 'Older';
-        const suffix = document.createElement('span');
-        suffix.textContent = ' posts';
-        older.appendChild(suffix);
+        older.textContent = 'Older posts';
         older.setAttribute('aria-label', 'Include older posts updated by employers in the last 21 days');
         views.appendChild(older);
+        el.appendChild(views);
     }
 
     function updateMobileCounts() {
-        var sEl = document.getElementById('m-saved-ct');
-        var aEl = document.getElementById('m-applied-ct');
-        if (sEl) sEl.textContent = state.savedIds.size + ' saved';
-        if (aEl) aEl.textContent = state.appliedIds.size + ' applied';
+        STATUS_FILTERS.forEach(filter => {
+            const count = filter.store && state[filter.store].size;
+            document.querySelectorAll('[data-status="' + filter.key + '"]').forEach(button => {
+                const label = count ? filter.label + ' ' + fmtInteger(count) : filter.label;
+                if (button.textContent !== label) button.textContent = label;
+            });
+        });
     }
 
     function bindEvents() {
         const template = $id('browse-controls');
+        const mobileDialog = $id('m-filter-dialog');
+        const cityDialog = $id('city-dialog');
+        $id('show-alerts')?.addEventListener('click', () => $id('digest').showModal());
+        document.querySelectorAll('.settings-dialog').forEach(dialog => {
+            dialog.querySelector('.settings-close').addEventListener('click', () => dialog.close());
+            dialog.addEventListener('keydown', cycleModalFocus);
+        });
+        document.querySelectorAll('.city-settings').forEach(button => button.addEventListener('click', showCitySettings));
+        $id('city-form').addEventListener('submit', event => {
+            event.preventDefault();
+            setWorkCity($id('work-city').value);
+        });
+        cityDialog.querySelector('.city-clear').addEventListener('click', () => setWorkCity(''));
+        mobileDialog.querySelector('.settings-done').addEventListener('click', () => mobileDialog.close());
+        mobileDialog.querySelector('.listing-reset').addEventListener('click', resetBrowseFilters);
         ['desktop-browse', 'mobile-browse'].forEach(id => {
             const root = $id(id);
             if (!root || !template) return;
@@ -1938,11 +1992,25 @@
                     if (state.isMobile) search.blur();
                 }
             });
-            root.querySelector('.listing-sort').addEventListener('change', event => {
+            const sort = root.querySelector('.listing-sort');
+            const reset = root.querySelector('.listing-reset');
+            sort.addEventListener('change', event => {
                 state.sort = event.target.value;
                 applyBrowseFilters();
             });
-            root.querySelector('.listing-reset').addEventListener('click', resetBrowseFilters);
+            if (id === 'mobile-browse') {
+                $id('m-filters').appendChild(sort);
+                const filters = document.createElement('button');
+                filters.type = 'button';
+                filters.id = 'show-filters';
+                filters.className = 'show-filters';
+                filters.setAttribute('aria-haspopup', 'dialog');
+                filters.textContent = 'Filters';
+                filters.addEventListener('click', () => mobileDialog.showModal());
+                reset.replaceWith(filters);
+            } else {
+                reset.addEventListener('click', resetBrowseFilters);
+            }
         });
         els.minScoreInput?.addEventListener('input', event => commitMinScore(event.target.value));
         els.thresholdForm?.addEventListener('submit', event => event.preventDefault());
@@ -2091,7 +2159,10 @@
         try {
             const config = await window.api.getUserConfig();
             if (!isAuthenticated() || config.user_id !== window.api.getCurrentUser()?.id) return;
+            const oldCities = preferredCities().join('|');
             state.userConfig = config;
+            syncCityButtons();
+            if (oldCities !== preferredCities().join('|')) renderListings();
             renderDigestPreference();
         } catch {
             if (els.digestPreferencesCopy) {
@@ -2478,7 +2549,6 @@
         if (!overlay || !flipper || !content || overlay.open) return;
         overlayOpener = opener;
 
-        const hot = isHot(opp);
         const sal = formatSalary(opp.salary_min, opp.salary_max, listedPay(opp));
         const loc = getLocation(opp);
 
@@ -2505,7 +2575,7 @@
         body.className = 'm-overlay-body';
 
         const co = document.createElement('div');
-        co.className = 'm-overlay-co' + (hot ? ' is-hot' : '');
+        co.className = 'm-overlay-co';
         co.textContent = opp.company_name || '';
         body.appendChild(co);
 
@@ -2583,18 +2653,38 @@
         handleAuthChanged(e.detail || {});
     });
 
+    let digestDialogFromHash;
+
     function showDigestSettings() {
         if (location.hash !== '#digest') return;
         if (state.isMobile) {
-            if (!isAuthenticated()) openAuthDialog();
-            else getMobileDigestBtn()?.focus();
+            if (!isAuthenticated()) {
+                digestDialogFromHash = $id('auth-dialog');
+                openAuthDialog();
+            } else {
+                getMobileDigestBtn()?.focus();
+                clearDigestAnchor();
+            }
         } else {
-            $id('digest')?.scrollIntoView({ block: 'start' });
+            digestDialogFromHash = $id('digest');
+            if (digestDialogFromHash && !digestDialogFromHash.open) digestDialogFromHash.showModal();
         }
+    }
+
+    function clearDigestAnchor(event) {
+        // A queued close from an earlier dialog must leave a newly opened link intact.
+        if (event && (event.currentTarget !== digestDialogFromHash || event.currentTarget.open)) return;
+        digestDialogFromHash = null;
+        if (location.hash !== '#digest') return;
+        const url = new URL(location.href);
+        url.hash = '';
+        history.replaceState(history.state, '', url);
     }
 
     window.addEventListener('hashchange', showDigestSettings);
     document.addEventListener('DOMContentLoaded', function() {
+        $id('digest')?.addEventListener('close', clearDigestAnchor);
+        $id('auth-dialog')?.addEventListener('close', clearDigestAnchor);
         changeAccount();
         renderMobileFilters();
         updateMobileCounts();
@@ -2642,6 +2732,9 @@
         state.isMobile = e.matches;
         if (!state.isMobile) {
             closeOverlay();
+            $id('m-filter-dialog')?.close();
+        } else {
+            $id('digest')?.close();
         }
         renderListings();
     });
