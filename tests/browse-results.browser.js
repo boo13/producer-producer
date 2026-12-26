@@ -20,30 +20,35 @@ async (page) => {
                 '&lt;p&gt;Please submit a resume, cover letter and six work samples.&lt;/p&gt;',
             ].join('') },
         { ...base, id: 2, title: 'Video Editor', score: 62, salary_raw: '$16.50 per hour',
-            description: 'Ability to work nights, weekends, and holidays. Edit recorded video. A valid driver’s license preferred.',
+            description: 'Ability to work nights, weekends, and holidays. Edit recorded video. A valid driver’s license preferred. ' +
+                '5+ years of editing experience preferred. 10+ years of experience is a plus. 18 years of age or older.',
             salary_min: 34320, first_seen: ago(1), city: 'Trenton', state: 'NJ', is_remote: true },
         { ...base, id: 3, title: 'Crash Producer, TODAY', score: 92, first_seen: ago(18),
             location_raw: 'Washington DC or New York',
             source_updated_at: '2025-12-25', match_reasons: ['The title points to production work.'],
             salary_max: 155000, posted_date: '2025-12-25',
             description: 'This role requires three days a week in the office. ' +
+                'Actual salaries will vary based on factors including but not limited to geographic location and market data. ' +
                 'Our Washington office is open to the News role only. ' +
                 'Work Sunday through Thursday, 12:00 p.m. to 9:00 p.m. ET. ' +
                 'This is a short term position with an estimated duration of 6 months or less. ' +
+                'Qualifications & Experience… Minimum of 5 years of production experience in a newsroom. ' +
                 'Produce breaking news. '.repeat(350) },
         { ...base, id: 4, title: 'Social Producer', score: 50, salary_min: 95000, url: 'javascript:void(0)',
             location_raw: 'Culver City, California, United States; New York, New York, United States; Washington, District of Columbia, United States',
             description: 'Our mission is to create award-winning shows for the next generation of viewers. ' +
                 'Benefits vary by full-time or part-time schedule. Remote and hybrid working options are not offered. ' +
                 'Application deadline is Friday from 1pm to 4pm. Manage temporary staff with 6 months of experience. ' +
-                'This is not an onsite position. The firm oversees a portfolio of brands.' },
+                'This is not an onsite position. The firm oversees a portfolio of brands. ' +
+                'Our company has 50+ years of production experience. 10 years in business.' },
         { ...base, id: 5, title: 'Senior Story Editor, 60 Minutes', score: null, salary_raw: '$105,000 CAD',
             description: null, company_name: 'CBS', city: 'New York', state: 'NEW YORK' },
         { ...base, id: 6, title: 'Podcast Producer', score: 87, media_category: 'podcast',
             location_raw: 'Portland, OR', city: 'Portland', state: 'OR',
             url: 'http://boards.greenhouse.io/studio/jobs/6',
             description: 'Record remote interviews and cut narrative audio segments for the weekly podcast. Film social-first clips for the show. Work with the video editor on each episode. ' +
-                'This is a part-time position. The studio adheres to an onsite work model. Must have a strong portfolio of digital work.' },
+                'This is a part-time position. The studio adheres to an onsite work model. ' +
+                '3+ years of audio production experience. Must have a strong portfolio of digital work.' },
     ];
     const remoteJob = { ...base, id: 7, title: 'Senior Editor, Local Reporting', score: 88,
         description: 'Candidates should be deeply rooted in the Twin Cities or Phoenix. Video experience is a plus.',
@@ -150,9 +155,9 @@ async (page) => {
     check(await card(3).locator('.pp-data-sal').textContent() === 'Up to $155k', 'Upper bound mislabeled');
     check(await card(4).locator('.pp-data-sal').textContent() === 'From $95k', 'Lower bound mislabeled');
     check(await card(5).locator('.pp-data-sal').textContent() === '$105,000 CAD', 'Currency lost');
-    check(await card(5).locator('.pp-data-loc').textContent() === 'New York, NY', 'Location repeated');
-    check(await card(3).locator('.pp-data-loc').textContent() === 'Washington, DC · New York, NY', 'Alternate office hidden');
-    check(await card(4).locator('.pp-data-loc').textContent() === 'Culver City, CA · New York, NY · Washington, DC', 'Multiple cities lost');
+    check(!(await card(5).locator('.pp-data-loc').count()), 'Local city repeated');
+    check(await card(3).locator('.pp-data-loc').textContent() === 'Also Washington, DC', 'Alternate office hidden');
+    check(await card(4).locator('.pp-data-loc').textContent() === 'Also Culver City, CA · Washington, DC', 'Multiple cities lost');
     check(await card(6).locator('.pp-data-loc').textContent() === 'Portland, OR', 'Oregon abbreviation split');
     check(await card(5).locator('.pp-score').isHidden(), 'Missing score appeared as a number');
     check(await card(1).locator('.pp-score').isHidden(), 'Default view showed an unlabelled score');
@@ -166,20 +171,28 @@ async (page) => {
     await card(2).locator('.pp-card-toggle').click();
     check((await card(2).locator('.pp-work').textContent()).includes('nights, weekends, and holidays'), 'Weekend requirements missing');
     check(!(await card(2).locator('.pp-bullets li').allTextContents()).join(' ').includes('license'), 'Preferred license promoted to requirement');
+    check(!(await card(2).locator('.pp-bullets li').allTextContents()).join(' ').includes('years'), 'Preference or age treated as required experience');
     await card(2).locator('.pp-card-toggle').click();
     check(await card(3).locator('.pp-data-loc').isVisible(), 'A second office was hidden');
+    await card(3).locator('.pp-card-toggle').click();
+    const workplace = await card(3).locator('.pp-work').textContent();
+    check(workplace.includes('Washington office') && !workplace.includes('Actual salaries'),
+        'Salary boilerplate replaced the restriction on the second office');
+    await card(3).locator('.pp-card-toggle').click();
     check(await card(6).locator('.pp-data-loc').isVisible(), 'A different city was hidden');
     await card(5).locator('.pp-card-toggle').click();
-    check(await card(5).locator('.pp-data-loc').isVisible(), 'Location missing from the details');
+    check(await card(5).locator('.pp-data-loc').isHidden(), 'Familiar city returned in the details');
     await card(5).locator('.pp-card-toggle').click();
     await page.click('.listings-rail .city-settings');
     await page.fill('#work-city', 'Portland, OR');
     await page.click('#city-form [type=submit]');
     check(await card(6).locator('.pp-data-loc').isHidden(), 'City preference did not simplify the card');
+    check(await card(3).locator('.pp-data-loc').textContent() === 'Washington, DC · New York, NY',
+        'An office outside the preferred city was hidden');
     check(await card(6).locator('.pp-work-summary').textContent() === 'On-site', 'Familiar city hid the on-site requirement');
     await card(6).locator('.pp-card-toggle').click();
     check((await card(6).locator('.pp-work').textContent()).includes('onsite work model'), 'Missing employer work policy');
-    check((await card(6).locator('.pp-bullets').textContent()).includes('strong portfolio'), 'Required portfolio missing');
+    check((await card(6).locator('.pp-bullets').textContent()).includes('strong portfolio'), 'Required portfolio lost to years of experience');
     await card(6).locator('.pp-card-toggle').click();
     check(await card(5).locator('.pp-data-loc').isVisible(), 'Another city was hidden');
     check(await card(2).locator('.pp-data-loc').isVisible(), 'Remote option disappeared');
@@ -206,7 +219,7 @@ async (page) => {
     await page.keyboard.press('Enter');
     check(await card(1).locator('.pp-card-toggle').getAttribute('aria-expanded') === 'true', 'Keyboard expand failed');
     check(await card(1).locator('.pp-work-summary').isHidden(), 'Short schedule repeated the expanded one');
-    check(await card(1).locator('.pp-data-loc').isVisible(), 'Full location missing from the opened posting');
+    check(await card(1).locator('.pp-data-loc').isHidden(), 'Local city returned on keyboard expansion');
     const summary = await card(1).locator('.pp-bullets').textContent();
     check(await card(1).locator('.pp-description').isHidden(), 'Full description duplicated the first view');
     await card(1).locator('.pp-full-description summary').click();
@@ -393,8 +406,12 @@ async (page) => {
     check(link && link.y < 460, 'Original posting link was buried below the description');
     check((await page.textContent('dialog[open] .pp-work')).includes('three days a week'), 'Mobile schedule missing');
     check((await page.textContent('dialog[open] .pp-work')).includes('News role only'), 'Office restriction missing');
-    check((await page.textContent('dialog[open] .m-overlay-meta')).includes('Washington, DC'), 'Alternate office lost in full posting');
+    const alternate = await page.textContent('dialog[open] .m-overlay-meta');
+    check(alternate.includes('Also Washington, DC') && !alternate.includes('New York, NY'),
+        'Full posting should show only the alternate office');
     check(!(await page.locator('dialog[open] .pp-bullets').count()), 'Full posting duplicated the preview');
+    check(await page.textContent('dialog[open] .pp-qualification p') === 'Minimum of 5 years of production experience in a newsroom.',
+        'Full posting omitted the experience requirement or repeated the section heading');
     await page.click('dialog[open] .pp-match summary');
     check(await page.textContent('dialog[open] .pp-match li') === jobs[2].match_reasons[0], 'Mobile explanation missing');
     await page.keyboard.press('Escape');
@@ -581,6 +598,7 @@ async (page) => {
     await page.goto(shared);
     await card(1).locator('.pp-action-link').waitFor();
     check((await ids('#m-feed')).join() === '1', 'Shared job did not open by itself');
+    check(await card(1).locator('.pp-data-loc').textContent() === 'New York, NY', 'Shared job omitted the location');
     check(historyRequests === lookups, 'Shared job already in the feed was fetched again');
     await page.click('#m-feed .pp-browse-all');
     check((await ids('#m-feed')).length === 6 && !await urlParam('job'), 'Browse all kept the job filter');

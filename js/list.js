@@ -634,16 +634,6 @@
         return text;
     }
 
-    function isExpectedPlace(opp, location) {
-        // A city preference never hides travel, other offices, or a regional restriction.
-        if (state.sharedId || opp.is_remote || /\b(?:hybrid|remote|on.site)\b/i.test(location) ||
-            location.includes(' · ') || locationChoices(opp.location_raw || '').length) return false;
-        const preferred = preferredCities();
-        const places = preferred.length ? preferred : state.locationScope === 'local' ? ['New York'] : [];
-        const city = cityKey(location);
-        return places.some(place => cityKey(place) === city && city !== '');
-    }
-
     function getLocation(opp) {
         if (opp.is_remote && /\bremote in approved states\b/i.test(listingDescription(opp))) {
             return opp.country === 'US' ? 'Remote · Approved US states' : 'Remote · Approved states';
@@ -668,12 +658,30 @@
         return place || null;
     }
 
+    function cardLocation(opp) {
+        const place = getLocation(opp);
+        // Shared links must stand alone. Remote work may still have a residency requirement.
+        if (!place || state.sharedId || opp.is_remote || /\b(?:remote|on.site)\b/i.test(place)) return { place };
+        const preferred = preferredCities()[0] || (state.locationScope === 'local' ? 'New York' : '');
+        if (!preferred) return { place };
+        const home = cityKey(preferred);
+        const choices = locationChoices(opp.location_raw || '');
+        if (choices.length) {
+            const other = choices.filter(choice => cityKey(choice) !== home);
+            if (other.length === choices.length) return { place };
+            if (other.length) return { place: 'Also ' + other.join(' · ') };
+        }
+        const city = place.replace(/ · Hybrid$/, '');
+        if (!choices.length && cityKey(city) !== home) return { place };
+        return { familiar: true, place: city !== place ? 'Hybrid' : '' };
+    }
+
     const employerIntro = /\b(?:our mission|equal opportunity|all qualified applicants|award-winning (?:company|shows)|global leader|benefits package|we are proud|we are committed|our company|company overview|our values|we believe|we offer|we strive|who we are|accommodations|job applicants|privacy policy|terms of use|discrimination|diversity and inclusion|whatever your role|work with talented teams|in every role|opportunity to make an impact|we are an employer|we are a team)\b/i;
     const roleVerb = /^(?:produce|plan|develop|write|edit|create|pitch|book|manage|coordinate|lead|oversee|direct|shoot|film|research|report|work with|partner with|collaborate|deliver|support|build|identify|monitor|record|design|supervise|schedule|prepare|capture|conduct|commission|review|maintain|own|guide|drive|execute|translate|shape|tell|craft|run|source|mentor|ensure)\b/i;
     const roleContext = /\b(?:you(?:'ll|’ll| will| must| are)|responsible for|this (?:role|position)|the (?:(?:executive|senior|lead) )?(?:producer|editor|director|candidate)|as (?:a|an|the) [^,]{1,60},|seeking (?:a|an)|looking for (?:a|an)|[0-9]+\+? years? of (?:relevant |professional )?experience|experience (?:in|with|producing|editing|managing))\b/i;
 
     function postingLines(opp) {
-        return listingDescription(opp).split(/\n+|[•●▪]+|(?<=[.!?])\s+(?=[A-Z])(?![EPCM][DS]?T\b)/)
+        return listingDescription(opp).split(/\n+|[•●▪]+|(?<=[.!?])\s+(?=[A-Z]|\d{1,2}\+?\s*(?:years?|yrs)\b)(?![EPCM][DS]?T\b)/)
             .map(line => line.replace(/^[\s*–-]+/, '').replace(/[\s*]+$/, '').replace(/\s+/g, ' ').trim())
             .map(line => line.replace(/^Workplace Location Overview\s+/i, ''));
     }
@@ -726,6 +734,7 @@
         };
         if (locationChoices(opp.location_raw || '').length) {
             addWork(lines.find(line => /\b(?:office|working out of|based in|location)\b/i.test(line)
+                && !/\b(?:salar(?:y|ies)|compensation|pay|benefits|market data|not limited to)\b/i.test(line)
                 && /\b(?:only|limited to|for .{1,60} roles? exclusively)\b/i.test(line)));
         }
         addWork(lines.find(line => /\b(?:must be commutable|must live within commuting distance|must be within commuting distance)\b/i.test(line)));
@@ -804,11 +813,14 @@
         }
     }
 
+    const optionalQualification = /\b(?:preferred|optional|a plus|nice to have|not required|not necessary|a bonus|desired|helpful)\b/i;
+
     function roleExcerpts(opp) {
         const { workplace, apply, lines } = postingNotes(opp);
         const highlights = [];
         for (const line of lines) {
             if (line.length < 24 || line.length > 245 || employerIntro.test(line)) continue;
+            if (/\b(?:years?|yrs)\b/i.test(line) && optionalQualification.test(line)) continue;
             if (apply.includes(line) || workplace.includes(line) || /\$\s*\d|\b(?:salary range|pay range|base pay|compensation package)\b/i.test(line)) continue;
             if (!roleVerb.test(line) && !roleContext.test(line)) continue;
             if (!highlights.includes(line)) highlights.push(line);
@@ -834,16 +846,27 @@
         return roleExcerpts(opp);
     }
 
+    function experienceRequirement(line) {
+        // Keep the employer's wording, including any alternatives or specialties.
+        const text = line.replace(/^(?:(?:the skills and experience you bring|qualifications(?: & experience)?|you have|(?:[\w&/]+ ){1,4}experience:)\s*[:…-]?\s+)+/i, '');
+        if (text.length > 175 || /\b(?:years old|years of age|years in business|no experience|experience is not required)\b/i.test(text)) return;
+        const years = /^(?:(?:a )?minimum(?: of)? |at least |(?:you |candidates )?must have )?(?:\d{1,2}(?:\s*[-–]\s*\d{1,2})?\s*\+?|(?:one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen)(?: \(\d{1,2}\+?\))?)\s*(?:years?|yrs)\b/i;
+        if (!years.test(text)) return;
+        if (/\bexperience\b|\b(?:years|yrs) (?:producing|editing|reporting|writing|shooting|as (?:a|an))\b/i.test(text)) return text;
+    }
+
     function keyQualification(opp) {
         const { lines, workplace, apply } = postingNotes(opp);
-        return lines.find(line => {
-            if (line.length > 175 || workplace.includes(line) || apply.includes(line) || employerIntro.test(line) ||
-                /\b(?:preferred|optional|a plus|nice to have|not required|not necessary)\b/i.test(line)) return false;
+        const candidates = lines.filter(line => !workplace.includes(line) && !apply.includes(line) && !employerIntro.test(line)
+            && !optionalQualification.test(line));
+        const essential = candidates.find(line => {
+            if (line.length > 175) return false;
             const license = /\bdriver['’]?s licen[cs]e\b/i.test(line)
                 && /\b(?:valid|must|require[ds]?|mandatory)\b/i.test(line);
             const portfolio = /\b(?:must (?:have|submit|provide|include|share) (?:a |an |your )?(?:\w+ ){0,2}portfolio|strong portfolio demonstrating)\b/i.test(line);
             return license || portfolio;
         });
+        return essential || candidates.map(experienceRequirement).find(Boolean);
     }
 
     function cardHighlights(opp) {
@@ -851,7 +874,7 @@
         const requirement = keyQualification(opp);
         if (!requirement || bullets.some(line => line.includes(requirement) || requirement.includes(line))) return bullets;
         // Use the last existing highlight for a qualification a reader could otherwise miss.
-        return [...bullets.slice(0, -1), requirement];
+        return [...bullets.slice(0, Math.max(1, bullets.length - 1)), requirement];
     }
 
     function normalizeMediaCategory(value) {
@@ -1431,13 +1454,13 @@
 
         var sal = cardPay(opp);
         appendDataCell(dataGrid, 'pp-data-sal', sal);
-        const location = getLocation(opp);
-        const city = location?.replace(/ · Hybrid$/, '');
-        const expected = isExpectedPlace(opp, city || '');
-        appendDataCell(dataGrid, 'pp-data-loc', location || 'Location not listed');
-        dataGrid.lastElementChild.classList.toggle('detail-only', !location || expected);
+        const { place, familiar } = cardLocation(opp);
+        if (!familiar) {
+            appendDataCell(dataGrid, 'pp-data-loc', place || 'Location not listed');
+            if (!place) dataGrid.lastElementChild.classList.add('detail-only');
+        }
         const { hours, duration, workplace, shift, term, onsite } = postingNotes(opp);
-        const office = expected && !hours ? officeSummary(opp) || (city !== location ? 'Hybrid' : onsite ? 'On-site' : '') : '';
+        const office = familiar && !hours ? officeSummary(opp) || place || (onsite ? 'On-site' : '') : '';
         const arrangement = [duration, hours || office].filter(Boolean).join(' · ');
         if (arrangement) {
             const inDetails = (!duration || workplace.includes(term)) && (!hours || workplace.includes(shift));
@@ -2835,9 +2858,7 @@
         overlayOpener = opener;
 
         const sal = cardPay(opp);
-        const place = getLocation(opp);
-        const city = place?.replace(/ · Hybrid$/, '');
-        const loc = isExpectedPlace(opp, city || '') ? (place !== city ? 'Hybrid' : '') : place;
+        const { place: loc } = cardLocation(opp);
 
         content.innerHTML = '';
 
@@ -2901,7 +2922,7 @@
         appendPostingNotes(opp, body);
         appendMatchReasons(opp, body);
         const requirement = keyQualification(opp);
-        if (requirement) {
+        if (requirement && !listingDescription(opp).slice(0, 240).includes(requirement)) {
             const note = document.createElement('div');
             note.className = 'pp-qualification pp-apply-tip';
             appendDataCell(note, 'pp-section-lbl', 'Qualifications');
