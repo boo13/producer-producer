@@ -475,6 +475,17 @@
         return '';
     }
 
+    function listingEmployer(opp) {
+        const parent = opp.company_name || '';
+        // The board can represent several newsrooms. Use its confirmed brand
+        // where available, keeping the parent company searchable.
+        if (opp.source === 'workday') {
+            if (/^warner bros\.? discovery$/i.test(parent) && opp.department === 'CNN') return 'CNN';
+            if (/^(?:the walt )?disney(?: company)?$/i.test(parent) && opp.department === 'ESPN') return 'ESPN';
+        }
+        return parent;
+    }
+
     function updateDate(opp) {
         const updated = listingTimestamp(opp.source_updated_at);
         const posted = listingTimestamp(opp.posted_date);
@@ -724,13 +735,25 @@
             && !/\b(?:no|not|optional|may|can|occasionally|flexible|hybrid|remote)\b/i.test(line);
     }
 
+    const workHeaders = new Map([
+        ['Hybrid position.', 'Hybrid'],
+        ['On-site position.', 'On-site'],
+        ['Fully on-site position.', 'On-site'],
+        ['Primarily on-site, occasionally from home.', 'Mostly on-site'],
+        ['Part-time position.', 'Part-time'],
+    ]);
+
     function postingNotes(opp) {
         if (postingNotesCache.has(opp)) return postingNotesCache.get(opp);
         const lines = postingLines(opp).filter(line => line.length >= 15 && line.length <= 320);
         const workplace = [];
         const addWork = (line, essential = false) => {
             // An explicit office schedule can coexist with a location restriction and a shift.
-            if (line && workplace.length < (essential ? 3 : 2) && !workplace.includes(line)) workplace.push(line);
+            const compact = workplace.includes('Part-time position.') && workplace.some(item =>
+                item !== 'Part-time position.' && workHeaders.has(item));
+            if (line && workplace.length - Number(compact) < (essential ? 3 : 2) && !workplace.includes(line)) {
+                workplace.push(line);
+            }
         };
         // A hidden city can still be an explicit requirement or a preferred office.
         addWork(lines.find(line => /\b(?:must|are required to) (?:also )?(?:live|reside|be based) (?:in|within|near)\b/i.test(line)), true);
@@ -757,16 +780,31 @@
         const { shift, hours } = workShift(lines);
         const days = lines.find(line => /\b(?:schedule|shift|work)\b/i.test(line)
             && /\b(?:sun(?:day)?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?)\s*(?:[-–—]|to|through)\s*(?:sun(?:day)?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?)\b/i.test(line));
-        const weekends = lines.find(line => /\b(?:ability to|able to|flexibility to|willing to|expected to|required to|must|may include)\s+work\b/i.test(line)
-            && /\b(?:weekends?|nights?|overnights?|holidays?)\b/i.test(line));
+        const weekends = lines.find(line =>
+            line !== shift && line !== days && /\b(?:work(?:ing)?|schedule|shifts?|hours?|overtime|coverage)\b/i.test(line)
+            && /\b(?:must|may|can include|expected|require[ds]?|willing(?:ness)?|ability to|able to|flexibility|regular weekend)\b/i.test(line)
+            && /\b(?:weekends?|evenings?|nights?|overnights?|holidays?|overtime)\b/i.test(line)
+            && !/\b(?:not required|no weekends?|optional|benefits?|time off|paid holidays?)\b/i.test(line));
         addWork(schedule, true);
         addWork(shift || days || weekends, true);
+        if (shift || days) addWork(weekends, true);
         const onsite = !opp.is_remote && lines.find(onSiteRequirement);
-        if (!schedule) addWork(onsite || lines.find(line =>
+        const mode = !opp.is_remote && lines.find(line => workHeaders.has(line) && line !== 'Part-time position.');
+        const partTime = lines.find(line => line === 'Part-time position.');
+        const remoteDay = !opp.is_remote && lines.find(line =>
+            /\b(?:option of|option to|may|can|allowed to)\b.{0,35}\b(?:work(?:ing)? remotely|work(?:ing)? from home)\b.{0,32}\b(?:one|two|three|[1-3]) days? (?:per|a|each) week\b/i.test(line)
+            && !/\b(?:not|no|never)\b/i.test(line));
+        const variable = lines.find(line => /\bno (?:requirement for a |guarantee of a )?regular schedule\b/i.test(line));
+        const weekly = lines.find(line =>
+            /\b(?:regular attendance in the office each week|weekly in[- ]office attendance)\b/i.test(line)
+            && !/\b(?:not|no|never)\b/i.test(line));
+        if (!schedule) addWork(weekly || remoteDay || mode || onsite || lines.find(line =>
             /\b(?:work in[- ]office|work on[- ]site|hybrid (?:position|schedule)|requires in[- ]office|in[- ]office presence|in[- ]office expectations)\b/i.test(line)
             && !/\b(?:no regular|no in[- ]office|remote and based)\b/i.test(line)));
+        addWork(partTime, true);
+        addWork(variable, true);
         addWork(lines.find(line =>
-            /\b(?:travel frequently|frequent travel|travel on short notice|travel regularly)\b/i.test(line)
+            /\b(?:travel frequently|frequent travel|travel on short notice|travel regularly|make periodic visits (?:to|there))\b/i.test(line)
             && !/\b(?:no|not|without|optional|rarely)\b/i.test(line)), true);
         addWork(term);
         addWork(lines.find(line =>
@@ -778,7 +816,7 @@
         const deadline = lines.find(line => /\b(?:application deadline|apply by)\b/i.test(line));
         const fallback = lines.find(line => /\b(?:portfolio of (?:3d|your work)|(?:submit|provide) (?:a |your )?(?:resume|résumé|cv))\b/i.test(line));
         const apply = [...new Set([deadline, ...requested, fallback].filter(Boolean))].slice(0, 2);
-        const notes = { workplace, apply, lines, schedule, duration, hours, term, shift, onsite };
+        const notes = { workplace, apply, lines, schedule, duration, hours, term, shift, onsite, mode, partTime, remoteDay, weekly };
         postingNotesCache.set(opp, notes);
         return notes;
     }
@@ -797,6 +835,25 @@
     }
 
     function workNote(opp, line) {
+        if (workHeaders.has(line)) return workHeaders.get(line);
+        if (/^WORK OPTION:\s*/i.test(line)) {
+            const policy = line.replace(/^WORK OPTION:\s*/i, '').split(/\s+_{3,}/)[0];
+            return policy.replace(/^The .{1,40} currently provides eligible employees the option of working remotely /i,
+                'Eligible employees may work remotely ');
+        }
+        const weekly = line.match(/^This position is based in ([^,.]+) and includes regular attendance in the office each week\.$/i);
+        if (weekly) {
+            const city = weekly[1];
+            if (cityKey(city) === cityKey(opp.city || '') && cardLocation(opp).familiar) {
+                return 'Weekly office attendance.';
+            }
+            return 'Weekly office attendance in ' + city + '.';
+        }
+        const visits = line.match(/^The person will also work closely with our bureau in ([^,.]+) and make periodic visits there\.$/i);
+        if (visits) return 'Periodic visits to the ' + visits[1] + ' bureau.';
+        if (/^An as-needed employee is hired to work on a daily basis with no requirement for a regular schedule\.$/i.test(line)) {
+            return 'Daily assignments with no regular schedule.';
+        }
         // Only shorten an attendance sentence if the card already lists
         // exactly those offices. Keep any extra conditions in the original.
         const attendance = line.match(/^The employee will be required to be in the office at one of our (.+) locations ((?:at least )?(?:\d+|one|two|three|four|five) days? (?:a|each|per) week)\.?$/i);
@@ -821,9 +878,16 @@
             const note = document.createElement('div');
             note.className = name;
             appendDataCell(note, 'pp-section-lbl', title);
-            for (const line of lines) {
+            const details = lines.map(line => name === 'pp-work' ? workNote(opp, line) : line);
+            const part = lines.indexOf('Part-time position.');
+            const mode = lines.findIndex(line => line !== 'Part-time position.' && workHeaders.has(line));
+            if (part >= 0 && mode >= 0) {
+                details[mode] += ' · ' + details[part];
+                details.splice(part, 1);
+            }
+            for (const line of details) {
                 const p = document.createElement('p');
-                p.textContent = name === 'pp-work' ? workNote(opp, line) : line;
+                p.textContent = line;
                 note.appendChild(p);
             }
             body.appendChild(note);
@@ -832,18 +896,27 @@
 
     const optionalQualification = /\b(?:preferred|optional|a plus|nice to have|not required|not necessary|a bonus|desired|helpful)\b/i;
 
+    const genericIntro = /^(?:this (?:role|position) (?:is with|may (?:also )?qualify for|(?:is|may be) eligible for)|as an employee of |if you are (?:a |an )?(?:current|existing) employee|(?:we|the company) (?:offer|provide) (?:a |an )?(?:competitive |comprehensive )?(?:benefits|compensation))/i;
+    const roleHeading = /^(?:job description|position summary|about the role|what you will do|(?:key )?responsibilities)\s*[:–-]\s*/i;
+
     function roleExcerpts(opp) {
         const { workplace, apply, lines } = postingNotes(opp);
         const highlights = [];
-        for (const line of lines) {
+        const duties = [];
+        for (const original of lines) {
+            const line = original.replace(roleHeading, '');
             if (line.length < 24 || line.length > 245 || employerIntro.test(line)) continue;
             if (/\b(?:years?|yrs)\b/i.test(line) && optionalQualification.test(line)) continue;
-            if (apply.includes(line) || workplace.includes(line) || /\$\s*\d|\b(?:salary range|pay range|base pay|compensation package)\b/i.test(line)) continue;
-            if (!roleVerb.test(line) && !roleContext.test(line)) continue;
-            if (!highlights.includes(line)) highlights.push(line);
-            if (highlights.length === 3) break;
+            if (apply.includes(original) || workplace.includes(original) || genericIntro.test(line)) continue;
+            if (/\$\s*\d|\b(?:salary range|pay range|base pay|compensation package)\b/i.test(line)) continue;
+            if (!roleVerb.test(line) && !roleContext.test(line)
+                && !/\b(?:seeks? (?:a|an) |this (?:producer|editor|reporter) (?:will|must|is) )/i.test(line)) continue;
+            if (roleVerb.test(line) && !duties.includes(line)) duties.push(line);
+            if (highlights.length < 3 && !highlights.includes(line)) highlights.push(line);
+            if (duties.length === 3) break;
         }
-        return highlights;
+        // Prefer the employer's task list when it follows a long introduction.
+        return duties.length >= 2 ? [...new Set([...duties, ...highlights])].slice(0, 3) : highlights;
     }
 
     function getBullets(opp) {
@@ -930,7 +1003,7 @@
         var text = ((opp.title || '') + ' ' + (opp.department || '')).toLowerCase();
         if (cat === 'news' && /\b(?:dateline|60 minutes|meet the press|nightly news|today show)\b/.test(text)) return true;
         if (cat === 'news' && /\b(?:crash|field|segment|show) producer\b/.test(text) && /\btoday\b/.test(text)) return true;
-        if (cat === 'news' && /\b(?:cbs news|nbc news|abc news|bbc news|cnn)\b/i.test(opp.company_name || '')) return true;
+        if (cat === 'news' && /\b(?:cbs news|nbc news|abc news|bbc news|cnn)\b/i.test(listingEmployer(opp))) return true;
         const fallback = {
             news: /\b(?:news|newsroom|journalis[mt]|report(?:er|ing)|assignment editor|anchor|broadcast|investigative reporting)\b/i,
             podcast: /\b(?:podcasts?|podcasting|vodcasts?|audio producer|radio producer)\b/i,
@@ -951,7 +1024,11 @@
         if (!classifications || !classifications.length) {
             var p = document.createElement('p');
             p.className = 'listing-description tier-normal';
-            p.textContent = listingDescription(opportunity);
+            // The importer preserves employer header fields as separate lines.
+            // Show them once, keeping all the original body text available.
+            const { workplace } = postingNotes(opportunity);
+            p.textContent = listingDescription(opportunity).split('\n')
+                .filter(line => !workHeaders.has(line) || !workplace.includes(line)).join('\n');
             container.appendChild(p);
             return;
         }
@@ -1257,10 +1334,16 @@
         const link = document.createElement('a');
         link.className = 'pp-job-link';
         link.href = url.href;
-        link.textContent = 'Job link';
+        const title = opp.title || 'this role';
+        const label = text => {
+            link.textContent = text;
+            link.setAttribute('aria-label', text + ' for ' + title);
+        };
+        label('Job link');
         if (navigator.clipboard?.writeText) {
-            link.textContent = 'Copy job link';
+            label('Copy job link');
             link.setAttribute('role', 'button');
+            let reset;
             link.addEventListener('keydown', event => {
                 if (event.key === ' ' && link.hasAttribute('role')) {
                     event.preventDefault();
@@ -1270,13 +1353,18 @@
             link.addEventListener('click', async event => {
                 if (!link.hasAttribute('role')) return;
                 event.preventDefault();
+                clearTimeout(reset);
+                const status = $id('job-link-status');
+                status.textContent = '';
                 try {
                     await navigator.clipboard.writeText(url.href);
-                    link.textContent = 'Copied ✓';
-                    setTimeout(() => { link.textContent = 'Copy job link'; }, 3000);
+                    label('Copied ✓');
+                    status.textContent = 'Job link copied for ' + title;
+                    reset = setTimeout(() => label('Copy job link'), 3000);
                 } catch {
                     link.removeAttribute('role');
-                    link.textContent = 'Open job link';
+                    label('Open job link');
+                    status.textContent = 'Copy unavailable. Open the job link for ' + title;
                 }
             });
         }
@@ -1428,7 +1516,7 @@
 
         var coName = document.createElement('span');
         coName.className = 'pp-co-name';
-        coName.textContent = opp.company_name || 'Unknown Company';
+        coName.textContent = listingEmployer(opp) || 'Unknown Company';
 
         var coTag = document.createElement('span');
         coTag.className = 'pp-co-tag';
@@ -1449,7 +1537,7 @@
                 coRow.lastElementChild.classList.add('detail-only');
             }
         }
-        if (opp.posted_date && opp.first_seen) {
+        if (opp.posted_date && opp.first_seen && fmtDate(opp.first_seen) !== fmtDate(opp.posted_date)) {
             appendDataCell(coRow, 'pp-co-tag detail-only', 'Added ' + fmtDate(opp.first_seen));
         }
         coRow.querySelectorAll('.pp-co-tag:not(.detail-only)').forEach(tag => {
@@ -1477,11 +1565,15 @@
             appendDataCell(dataGrid, 'pp-data-loc', place || 'Location not listed');
             if (!place) dataGrid.lastElementChild.classList.add('detail-only');
         }
-        const { hours, duration, workplace, shift, term, onsite } = postingNotes(opp);
-        const office = familiar && !hours ? officeSummary(opp) || place || (onsite ? 'On-site' : '') : '';
-        const arrangement = [duration, hours || office].filter(Boolean).join(' · ');
+        const { hours, duration, workplace, shift, term, onsite, mode: policyLine, partTime, remoteDay, weekly } = postingNotes(opp);
+        const office = familiar && !hours ? officeSummary(opp) || place || (weekly ? 'Weekly office attendance' : onsite ? 'On-site' : '') : '';
+        const policy = policyLine && !office && !/\bhybrid\b/i.test(place || '') ? workHeaders.get(policyLine) : '';
+        const part = partTime && !/\bpart[- ]time\b/i.test(opp.title || '') ? 'Part-time' : '';
+        const arrangement = [duration, hours || office || policy || (remoteDay ? 'Hybrid' : ''), part].filter(Boolean).join(' · ');
         if (arrangement) {
-            const inDetails = (!duration || workplace.includes(term)) && (!hours || workplace.includes(shift));
+            const inDetails = (!duration || workplace.includes(term)) && (!hours || workplace.includes(shift))
+                && (!policy || workplace.includes(policyLine)) && (!part || workplace.includes(partTime))
+                && (!remoteDay || workplace.includes(remoteDay)) && (!weekly || workplace.includes(weekly));
             appendDataCell(dataGrid, 'pp-work-summary' + (inDetails ? ' summary-only' : ''), arrangement);
         }
         if (!opp.salary_min && !opp.salary_max && !listedPay(opp)) dataGrid.firstElementChild.classList.add('detail-only');
@@ -1506,7 +1598,10 @@
         const repeated = /^(?:editing|editorial)$/i.test(department) && /\bedit(?:or|ing|orial)s?\b/i.test(opp.title)
             || /^video$/i.test(department) && /\bvideo\b/i.test(opp.title)
             || /^reporting$/i.test(department) && /\breport(?:er|ing)s?\b/i.test(opp.title);
-        if (department && !repeated && !/^(?:all|none|other|n\/a|loading\.{0,3})$/i.test(department)) {
+        const parentUnit = opp.source === 'workday' && department === 'Disney Entertainment Television'
+            && coName.textContent === 'Disney' && /\b(?:WABC|ABC News|KABC|KGO)\b/i.test(opp.title || '');
+        if (department && department !== coName.textContent && !parentUnit && !repeated
+            && !/^(?:all|none|other|n\/a|loading\.{0,3})$/i.test(department)) {
             const dept = document.createElement('p');
             dept.className = 'pp-department';
             dept.textContent = 'Department · ' + department;
@@ -1662,7 +1757,7 @@
         }
         const hybrid = /\bhybrid(?:[- ]permitted| (?:role|position|schedule|work model|work arrangement|workplace|work culture|work environment)| \d\s*(?:x|days?))\b|#li-hybrid\b/i;
         const excluded = /\b(?:no|not a|not eligible for)\s+(?:remote (?:or|and) )?hybrid\b|\bhybrid\b.{0,38}\b(?:not offered|not available|not permitted|not an option)\b/i;
-        if (!excluded.test(text) && (/\bhybrid\b/.test(location) || hybrid.test(text))) conditions.push('hybrid');
+        if (!excluded.test(text) && (/\bhybrid\b/.test(location) || hybrid.test(text) || postingNotes(opp).remoteDay)) conditions.push('hybrid');
         if (postingNotes(opp).onsite) conditions.push('onsite');
         return conditions;
     }
@@ -2903,7 +2998,7 @@
 
         const co = document.createElement('div');
         co.className = 'm-overlay-co';
-        co.textContent = opp.company_name || '';
+        co.textContent = listingEmployer(opp);
         body.appendChild(co);
 
         const title = document.createElement('h2');
