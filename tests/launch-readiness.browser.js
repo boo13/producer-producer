@@ -164,7 +164,7 @@ async (page) => {
     });
 
     await page.click('[data-status="saved"]');
-    await page.waitForFunction(() => document.querySelector('.empty-state')?.textContent?.includes('Saved jobs require sign in'));
+    await page.waitForFunction(() => document.querySelector('.empty-state')?.textContent?.includes('No jobs saved on this device'));
 
     await page.click('[data-status="all"]');
     await page.waitForSelector('#company-list .pp-card-wrap');

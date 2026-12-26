@@ -458,6 +458,7 @@ class APIClient {
         if (params.min_score !== undefined && params.min_score !== null) {
             queryParams.append('min_score', params.min_score);
         }
+        if (params.filter_status) queryParams.append('filter_status', params.filter_status);
         if (params.limit) queryParams.append('limit', params.limit);
         if (params.offset) queryParams.append('offset', params.offset);
         if (params.company_id) queryParams.append('company_id', params.company_id);

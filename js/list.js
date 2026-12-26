@@ -1,12 +1,12 @@
 (function () {
     'use strict';
 
-    const DEFAULT_MIN_SCORE = 75;
+    const DEFAULT_MIN_SCORE = 0;
     const PAGE_SIZE = 100;
     const MAX_PAGES = 50;
-    const NEW_WINDOW_MS = 24 * 60 * 60 * 1000;
     const LIFECYCLE_DAYS = 21;
-    const CATEGORIES = ['all', 'news', 'podcast', 'video', 'social'];
+    const CATEGORIES = ['all', 'producer', 'news', 'podcast', 'video', 'social'];
+    const SORTS = ['recommended', 'score', 'newest', 'posted', 'pay'];
     const STATUS_FILTERS = [
         { key: 'all', label: 'All Jobs' },
         { key: 'saved', label: 'Saved' },
@@ -15,6 +15,7 @@
 
     const CATEGORY_LABELS = {
         all: 'All',
+        producer: 'Producer',
         news: 'News',
         podcast: 'Podcast',
         video: 'Video',
@@ -24,6 +25,10 @@
     const state = {
         minScore: DEFAULT_MIN_SCORE,
         category: 'all',
+        search: '',
+        sort: 'recommended',
+        moreLocations: false,
+        extraJobs: null,
         statusFilter: 'all',
         listings: [],
         pendingAuthEmail: null,
@@ -39,8 +44,13 @@
     var activeAccount;
     var statusWrites = new Map();
     var statusRevision = 0;
-    var scoreLoadTimer = null;
+    var searchTimer = null;
+    var overlayOpener = null;
+    const descriptionCache = new WeakMap();
+    const searchCache = new WeakMap();
     var listingLoadGeneration = 0;
+    var locationLoadGeneration = 0;
+    var loadingLocations = false;
     var undoTimer = null;
     var pendingUndo = null;
 
@@ -92,6 +102,7 @@
     function changeAccount() {
         const account = accountKey();
         if (account === activeAccount) return false;
+        closeOverlay();
         activeAccount = account;
         statusRevision++;
         statusWrites.clear();
@@ -191,7 +202,7 @@
         toast.classList.remove('is-hidden');
 
         if (undoTimer) clearTimeout(undoTimer);
-        undoTimer = setTimeout(hideUndoToast, 5000);
+        undoTimer = setTimeout(hideUndoToast, 8000);
     }
 
     function undoLastStatusChange() {
@@ -207,6 +218,7 @@
         renderListings();
         updateMobileCounts();
         hideUndoToast();
+        focusListing(undo.opp.id);
 
         persistStatus(undo.opp, priorStatus);
     }
@@ -244,8 +256,9 @@
     function safeExternalUrl(url) {
         if (!url) return null;
         try {
-            var parsed = new URL(String(url), window.location.href);
-            if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.href;
+            var parsed = new URL(String(url));
+            if (!parsed.username && !parsed.password &&
+                (parsed.protocol === 'http:' || parsed.protocol === 'https:')) return parsed.href;
         } catch (e) {}
         return null;
     }
@@ -270,41 +283,60 @@
 
     function updateFiltersInUrl() {
         const url = new URL(window.location.href);
-        url.searchParams.set('min_score', String(state.minScore));
-        if (state.category === 'all') {
-            url.searchParams.delete('category');
-        } else {
-            url.searchParams.set('category', state.category);
-        }
-        window.history.replaceState({}, '', url);
+        const filters = {
+            min_score: state.minScore || null,
+            category: state.category === 'all' ? null : state.category,
+            sort: state.sort === 'recommended' ? null : state.sort,
+            q: state.search.trim(),
+            locations: state.moreLocations ? 'extended' : null,
+        };
+        Object.entries(filters).forEach(([key, value]) => {
+            if (value) url.searchParams.set(key, String(value));
+            else url.searchParams.delete(key);
+        });
+        if (url.href !== window.location.href) window.history.replaceState({}, '', url);
     }
 
     function setScoreControlValue(value) {
         var score = clampScore(value);
-        if (els.minScoreInput) els.minScoreInput.value = String(score);
-        if (els.scoreValue) els.scoreValue.textContent = String(score);
+        if (els.minScoreInput) {
+            els.minScoreInput.value = String(score);
+            els.minScoreInput.setAttribute('aria-valuetext', score ? score + ' or higher' : 'All scores');
+        }
+        if (els.scoreValue) els.scoreValue.textContent = score ? score + '+' : 'All';
+        const mobile = $id('m-min-score');
+        if (mobile) {
+            const custom = mobile.querySelector('[data-custom]');
+            if (custom) custom.remove();
+            if (!Array.from(mobile.options).some(option => Number(option.value) === score)) {
+                const option = new Option(score + '+', String(score));
+                option.dataset.custom = 'true';
+                mobile.appendChild(option);
+            }
+            mobile.value = String(score);
+        }
         return score;
     }
 
-    function commitMinScore(value, delay) {
-        state.minScore = setScoreControlValue(value);
+    function applyBrowseFilters() {
+        clearTimeout(searchTimer);
         updateFiltersInUrl();
-
-        if (scoreLoadTimer) clearTimeout(scoreLoadTimer);
-        scoreLoadTimer = setTimeout(function() {
-            loadListings();
-        }, delay || 0);
+        syncFilterControls();
+        renderListings();
+        if (state.isMobile) $id('m-feed')?.scrollTo(0, 0);
     }
 
-    function valueFromRangePointer(input, clientX) {
-        var rect = input.getBoundingClientRect();
-        if (!rect.width) return clampScore(input.value);
-        var ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-        var min = Number(input.min || 0);
-        var max = Number(input.max || 100);
-        var step = Number(input.step || 1);
-        var raw = min + ratio * (max - min);
-        return Math.round(raw / step) * step;
+    function commitMinScore(value) {
+        state.minScore = setScoreControlValue(value);
+        applyBrowseFilters();
+    }
+
+    function resetBrowseFilters() {
+        state.search = '';
+        state.category = 'all';
+        state.sort = 'recommended';
+        state.moreLocations = false;
+        commitMinScore(DEFAULT_MIN_SCORE);
     }
 
     function fmtInteger(value) {
@@ -332,28 +364,36 @@
             month: 'short',
             day: 'numeric',
             year: 'numeric',
+            timeZone: 'UTC',
         });
     }
 
+    function listingDate(opp) {
+        if (opp.posted_date && !Number.isNaN(Date.parse(opp.posted_date))) return 'Posted ' + fmtDate(opp.posted_date);
+        if (opp.first_seen && !Number.isNaN(Date.parse(opp.first_seen))) return 'Added ' + fmtDate(opp.first_seen);
+        return 'Date unknown';
+    }
+
+    const nonAnnualRate = /\b(?:hourly|daily|weekly|monthly|per\s+(?:hour|day|week|month|shift|project))\b|\/\s*(?:hr|hour|day|wk|week|mo|month)\b/i;
+    const otherCurrency = /\b(?:CAD|EUR|GBP|AUD|INR|JPY|MXN)\b|[£€¥]|(?:CA|C|AU)\$/i;
+
     function formatSalary(min, max, salaryRaw) {
         const formatAmount = (amount) => {
-            if (!amount) return null;
-            return amount >= 1000 ? `$${Math.round(amount / 1000)}k` : `$${amount}`;
+            if (!Number.isFinite(Number(amount)) || Number(amount) <= 0) return null;
+            return amount >= 1000 ? `$${amount / 1000}k` : `$${amount}`;
         };
 
+        const raw = String(salaryRaw || '').trim();
+        if (nonAnnualRate.test(raw) || otherCurrency.test(raw) || /\$[\d,]+\.\d{2}\b/.test(raw)) return raw;
         const minLabel = formatAmount(min);
         const maxLabel = formatAmount(max);
 
         if (minLabel && maxLabel) {
-            return `${minLabel} - ${maxLabel}`;
+            return minLabel === maxLabel ? minLabel : `${minLabel}–${maxLabel}`;
         }
-        if (minLabel || maxLabel) {
-            return minLabel || maxLabel;
-        }
-        if (salaryRaw && String(salaryRaw).trim()) {
-            return String(salaryRaw).trim();
-        }
-        return 'Salary not listed';
+        if (minLabel) return 'From ' + minLabel;
+        if (maxLabel) return 'Up to ' + maxLabel;
+        return raw || 'Salary not listed';
     }
 
     function normalizeDescription(rawDescription) {
@@ -361,8 +401,17 @@
 
         // DOMParser documents are inert — unlike a detached div's innerHTML,
         // <img onerror> in ATS-supplied HTML can never execute here.
-        const doc = new DOMParser().parseFromString(String(rawDescription), 'text/html');
-        const text = doc.body ? (doc.body.textContent || '') : '';
+        let text = String(rawDescription);
+        // Greenhouse can return an escaped HTML fragment inside the description.
+        // Decode at most twice, and only ever insert the resulting text into the page.
+        for (let pass = 0; pass < 2; pass++) {
+            if (!/<[a-z][^>]*>|&(?:[a-z]+|#\d+);/i.test(text)) break;
+            if (pass && !/<[a-z][^>]*>/i.test(text)) break;
+            const html = text.replace(/<br\s*\/?>|<\/(?:li|p|div|h[1-6]|tr)>/gi, '\n');
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            doc.querySelectorAll('script,style,template').forEach(element => element.remove());
+            text = doc.body?.textContent || '';
+        }
         const normalized = text
             .replace(/\r\n/g, '\n')
             .replace(/\n{3,}/g, '\n\n')
@@ -370,6 +419,13 @@
             .trim();
 
         return normalized || 'No description available.';
+    }
+
+    function listingDescription(opp) {
+        if (!descriptionCache.has(opp)) {
+            descriptionCache.set(opp, normalizeDescription(opp.description_cleaned || opp.description));
+        }
+        return descriptionCache.get(opp);
     }
 
     function stripLeadingSectionHeading(text) {
@@ -409,18 +465,8 @@
         return [];
     }
 
-    function isNewListing(opportunity) {
-        const reference = opportunity.first_seen || opportunity.posted_date;
-        if (!reference) return false;
-
-        const timestamp = new Date(reference).getTime();
-        if (Number.isNaN(timestamp)) return false;
-
-        return (Date.now() - timestamp) <= NEW_WINDOW_MS;
-    }
-
     function jobAge(opp) {
-        const ref = opp.first_seen || opp.posted_date;
+        const ref = opp.first_seen;
         if (!ref) return null;
         const timestamp = new Date(ref).getTime();
         if (Number.isNaN(timestamp)) return null;
@@ -438,27 +484,50 @@
     }
 
     function ageLabel(age) {
-        if (age <= 1) return '◆ FRESH';
-        if (age >= LIFECYCLE_DAYS - 3) return 'EXPIRES SOON';
-        if (age >= 14) return 'STALE';
-        return `${age}d OLD`;
+        if (age === 0) return 'Added today';
+        if (age === 1) return 'Added 1 day ago';
+        return `Added ${age} days ago`;
     }
 
     function getLocation(opp) {
-        if (opp.city && opp.state) return `${opp.city}, ${opp.state}`;
-        if (opp.city) return opp.city;
-        if (opp.state) return opp.state;
-        if (opp.is_remote) return 'Remote';
-        if (opp.location_raw) return opp.location_raw;
-        return null;
+        const city = String(opp.city || '').trim();
+        let region = String(opp.state || '').trim();
+        if (/^new york$/i.test(region)) region = 'NY';
+        if (region.toLowerCase() === city.toLowerCase()) region = '';
+        const raw = String(opp.location_raw || '').trim();
+        let place = [city, region].filter(Boolean).join(', ') || raw;
+        const work = opp.is_remote ? 'Remote' : /\bhybrid\b/i.test(raw) ? 'Hybrid' : '';
+        if (work && !place.toLowerCase().includes(work.toLowerCase())) {
+            place = [place, work].filter(Boolean).join(' · ');
+        }
+        return place || null;
     }
 
     function isHot(opp) {
-        return (opp.score || 0) >= 90 && jobAge(opp) <= 2;
+        const age = jobAge(opp);
+        return (opp.score || 0) >= 90 && age !== null && age <= 2;
+    }
+
+    const employerIntro = /\b(?:our mission|equal opportunity|all qualified applicants|award-winning (?:company|shows)|global leader|benefits package|we are proud|we are committed|our company|company overview|our values|we believe|we offer|we strive|who we are|accommodations|job applicants|privacy policy|terms of use|discrimination|diversity and inclusion|whatever your role|work with talented teams|in every role|opportunity to make an impact|we are an employer|we are a team)\b/i;
+    const roleVerb = /^(?:produce|plan|develop|write|edit|create|pitch|book|manage|coordinate|lead|oversee|direct|shoot|research|report|work with|partner with|collaborate|deliver|support|build|identify|monitor|record|design|supervise|schedule|prepare|capture|conduct|commission|review|maintain|own|guide|drive|execute|translate|shape|tell|craft|run|source|mentor|ensure)\b/i;
+    const roleContext = /\b(?:you(?:'ll|’ll| will| must| are)|responsible for|this (?:role|position)|the (?:producer|editor|director|candidate)|as (?:a|an|the) [^,]{1,60},|seeking (?:a|an)|looking for (?:a|an)|[0-9]+\+? years? of (?:relevant |professional )?experience|experience (?:in|with|producing|editing|managing))\b/i;
+
+    function roleExcerpts(opp) {
+        const text = listingDescription(opp);
+        const candidates = text.split(/\n+|[•●▪]+|(?<=[.!?])\s+(?=[A-Z])/);
+        const highlights = [];
+        for (const item of candidates) {
+            const line = item.replace(/^[\s*–-]+/, '').replace(/[\s*]+$/, '').replace(/\s+/g, ' ').trim();
+            if (line.length < 24 || line.length > 245 || employerIntro.test(line)) continue;
+            if (!roleVerb.test(line) && !roleContext.test(line)) continue;
+            if (!highlights.includes(line)) highlights.push(line);
+            if (highlights.length === 3) break;
+        }
+        return highlights;
     }
 
     function getBullets(opp) {
-        const roleSummary = getRoleSummaryBullets(opp);
+        const roleSummary = getRoleSummaryBullets(opp).filter(line => !employerIntro.test(line));
         if (roleSummary.length) return roleSummary;
 
         const cls = opp.sentence_classifications;
@@ -466,20 +535,12 @@
             const highlights = cls
                 .filter(function(item) { return item.tier === 'highlight' && item.text; })
                 .map(function(item) { return stripLeadingSectionHeading(item.text); })
-                .filter(Boolean)
+                .filter(line => line && !employerIntro.test(line))
                 .slice(0, 4);
             if (highlights.length) return highlights;
         }
 
-        const rawDesc = opp.description_cleaned || opp.description || '';
-        if (!rawDesc) return [];
-        const desc = normalizeDescription(rawDesc);
-        if (desc === 'No description available.') return [];
-        return desc
-            .split(/[.!?]+\s+/)
-            .map(stripLeadingSectionHeading)
-            .filter(function(sentence) { return sentence.length > 20 && sentence.length < 220; })
-            .slice(0, 4);
+        return roleExcerpts(opp);
     }
 
     function normalizeMediaCategory(value) {
@@ -502,6 +563,7 @@
 
     function matchesCategory(opp, cat) {
         if (cat === 'all') return true;
+        if (cat === 'producer') return /\bproducers?\b/i.test(opp.title || '');
         var structuredCategory = categoryFromStructuredFields(opp);
         var map = {
             news: ['news', 'editorial'],
@@ -516,8 +578,11 @@
         }
 
         var text = ((opp.title || '') + ' ' + (opp.department || '')).toLowerCase();
+        if (cat === 'news' && /\b(?:dateline|60 minutes|meet the press|nightly news|today show)\b/.test(text)) return true;
+        if (cat === 'news' && /\b(?:crash|field|segment|show) producer\b/.test(text) && /\btoday\b/.test(text)) return true;
+        if (cat === 'news' && /\b(?:cbs news|nbc news|abc news|bbc news|cnn)\b/i.test(opp.company_name || '')) return true;
         var fallback = {
-            news: ['news', 'journalist', 'reporter', 'news editor', 'assignment editor', 'anchor', 'broadcast'],
+            news: ['news', 'journalist', 'reporter', 'assignment editor', 'anchor', 'broadcast'],
             podcast: ['podcast', 'audio producer', 'radio producer'],
             video: ['video', 'film', 'television', 'showrunner', 'cinematographer', 'director of photography'],
             social: ['social', 'tiktok', 'instagram', 'short-form', 'audience editor'],
@@ -531,7 +596,7 @@
         if (!classifications || !classifications.length) {
             var p = document.createElement('p');
             p.className = 'listing-description tier-normal';
-            p.textContent = normalizeDescription(opportunity.description_cleaned || opportunity.description || '');
+            p.textContent = listingDescription(opportunity);
             container.appendChild(p);
             return;
         }
@@ -649,7 +714,7 @@
         };
     }
 
-    async function fetchAllListings(minScore) {
+    async function fetchAllListings() {
         if (state.statusFilter !== 'all' && isAuthenticated()) {
             const account = activeAccount;
             const statusFilter = state.statusFilter;
@@ -681,11 +746,15 @@
             return dedupeListings(normalized);
         }
 
+        return fetchFeed();
+    }
+
+    async function fetchFeed(filterStatus) {
         const items = [];
 
         for (let page = 0; page < MAX_PAGES; page += 1) {
             const batch = await window.api.getOpportunityFeed({
-                min_score: minScore,
+                filter_status: filterStatus,
                 limit: PAGE_SIZE,
                 offset: items.length,
             });
@@ -699,26 +768,58 @@
         return dedupeListings(items);
     }
 
-    function sortListings(listings) {
-        return [...listings].sort((a, b) => {
-            const scoreDelta = (b.score || 0) - (a.score || 0);
-            if (scoreDelta !== 0) return scoreDelta;
+    function availableListings() {
+        if (!state.extraJobs || (state.statusFilter === 'all' && !state.moreLocations)) return state.listings;
+        if (state.statusFilter !== 'all' && isAuthenticated()) return state.listings;
+        return dedupeListings([...state.listings, ...state.extraJobs]);
+    }
 
-            const timeA = new Date(a.first_seen || a.posted_date || 0).getTime() || 0;
-            const timeB = new Date(b.first_seen || b.posted_date || 0).getTime() || 0;
-            return timeB - timeA;
-        });
+    async function loadMoreLocations() {
+        if (loadingLocations || state.extraJobs !== null || !state.moreLocations) return;
+        const generation = ++locationLoadGeneration;
+        loadingLocations = true;
+        syncFilterControls();
+        try {
+            const extras = await fetchFeed('exception');
+            if (generation !== locationLoadGeneration) return;
+            state.extraJobs = extras;
+        } catch (error) {
+            if (generation !== locationLoadGeneration) return;
+            state.moreLocations = false;
+            updateFiltersInUrl();
+            showError('Could not load additional locations. The NYC-area jobs are still available.');
+        } finally {
+            if (generation === locationLoadGeneration) {
+                loadingLocations = false;
+                syncFilterControls();
+                renderListings();
+            }
+        }
+    }
+
+    function sortListings(listings) {
+        if (state.sort === 'recommended') return listings;
+        const value = (opp) => {
+            if (state.sort === 'score') return opp.score ?? -1;
+            if (state.sort === 'pay') {
+                if (nonAnnualRate.test(opp.salary_raw) || otherCurrency.test(opp.salary_raw)) return -1;
+                return opp.salary_max || opp.salary_min || -1;
+            }
+            return Date.parse(state.sort === 'posted' ? opp.posted_date : opp.first_seen) || 0;
+        };
+        return listings.sort((a, b) => value(b) - value(a));
     }
 
     function buildFreshBar(opp) {
         var age = jobAge(opp);
-        if (age === null) return null;
+        if (age === null || age > LIFECYCLE_DAYS || opp.is_active === false) return null;
         var t = Math.min(1, age / LIFECYCLE_DAYS);
         var color = freshColor(t);
         var label = ageLabel(age);
 
         var fresh = document.createElement('div');
         fresh.className = 'pp-fresh';
+        fresh.title = 'Time since this job was added to the 21-day feed';
 
         var freshLbl = document.createElement('span');
         freshLbl.className = 'pp-fresh-lbl';
@@ -752,51 +853,38 @@
         return fresh;
     }
 
-    function buildFeedActions(opp) {
-        var div = document.createElement('div');
-        div.className = 'pp-actions';
-
-        if (isAuthenticated()) {
-            var saveBtn = document.createElement('button');
-            saveBtn.className = 'pp-action-btn pp-action-save' + (state.savedIds.has(opp.id) ? ' is-active' : '');
-            saveBtn.type = 'button';
-            saveBtn.textContent = 'Save';
-            saveBtn.onclick = function(e) {
-                e.stopPropagation();
-                recordStatus(opp, 'todo', saveBtn);
-            };
-
-            var applyBtn = document.createElement('button');
-            applyBtn.className = 'pp-action-btn pp-action-apply' + (state.appliedIds.has(opp.id) ? ' is-active' : '');
-            applyBtn.type = 'button';
-            applyBtn.textContent = 'Applied';
-            applyBtn.onclick = function(e) {
-                e.stopPropagation();
-                recordStatus(opp, 'applied', applyBtn);
-            };
-
-            var passBtn = document.createElement('button');
-            passBtn.className = 'pp-action-btn pp-action-pass';
-            passBtn.type = 'button';
-            passBtn.textContent = 'Pass';
-            passBtn.onclick = function(e) {
-                e.stopPropagation();
-                recordStatus(opp, 'ignored', passBtn);
-                renderListings();
-            };
-
-            div.appendChild(saveBtn);
-            div.appendChild(applyBtn);
-            div.appendChild(passBtn);
-        }
-
-        var link = document.createElement('a');
-        link.className = 'pp-action-link';
-        link.href = safeExternalUrl(opp.url) || '#';
+    function originalLink(opp, mobile) {
+        const url = opp.is_active === false ? null : safeExternalUrl(opp.url);
+        if (!url) return null;
+        const link = document.createElement('a');
+        link.className = mobile ? 'm-overlay-apply' : 'pp-action-link';
+        link.href = url;
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
-        link.textContent = 'View original ↗';
-        div.appendChild(link);
+        link.textContent = mobile ? 'View original posting ↗' : 'View original ↗';
+        link.setAttribute('aria-label', 'View original posting for ' + opp.title + ' in a new tab');
+        return link;
+    }
+
+    function buildFeedActions(opp) {
+        const div = document.createElement('div');
+        div.className = 'pp-actions';
+        const current = statusFromSnapshot(statusSnapshot(opp.id));
+        const actions = opp.is_active === false
+            ? [['ignored', 'pass', 'Remove from list']]
+            : [['todo', 'save', 'Save'], ['applied', 'apply', 'Applied'], ['ignored', 'pass', 'Pass']];
+        actions.forEach(([status, key, label]) => {
+            const button = document.createElement('button');
+            button.className = 'pp-action-btn pp-action-' + key;
+            button.classList.toggle('is-active', current === status);
+            button.setAttribute('aria-pressed', String(current === status));
+            button.type = 'button';
+            button.textContent = label;
+            button.addEventListener('click', () => recordStatus(opp, status, button));
+            div.appendChild(button);
+        });
+        const link = originalLink(opp, false);
+        if (link) div.appendChild(link);
         return div;
     }
 
@@ -828,14 +916,39 @@
         setLocalStatus(opp.id, status);
         saveStatusSets();
         if (btn) {
-            btn.parentElement.querySelectorAll('.pp-action-btn').forEach(function(action) {
-                action.classList.toggle('is-active', action === btn);
-            });
-            if (state.statusFilter !== 'all' || status === 'ignored') renderListings();
+            const card = btn.closest('.pp-card');
+            if (card) updateCardState(card, status);
+            if (state.statusFilter !== 'all' || status === 'ignored') {
+                const next = card?.closest('.pp-card-wrap')?.nextElementSibling?.dataset.opportunityId;
+                renderListings();
+                if (card) focusListing(next);
+            }
         }
         updateMobileCounts();
         persistStatus(opp, status);
         showUndoToast(opp, status, prev);
+    }
+
+    function focusListing(id) {
+        const feed = state.isMobile ? $id('m-feed') : els.companyList;
+        const cards = [...feed.querySelectorAll('.pp-card-wrap')];
+        const card = cards.find(el => el.dataset.opportunityId === String(id)) || cards[0];
+        const control = card?.querySelector('.pp-card-toggle') ||
+            $id(state.isMobile ? 'mobile-browse' : 'desktop-browse')?.querySelector('.listing-search');
+        control?.focus({ preventScroll: true });
+    }
+
+    function updateCardState(card, status) {
+        const label = card.querySelector('.pp-card-status');
+        if (!label || card.classList.contains('is-closed')) return;
+        label.textContent = status === 'todo' || status === 'applied' ? statusLabel(status) : '';
+        label.hidden = !label.textContent;
+        const activeClass = status === 'todo' ? 'pp-action-save' : status === 'applied' ? 'pp-action-apply' : '';
+        card.querySelectorAll('.pp-action-btn').forEach(button => {
+            const selected = Boolean(activeClass) && button.classList.contains(activeClass);
+            button.classList.toggle('is-active', selected);
+            button.setAttribute('aria-pressed', String(selected));
+        });
     }
 
     function createListingCard(opp, mode) {
@@ -845,7 +958,9 @@
 
         var scoreEl = document.createElement('div');
         scoreEl.className = 'pp-score' + (isHot(opp) ? ' is-hot' : '');
-        scoreEl.textContent = Math.round(opp.score || 0);
+        scoreEl.textContent = opp.score == null ? '—' : Math.round(opp.score);
+        scoreEl.setAttribute('aria-label', opp.score == null ? 'No match score' : 'Match score ' + scoreEl.textContent + ' out of 100');
+        scoreEl.title = scoreEl.getAttribute('aria-label');
         wrap.appendChild(scoreEl);
 
         if (mode === 'swipe') {
@@ -856,6 +971,7 @@
 
         var card = document.createElement('div');
         card.className = 'pp-card paper-card';
+        card.classList.toggle('is-closed', opp.is_active === false);
 
         var head = document.createElement('div');
         head.className = 'pp-card-head';
@@ -865,7 +981,13 @@
 
         var title = document.createElement('h2');
         title.className = 'pp-card-title';
-        title.textContent = opp.title || 'Untitled role';
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = 'pp-card-toggle';
+        toggle.textContent = opp.title || 'Untitled role';
+        toggle.setAttribute('aria-expanded', 'false');
+        toggle.setAttribute('aria-controls', 'posting-' + opp.id);
+        title.appendChild(toggle);
 
         var coRow = document.createElement('div');
         coRow.className = 'pp-co-row';
@@ -876,31 +998,87 @@
 
         var coTag = document.createElement('span');
         coTag.className = 'pp-co-tag';
-        coTag.textContent = getLocation(opp) || (opp.source ? opp.source.replace(/_/g, ' ') : '');
+        coTag.textContent = listingDate(opp);
 
         coRow.appendChild(coName);
         coRow.appendChild(coTag);
+        const status = document.createElement('span');
+        status.className = 'pp-card-status';
+        if (opp.is_active === false) status.textContent = 'Closed';
+        coRow.appendChild(status);
+        if (opp.filter_status === 'exception' && opp.is_active !== false) {
+            appendDataCell(coRow, 'pp-extra-location', opp.is_remote ? 'Remote' : 'Other location');
+        }
         titleArea.appendChild(coRow);
         titleArea.appendChild(title);
+        head.appendChild(titleArea);
+        card.appendChild(head);
+        updateCardState(card, statusFromSnapshot(statusSnapshot(opp.id)));
 
         var dataGrid = document.createElement('div');
         dataGrid.className = 'pp-data-grid';
 
         var sal = formatSalary(opp.salary_min, opp.salary_max, opp.salary_raw);
-        appendDataCell(dataGrid, 'pp-data-lbl', 'SALARY');
+        appendDataCell(dataGrid, 'pp-data-lbl', 'PAY');
         appendDataCell(dataGrid, 'pp-data-sal', sal);
         appendDataCell(dataGrid, 'pp-data-lbl', 'LOCATION');
-        appendDataCell(dataGrid, 'pp-data-loc', getLocation(opp) || '—');
-        titleArea.appendChild(dataGrid);
+        appendDataCell(dataGrid, 'pp-data-loc', getLocation(opp) || 'Location not listed');
+        head.appendChild(dataGrid);
 
-        head.appendChild(titleArea);
         var freshBar = buildFreshBar(opp);
         if (freshBar) head.appendChild(freshBar);
-        card.appendChild(head);
 
         var body = document.createElement('div');
         body.className = 'pp-card-body';
+        body.id = 'posting-' + opp.id;
+        body.appendChild(buildFeedActions(opp));
 
+        if (opp.department && !/^(?:all|none|other|n\/a|loading\.{0,3})$/i.test(opp.department.trim())) {
+            const dept = document.createElement('p');
+            dept.className = 'pp-department';
+            dept.textContent = 'Department · ' + opp.department;
+            body.appendChild(dept);
+        }
+        if (opp.is_active === false) {
+            appendDataCell(body, 'pp-closed-note', 'This opening has closed. Your history is still available.');
+        }
+
+        function renderDetails() {
+            if (body.dataset.ready) return;
+            body.dataset.ready = 'true';
+            appendRoleDetails(opp, body, mode);
+        }
+        function toggleDetails() {
+            const expanded = !body.classList.contains('is-open');
+            if (expanded) renderDetails();
+            body.classList.toggle('is-open', expanded);
+            card.classList.toggle('is-expanded', expanded);
+            toggle.setAttribute('aria-expanded', String(expanded));
+        }
+        toggle.addEventListener('click', toggleDetails);
+        card.appendChild(body);
+        wrap.appendChild(card);
+
+        if (mode === 'swipe' && opp.is_active !== false) {
+            var saveStamp = document.createElement('div');
+            saveStamp.className = 'pp-stamp for-save';
+            saveStamp.textContent = 'SAVE';
+            var passStamp = document.createElement('div');
+            passStamp.className = 'pp-stamp for-pass';
+            passStamp.textContent = 'PASS';
+            card.appendChild(saveStamp);
+            card.appendChild(passStamp);
+            attachSwipe(wrap, opp);
+        }
+
+        card.addEventListener('click', function(e) {
+            if (e.target.closest('a, button, .pp-stamp, .pp-card-body')) return;
+            toggleDetails();
+        });
+        return wrap;
+    }
+
+    function appendRoleDetails(opp, body, mode) {
         var bullets = getBullets(opp);
         if (bullets.length) {
             var bulletsLabel = document.createElement('div');
@@ -918,20 +1096,16 @@
             body.appendChild(ul);
         }
 
-        if (mode === 'feed' && (opp.description_cleaned || opp.description)) {
+        if (mode === 'feed') {
             var descriptionLabel = document.createElement('div');
             descriptionLabel.className = 'pp-section-lbl';
-            descriptionLabel.textContent = 'FULL POSTING';
+            descriptionLabel.textContent = 'JOB DESCRIPTION';
             body.appendChild(descriptionLabel);
 
             var description = document.createElement('div');
             description.className = 'pp-description';
             renderDescription(opp, description);
             body.appendChild(description);
-        }
-
-        if (mode === 'feed') {
-            body.appendChild(buildFeedActions(opp));
         }
 
         if (mode === 'swipe') {
@@ -941,37 +1115,11 @@
             readBtn.textContent = 'Read full posting →';
             readBtn.addEventListener('click', function(e) {
                 e.stopPropagation();
-                openOverlay(opp);
+                openOverlay(opp, readBtn);
             });
             body.appendChild(readBtn);
-            body.appendChild(buildSwipeRow());
+            if (opp.is_active !== false) body.appendChild(buildSwipeRow());
         }
-
-        card.appendChild(body);
-        wrap.appendChild(card);
-
-        if (mode === 'swipe') {
-            var saveStamp = document.createElement('div');
-            saveStamp.className = 'pp-stamp for-save';
-            saveStamp.textContent = 'SAVE';
-            var passStamp = document.createElement('div');
-            passStamp.className = 'pp-stamp for-pass';
-            passStamp.textContent = 'PASS';
-            card.appendChild(saveStamp);
-            card.appendChild(passStamp);
-        }
-
-        card.addEventListener('click', function(e) {
-            if (e.target.closest('a, button, .pp-stamp')) return;
-            body.classList.toggle('is-open');
-            card.classList.toggle('is-expanded', body.classList.contains('is-open'));
-        });
-
-        if (mode === 'swipe') {
-            attachSwipe(wrap, opp);
-        }
-
-        return wrap;
     }
 
     function appendDataCell(parent, className, text) {
@@ -982,41 +1130,53 @@
     }
 
     function getFilteredListings() {
-        return state.listings.filter(function(opp) {
-            if (state.statusFilter === 'all' && state.passedIds.has(opp.id)) return false;
+        const terms = state.search.toLowerCase().split(/\s+/).filter(Boolean);
+        const matches = availableListings().filter(function(opp) {
+            if (state.statusFilter === 'all' && (state.passedIds.has(opp.id) || opp.is_active === false)) return false;
             if (state.statusFilter === 'saved' && !state.savedIds.has(opp.id)) return false;
             if (state.statusFilter === 'applied' && !state.appliedIds.has(opp.id)) return false;
-
-            return matchesCategory(opp, state.category);
+            if (state.statusFilter === 'all' && state.minScore && Math.round(opp.score ?? -1) < state.minScore) return false;
+            if (!matchesCategory(opp, state.category)) return false;
+            if (!terms.length) return true;
+            if (!searchCache.has(opp)) {
+                const searchable = [
+                    opp.title, opp.company_name, opp.department, getLocation(opp), opp.location_raw,
+                    opp.requirements, listingDescription(opp),
+                ].join(' ').toLowerCase();
+                searchCache.set(opp, searchable);
+            }
+            return terms.every(term => searchCache.get(opp).includes(term));
         });
+        return sortListings(matches);
+    }
+
+    function browsingIsFiltered() {
+        return state.category !== 'all' || Boolean(state.search.trim()) ||
+            (state.statusFilter === 'all' && state.minScore > 0);
     }
 
     function getEmptyStateCopy() {
         var status = state.statusFilter;
         var authed = isAuthenticated();
 
+        if (browsingIsFiltered()) {
+            return { title: 'No jobs match these filters.', body: 'Try another search or reset the filters.' };
+        }
         if (status === 'saved') {
             return authed
                 ? { title: 'No saved jobs yet.', body: 'Saved listings will collect here.' }
-                : { title: 'Saved jobs require sign in.', body: 'Your saved listings will appear here after account access.' };
+                : { title: 'No jobs saved on this device.', body: 'Open a job and select Save. Sign in to keep jobs across devices.' };
         }
 
         if (status === 'applied') {
             return authed
                 ? { title: 'No applied jobs yet.', body: 'Jobs marked Applied will collect here.' }
-                : { title: 'Applied jobs require sign in.', body: 'Your applied listings will appear here after account access.' };
-        }
-
-        if (state.category !== 'all') {
-            return {
-                title: 'No listings in this category right now.',
-                body: 'No current matches at this score.',
-            };
+                : { title: 'No applications on this device.', body: 'Mark jobs as applied to track them here.' };
         }
 
         return {
-            title: 'No listings match these filters right now.',
-            body: 'Fresh listings are pulled at dawn.',
+            title: 'No jobs to show right now.',
+            body: 'New listings are checked daily.',
         };
     }
 
@@ -1034,6 +1194,7 @@
 
     function renderListings() {
         var filtered = getFilteredListings();
+        updateResultsCaption(filtered.length);
 
         if (state.isMobile) {
             clearListingList();
@@ -1076,7 +1237,6 @@
             desktopEmpty.className = 'empty-state';
             desktopEmpty.textContent = copy.title + ' ' + copy.body;
             els.companyList.appendChild(desktopEmpty);
-            updateResultsCaption(0);
             return;
         }
 
@@ -1086,31 +1246,23 @@
             els.companyList.appendChild(card);
         });
 
-        updateResultsCaption(filtered.length);
     }
 
     function updateResultsCaption(count) {
-        if (!els.resultsCaption) return;
-
-        if (state.listings.length === 0) {
-            els.resultsCaption.textContent = `No active listings found at score ${state.minScore}+`;
-            return;
+        const status = state.statusFilter;
+        const label = status === 'all' ? 'jobs' : status;
+        const total = availableListings().filter(opp => {
+            if (status === 'all') return !state.passedIds.has(opp.id) && opp.is_active !== false;
+            return state[status === 'saved' ? 'savedIds' : 'appliedIds'].has(opp.id);
+        }).length;
+        const caption = count === total ? fmtInteger(count) : fmtInteger(count) + ' of ' + fmtInteger(total);
+        const score = status === 'all' && state.minScore ? ` · Score ${state.minScore}+` : '';
+        const locations = status !== 'all' || !state.moreLocations || loadingLocations ? '' :
+            state.extraJobs?.length === 0 ? ' · No additional locations today' : ' · All locations';
+        if (els.resultsCaption) {
+            els.resultsCaption.textContent = caption + ' ' + (count === 1 && label === 'jobs' ? 'job' : label) + score + locations;
         }
-
-        els.resultsCaption.textContent =
-            `Showing ${fmtInteger(count)} of ${fmtInteger(state.listings.length)} active listings at score ${state.minScore}+`;
-    }
-
-    function updateSummary() {
-        const totalListings = state.listings.length;
-        const companyCount = new Set(
-            state.listings.map((opp) => (opp.company_name || 'Unknown Company').trim() || 'Unknown Company')
-        ).size;
-        const newCount = state.listings.filter(isNewListing).length;
-
-        if (els.summaryTotal) els.summaryTotal.textContent = fmtInteger(totalListings);
-        if (els.summaryCompanies) els.summaryCompanies.textContent = fmtInteger(companyCount);
-        if (els.summaryNew) els.summaryNew.textContent = fmtInteger(newCount);
+        if ($id('m-results-caption')) $id('m-results-caption').textContent = caption + ' ' + label;
     }
 
     function renderFeaturedCompanies() {
@@ -1142,27 +1294,29 @@
         }
 
         var generation = ++listingLoadGeneration;
-        var requestedMinScore = state.minScore;
         setLoading(true);
         clearError();
 
         try {
-            const listings = await fetchAllListings(requestedMinScore);
+            const listings = await fetchAllListings();
             if (generation !== listingLoadGeneration) return;
-            state.listings = sortListings(listings);
+            state.listings = listings;
+            if (state.statusFilter === 'all') {
+                state.extraJobs = null;
+                locationLoadGeneration++;
+                loadingLocations = false;
+                if (state.moreLocations) loadMoreLocations();
+            }
             renderListings();
-            renderFeaturedCompanies();
-            updateSummary();
+            if (state.statusFilter === 'all') renderFeaturedCompanies();
             if (els.lastUpdated) {
                 els.lastUpdated.textContent = `Updated ${fmtDateTime(new Date())}`;
             }
         } catch (error) {
             if (generation !== listingLoadGeneration) return;
             console.error('Failed to load listings:', error);
-            state.listings = [];
             renderListings();
-            updateSummary();
-            showError('Could not load listings from the API. Please try refresh.');
+            showError(state.listings.length ? 'Could not refresh. Showing the last jobs loaded.' : 'Could not load jobs. Please try again.');
         } finally {
             if (generation === listingLoadGeneration) {
                 setLoading(false);
@@ -1174,30 +1328,51 @@
     function setCategory(category) {
         if (!CATEGORIES.includes(category) || category === state.category) return;
         state.category = category;
-        updateFiltersInUrl();
-        syncFilterControls();
-        renderListings();
+        applyBrowseFilters();
     }
 
     function setStatusFilter(status) {
         if (!STATUS_FILTERS.some(function(item) { return item.key === status; }) || status === state.statusFilter) return;
+        if (isAuthenticated()) state.listings = [];
         state.statusFilter = status;
         syncFilterControls();
+        renderListings();
         if (isAuthenticated()) {
             loadListings();
-        } else {
-            renderListings();
         }
     }
 
     function syncFilterControls() {
         document.querySelectorAll('[data-category]').forEach(function(chip) {
-            chip.classList.toggle('is-active', chip.getAttribute('data-category') === state.category);
+            const selected = chip.getAttribute('data-category') === state.category;
+            chip.classList.toggle('is-active', selected);
+            chip.setAttribute('aria-pressed', String(selected));
         });
 
         document.querySelectorAll('[data-status]').forEach(function(chip) {
-            chip.classList.toggle('is-active', chip.getAttribute('data-status') === state.statusFilter);
+            const selected = chip.getAttribute('data-status') === state.statusFilter;
+            chip.classList.toggle('is-active', selected);
+            chip.setAttribute('aria-pressed', String(selected));
         });
+        document.querySelectorAll('.listing-search').forEach(input => {
+            if (input.value !== state.search) input.value = state.search;
+        });
+        document.querySelectorAll('.listing-sort').forEach(input => input.value = state.sort);
+        document.querySelectorAll('.listing-reset').forEach(button => {
+            button.disabled = !browsingIsFiltered() && state.sort === 'recommended' && !state.moreLocations;
+        });
+        document.querySelectorAll('.location-toggle').forEach(button => {
+            button.setAttribute('aria-pressed', String(state.moreLocations));
+            button.classList.toggle('is-active', state.moreLocations);
+            button.disabled = state.statusFilter !== 'all';
+            button.setAttribute('aria-busy', String(loadingLocations));
+            if (button.classList.contains('m-location-toggle')) {
+                button.textContent = loadingLocations ? 'Loading…' : state.moreLocations ? 'All locations' : 'More locations';
+            }
+        });
+        if (els.minScoreInput) els.minScoreInput.disabled = state.statusFilter !== 'all';
+        const mobileScore = $id('m-min-score');
+        if (mobileScore) mobileScore.disabled = state.statusFilter !== 'all';
     }
 
     function updateStatusVisibility() {
@@ -1210,6 +1385,22 @@
 
         el.innerHTML = '';
 
+        const views = document.createElement('div');
+        views.className = 'm-filter-views';
+        const score = document.createElement('select');
+        score.id = 'm-min-score';
+        score.className = 'm-filter-pill m-score-select';
+        score.setAttribute('aria-label', 'Minimum match score');
+        [0, 50, 60, 70, 75, 80, 90].forEach(value => {
+            score.appendChild(new Option(value ? 'Score ' + value + '+' : 'All scores', String(value)));
+        });
+        score.addEventListener('change', () => commitMinScore(score.value));
+        views.appendChild(score);
+        el.appendChild(views);
+
+        const categories = document.createElement('div');
+        categories.className = 'm-filter-categories';
+        el.appendChild(categories);
         CATEGORIES.forEach(function(key) {
             var pill = document.createElement('button');
             pill.type = 'button';
@@ -1219,7 +1410,7 @@
             pill.addEventListener('click', function() {
                 setCategory(key);
             });
-            el.appendChild(pill);
+            categories.appendChild(pill);
         });
 
         STATUS_FILTERS.forEach(function(filter) {
@@ -1232,11 +1423,8 @@
             pill.addEventListener('click', function() {
                 setStatusFilter(filter.key);
             });
-            el.appendChild(pill);
+            views.insertBefore(pill, score);
         });
-
-        syncFilterControls();
-        updateStatusVisibility();
     }
 
     function updateMobileCounts() {
@@ -1247,25 +1435,39 @@
     }
 
     function bindEvents() {
-        els.minScoreInput?.addEventListener('input', (e) => {
-            var score = setScoreControlValue(e.target.value);
-            if (scoreLoadTimer) clearTimeout(scoreLoadTimer);
-            scoreLoadTimer = setTimeout(function() {
-                state.minScore = score;
-                updateFiltersInUrl();
-                loadListings();
-            }, 220);
+        const template = $id('browse-controls');
+        ['desktop-browse', 'mobile-browse'].forEach(id => {
+            const root = $id(id);
+            if (!root || !template) return;
+            root.appendChild(template.content.cloneNode(true));
+            const search = root.querySelector('.listing-search');
+            if (id === 'mobile-browse') search.placeholder = 'Search jobs';
+            search.addEventListener('input', () => {
+                state.search = search.value;
+                clearTimeout(searchTimer);
+                searchTimer = setTimeout(applyBrowseFilters, 120);
+            });
+            search.addEventListener('keydown', event => {
+                if (event.key === 'Enter') {
+                    applyBrowseFilters();
+                    if (state.isMobile) search.blur();
+                }
+            });
+            root.querySelector('.listing-sort').addEventListener('change', event => {
+                state.sort = event.target.value;
+                applyBrowseFilters();
+            });
+            root.querySelector('.listing-reset').addEventListener('click', resetBrowseFilters);
         });
-
-        els.minScoreInput?.addEventListener('change', (e) => {
-            commitMinScore(e.target.value, 0);
-        });
-
-        els.minScoreInput?.addEventListener('pointerdown', (e) => {
-            if (e.button !== 0) return;
-            var input = e.currentTarget;
-            input.focus({ preventScroll: true });
-            commitMinScore(valueFromRangePointer(input, e.clientX), 180);
+        els.minScoreInput?.addEventListener('input', event => commitMinScore(event.target.value));
+        els.thresholdForm?.addEventListener('submit', event => event.preventDefault());
+        document.querySelectorAll('.location-toggle').forEach(button => {
+            button.addEventListener('click', () => {
+                if (loadingLocations) return;
+                state.moreLocations = !state.moreLocations;
+                applyBrowseFilters();
+                if (state.moreLocations) loadMoreLocations();
+            });
         });
 
         els.categoryChips?.addEventListener('click', (e) => {
@@ -1411,9 +1613,11 @@
     }
 
     async function toggleDigestPreference() {
+        const account = activeAccount;
+        const control = state.isMobile ? getMobileDigestBtn() : els.digestPreferencesToggle;
         if (!state.userConfig) {
             await loadDigestPreference();
-            if (!state.userConfig) return;
+            if (!state.userConfig || activeAccount !== account) return;
         }
 
         var nextEnabled = !state.userConfig.digest_enabled;
@@ -1422,10 +1626,12 @@
         if (mobileDigestBtn) mobileDigestBtn.disabled = true;
 
         try {
-            state.userConfig = await window.api.updateUserConfig({
+            const updated = await window.api.updateUserConfig({
                 version: state.userConfig.version,
                 digest_enabled: nextEnabled,
             });
+            if (activeAccount !== account) return;
+            state.userConfig = updated;
             renderDigestPreference();
             if (els.digestPreferencesStatus) {
                 els.digestPreferencesStatus.textContent = nextEnabled
@@ -1434,11 +1640,16 @@
                 els.digestPreferencesStatus.className = 'newsletter-status newsletter-status--success';
             }
         } catch {
+            if (activeAccount !== account) return;
             if (els.digestPreferencesStatus) {
                 els.digestPreferencesStatus.textContent = 'Could not update your email preference.';
                 els.digestPreferencesStatus.className = 'newsletter-status newsletter-status--error';
             }
             await loadDigestPreference();
+        } finally {
+            if (activeAccount === account && document.activeElement === document.body) {
+                control?.focus({ preventScroll: true });
+            }
         }
     }
 
@@ -1451,6 +1662,7 @@
         var signOutBtn = document.getElementById('sign-out-btn');
         var mobileSignInBtn = document.getElementById('m-sign-in-btn');
         var mobileAccountBtn = document.getElementById('m-account-btn');
+        const roleChanged = document.activeElement === signOutBtn || document.activeElement === mobileAccountBtn;
 
         if (isAuth && user) {
             if (greeting) greeting.textContent = user.email || '';
@@ -1507,6 +1719,7 @@
             }
             if (isAuth) refreshAccountStatuses();
             updateMobileCounts();
+            if (!isAuth && roleChanged) (state.isMobile ? mobileSignInBtn : signInBtn)?.focus();
         }
 
         renderListings();
@@ -1514,16 +1727,32 @@
 
     function openAuthDialog() {
         var dialog = document.getElementById('auth-dialog');
-        if (!dialog) return;
+        if (!dialog || dialog.open) return;
         $id('auth-digest-opt-in').checked = false;
         dialog.classList.remove('is-hidden');
+        dialog.showModal();
         document.getElementById('auth-email')?.focus();
     }
 
     function closeAuthDialog() {
         var dialog = document.getElementById('auth-dialog');
-        if (!dialog) return;
+        if (!dialog?.open) return;
+        dialog.close();
         dialog.classList.add('is-hidden');
+        const id = isAuthenticated() ? (state.isMobile ? 'm-account-btn' : 'sign-out-btn') :
+            (state.isMobile ? 'm-sign-in-btn' : 'sign-in-btn');
+        $id(id)?.focus({ preventScroll: true });
+    }
+
+    function cycleModalFocus(event) {
+        if (event.key !== 'Tab') return;
+        const controls = [...event.currentTarget.querySelectorAll('button, a[href], input, select')]
+            .filter(element => !element.disabled && element.tabIndex >= 0 && element.getClientRects().length);
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        if (!first || document.activeElement !== (event.shiftKey ? first : last)) return;
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
     }
 
     async function verifyOtp(inputId, statusId, context) {
@@ -1629,9 +1858,11 @@
             });
         }
 
-        document.addEventListener('keydown', function(event) {
-            if (event.key === 'Escape') closeAuthDialog();
+        $id('auth-dialog')?.addEventListener('cancel', event => {
+            event.preventDefault();
+            closeAuthDialog();
         });
+        $id('auth-dialog')?.addEventListener('keydown', cycleModalFocus);
     }
 
     function attachSwipe(wrap, opp) {
@@ -1656,7 +1887,7 @@
         }
 
         card.addEventListener('pointerdown', function(e) {
-            if (e.target.closest('.pp-read-btn, .pp-swipe-row, a, button')) return;
+            if (e.button !== 0 || e.target.closest('.pp-card-body, a, button')) return;
             sx = e.clientX;
             sy = e.clientY;
             st = Date.now();
@@ -1723,6 +1954,7 @@
     }
 
     function doSwipe(wrap, card, opp, dir, dx) {
+        const account = activeAccount;
         var stamp = card.querySelector('.pp-stamp.for-' + dir);
         if (stamp) {
             stamp.textContent = dir === 'save' ? 'SAVED' : 'PASSED';
@@ -1733,6 +1965,7 @@
         card.style.cssText = `transform:translateX(${flyX}px) rotate(${flyX * 0.03}deg);opacity:0;transition:transform 0.28s ease-out,opacity 0.28s ease-out`;
 
         setTimeout(function() {
+            if (account !== activeAccount || !wrap.isConnected) return;
             recordStatus(opp, dir === 'save' ? 'todo' : 'ignored');
             const h = wrap.scrollHeight;
             wrap.style.cssText = `max-height:${h}px;overflow:hidden;transition:max-height 0.28s ease`;
@@ -1742,15 +1975,17 @@
             setTimeout(function() {
                 wrap.remove();
                 updateMobileCounts();
+                updateResultsCaption(document.querySelectorAll('#m-feed .pp-card-wrap').length);
             }, 300);
         }, 280);
     }
 
-    function openOverlay(opp) {
+    function openOverlay(opp, opener) {
         const overlay = document.getElementById('m-overlay');
         const flipper = document.getElementById('m-overlay-flipper');
         const content = document.getElementById('m-overlay-content');
-        if (!overlay || !flipper || !content) return;
+        if (!overlay || !flipper || !content || overlay.open) return;
+        overlayOpener = opener;
 
         const hot = isHot(opp);
         const sal = formatSalary(opp.salary_min, opp.salary_max, opp.salary_raw);
@@ -1783,15 +2018,35 @@
         co.textContent = opp.company_name || '';
         body.appendChild(co);
 
-        const title = document.createElement('div');
+        const title = document.createElement('h2');
+        title.id = 'm-overlay-title';
         title.className = 'm-overlay-title';
         title.textContent = opp.title || '';
         body.appendChild(title);
 
         const meta = document.createElement('div');
         meta.className = 'm-overlay-meta';
-        meta.textContent = [loc, sal, fmtDate(opp.posted_date || opp.first_seen)].filter(Boolean).join(' · ');
+        meta.textContent = [loc, sal, listingDate(opp), opp.is_active === false ? 'Closed' : ''].filter(Boolean).join(' · ');
         body.appendChild(meta);
+
+        const apply = originalLink(opp, true);
+        if (apply) body.appendChild(apply);
+
+        if (opp.is_active !== false) {
+            const applied = document.createElement('button');
+            applied.className = 'm-overlay-applied';
+            applied.type = 'button';
+            applied.textContent = state.appliedIds.has(opp.id) ? 'Applied ✓' : 'Mark as applied';
+            applied.setAttribute('aria-pressed', String(state.appliedIds.has(opp.id)));
+            applied.addEventListener('click', function() {
+                recordStatus(opp, 'applied', applied);
+                applied.textContent = 'Applied ✓';
+                applied.setAttribute('aria-pressed', 'true');
+                const card = overlayOpener?.closest('.pp-card');
+                if (card) updateCardState(card, 'applied');
+            });
+            body.appendChild(applied);
+        }
 
         const bullets = getBullets(opp);
         if (bullets.length) {
@@ -1810,49 +2065,23 @@
         renderDescription(opp, textEl);
         body.appendChild(textEl);
 
-        const applyUrl = safeExternalUrl(opp.url);
-        if (applyUrl) {
-            const apply = document.createElement('a');
-            apply.className = 'm-overlay-apply';
-            apply.href = applyUrl;
-            apply.target = '_blank';
-            apply.rel = 'noopener noreferrer';
-            apply.textContent = 'View Original Posting ↗';
-            body.appendChild(apply);
-        }
-
-        if (isAuthenticated()) {
-            const applied = document.createElement('button');
-            applied.className = 'm-overlay-applied';
-            applied.type = 'button';
-            applied.textContent = state.appliedIds.has(opp.id) ? 'Applied ✓' : 'Mark as applied';
-            applied.addEventListener('click', function() {
-                recordStatus(opp, 'applied', applied);
-                applied.textContent = 'Applied ✓';
-            });
-            body.appendChild(applied);
-        }
-
         content.appendChild(body);
 
         overlay.classList.add('is-visible');
-        requestAnimationFrame(function() {
-            requestAnimationFrame(function() {
-                flipper.classList.add('is-open');
-            });
-        });
+        flipper.classList.add('is-open');
+        overlay.showModal();
+        backBtn.focus({ preventScroll: true });
     }
 
     function closeOverlay() {
-        const flipper = document.getElementById('m-overlay-flipper');
         const overlay = document.getElementById('m-overlay');
-        if (!flipper || !overlay) return;
-        flipper.classList.remove('is-open');
-        flipper.classList.add('is-exiting');
-        setTimeout(function() {
-            flipper.classList.remove('is-exiting');
-            overlay.classList.remove('is-visible');
-        }, 520);
+        if (!overlay?.open) return;
+        overlay.close();
+        overlay.classList.remove('is-visible');
+        $id('m-overlay-flipper')?.classList.remove('is-open');
+        if (overlayOpener?.isConnected) overlayOpener.focus({ preventScroll: true });
+        else if (state.isMobile) $id('mobile-browse')?.querySelector('input')?.focus({ preventScroll: true });
+        overlayOpener = null;
     }
 
     async function fetchPublicCounters() {
@@ -1894,9 +2123,18 @@
         renderMobileFilters();
         updateMobileCounts();
         bindDomReadyEvents();
+        $id('m-overlay')?.addEventListener('cancel', event => {
+            event.preventDefault();
+            closeOverlay();
+        });
+        $id('m-overlay')?.addEventListener('keydown', cycleModalFocus);
 
         state.minScore = getInitialMinScore();
         state.category = getInitialCategory();
+        const params = new URLSearchParams(window.location.search);
+        state.search = (params.get('q') || '').slice(0, 100);
+        state.sort = SORTS.includes(params.get('sort')) ? params.get('sort') : 'recommended';
+        state.moreLocations = params.get('locations') === 'extended';
         setScoreControlValue(state.minScore);
         updateFiltersInUrl();
         bindEvents();
@@ -1909,13 +2147,17 @@
             refreshAccountStatuses();
         }
         loadListings();
-        fetchPublicCounters();
+        if (!state.isMobile) fetchPublicCounters();
     });
 
     var mq = window.matchMedia('(max-width: 767px)');
     mq.addEventListener('change', function(e) {
         if (state.isMobile === e.matches) return;
         state.isMobile = e.matches;
+        if (!state.isMobile) {
+            closeOverlay();
+            if (els.summaryTotal?.textContent === '—') fetchPublicCounters();
+        }
         renderListings();
     });
 })();

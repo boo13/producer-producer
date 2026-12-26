@@ -27,7 +27,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=JetBrains+Mono:wght@400;500;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/list.css?v=20261225-1">
+    <link rel="stylesheet" href="css/list.css?v=20261226-2">
 </head>
 
 <body>
@@ -69,8 +69,8 @@
                 <span class="latency-text" id="latency-text"></span>
             </span>
             <span class="results-group">
-                <span class="results-caption" id="results-caption">Loading listings...</span>
-                <button type="button" class="btn-refresh" id="refresh-btn">↻</button>
+                <span class="results-caption" id="results-caption" role="status">Loading listings...</span>
+                <button type="button" class="btn-refresh" id="refresh-btn" aria-label="Refresh listings">↻</button>
             </span>
             <span class="last-updated" id="last-updated">—</span>
         </div>
@@ -83,8 +83,8 @@
         <section class="site-intro" id="digest">
             <h1 class="intro-brand">A simple Job Board<br>for Media Producers.</h1>
             <span class="intro-rule"></span>
-            <p class="intro-tagline">Every listing scored. Only the best ones shown.</p>
-            <p class="intro-body">We aggregate and score job openings from top media companies — so you see the best opportunities first. No noise, no recruiter spam.</p>
+            <p class="intro-tagline">Explore media jobs from the last 21 days.</p>
+            <p class="intro-body">Browse openings by role, company or location. Match scores reflect the work, pay and other details employers share. Open a listing to see the original posting.</p>
 
             <form class="newsletter-form" id="newsletter-form" novalidate>
                 <p class="newsletter-label">Get new listings by email</p>
@@ -141,7 +141,8 @@
 
         <div class="listings-content-area">
             <div class="listings-main">
-                <section class="company-list" id="company-list" aria-live="polite">
+                <div id="desktop-browse"></div>
+                <section class="company-list" id="company-list" aria-label="Job listings">
                     <div class="skeleton-list" id="skeleton-list">
                         <div class="skeleton-item"></div>
                         <div class="skeleton-item"></div>
@@ -155,16 +156,23 @@
             <aside class="listings-rail" aria-label="Listing filters">
                 <form class="threshold-form" id="threshold-form">
                     <div class="rail-section">
-                        <label for="min-score" class="rail-label">Min. Score</label>
+                        <label for="min-score" class="rail-label">Minimum match score</label>
                         <div class="slider-container">
-                            <input type="range" id="min-score" min="0" max="100" step="1" value="75" class="score-slider">
-                            <span class="score-value" id="score-value">75</span>
+                            <input type="range" id="min-score" min="0" max="100" step="1" value="0" class="score-slider">
+                            <span class="score-value" id="score-value">All</span>
                         </div>
+                    </div>
+                    <div class="rail-section">
+                        <span class="rail-label">NYC area</span>
+                        <button type="button" class="chip location-toggle" aria-pressed="false">
+                            Include remote &amp; other cities
+                        </button>
                     </div>
                     <div class="rail-section">
                         <span class="rail-label">Category</span>
                         <div class="rail-chips category-chips" id="category-chips">
                             <button type="button" class="chip is-active" data-category="all">All</button>
+                            <button type="button" class="chip" data-category="producer">Producer</button>
                             <button type="button" class="chip" data-category="news">News</button>
                             <button type="button" class="chip" data-category="podcast">Podcast</button>
                             <button type="button" class="chip" data-category="video">Video</button>
@@ -194,7 +202,7 @@
         </div>
     </footer>
 
-    <div class="auth-dialog is-hidden" id="auth-dialog" role="dialog" aria-modal="true" aria-labelledby="auth-dialog-title">
+    <dialog class="auth-dialog is-hidden" id="auth-dialog" aria-labelledby="auth-dialog-title">
         <button type="button" class="auth-dialog-backdrop" id="auth-dialog-backdrop" aria-label="Close sign in"></button>
         <section class="auth-dialog-panel">
             <button type="button" class="auth-dialog-close" id="auth-dialog-close" aria-label="Close sign in">×</button>
@@ -224,11 +232,11 @@
                 <p class="newsletter-status is-hidden" id="auth-otp-status"></p>
             </div>
         </section>
-    </div>
+    </dialog>
 
-    <script src="js/api.js?v=20261226-1"></script>
+    <script src="js/api.js?v=20261226-2"></script>
     <script src="js/auth.js?v=20260408"></script>
-    <script src="js/list.js?v=20261226-1"></script>
+    <script src="js/list.js?v=20261226-2"></script>
     <script>
         (function () {
             document.addEventListener('keydown', function (e) {
@@ -253,27 +261,43 @@
       </div>
       <p class="m-digest-status paper-bg is-hidden" id="m-digest-status" role="status"></p>
       <div class="m-callsheet-row paper-bg">
-        <span class="m-callsheet-label">Call Sheet</span>
-        <span class="m-callsheet-rule"></span>
+        <span class="m-callsheet-label" id="m-results-caption" role="status">Loading jobs…</span>
+        <button type="button" class="location-toggle m-location-toggle" aria-pressed="false"
+                aria-label="Include remote and other cities">More locations</button>
         <span class="m-callsheet-counts">
           <span class="m-saved-ct" id="m-saved-ct">0 saved</span>
           <span>·</span>
           <span class="m-applied-ct" id="m-applied-ct">0 applied</span>
         </span>
       </div>
-      <div class="m-filters paper-bg" id="m-filters"></div>
+      <div class="paper-bg" id="mobile-browse"></div>
+      <div class="m-filters paper-bg" id="m-filters" aria-label="Job filters"></div>
       <div class="m-error is-hidden" id="m-error" role="alert"></div>
       <div class="m-feed paper-bg" id="m-feed"></div>
     </div>
     <!-- Full posting flip overlay (mobile) -->
-    <div id="m-overlay" class="m-overlay">
+    <dialog id="m-overlay" class="m-overlay" aria-labelledby="m-overlay-title">
       <div class="m-overlay-flipper" id="m-overlay-flipper">
         <div class="m-overlay-face paper-bg" id="m-overlay-content"></div>
       </div>
-    </div>
+    </dialog>
+
+    <template id="browse-controls">
+        <div class="browse-controls">
+            <input type="search" class="listing-search" aria-label="Search jobs" placeholder="Title, company, place or skill" maxlength="100" autocomplete="off">
+            <select class="listing-sort" aria-label="Sort jobs">
+                <option value="recommended">Recommended</option>
+                <option value="score">Highest score</option>
+                <option value="newest">Recently added</option>
+                <option value="posted">Recently posted</option>
+                <option value="pay">Highest annual pay</option>
+            </select>
+            <button class="listing-reset" type="button" disabled>Reset</button>
+        </div>
+    </template>
 
     <div class="undo-toast is-hidden" id="undo-toast">
-        <span class="undo-toast-text" id="undo-toast-text"></span>
+        <span class="undo-toast-text" id="undo-toast-text" role="status"></span>
         <button type="button" class="undo-toast-btn" id="undo-toast-btn">Undo</button>
     </div>
 </body>
