@@ -126,6 +126,39 @@ async page => {
         await page.goto(root + '?job=2');
         await card(2).locator('.pp-data-loc').waitFor();
         check((await card(2).locator('.pp-data-loc').innerText()).includes('New York, NY'), 'Shared place is incomplete');
+
+        const original = jobs[1];
+        jobs[1] = { ...original, city: 'New York', state: 'NY', filter_status: 'pass',
+            location_raw: 'New York, NY; Los Angeles, CA; Remote (CA)' };
+        const director = { ...jobs[3], company_name: 'Studio', title: 'Creative Director', salary_raw: '$120,000',
+            description: 'Direct original video stories for our newsroom.' };
+        jobs.push({ ...director, id: 9, url: 'https://example.org/jobs/9' },
+            { ...director, id: 10, url: 'https://example.org/jobs/10', city: 'Los Angeles', state: 'CA',
+                location_raw: 'Los Angeles, CA', filter_status: 'exception' });
+        await page.goto(root + '?locations=extended');
+        await page.waitForFunction(([s, n]) => document.querySelectorAll(s + ' .pp-card-wrap').length === n, [feed, jobs.length]);
+        check(await card(2).locator('.pp-data-loc').innerText() === 'Los Angeles, CA · Remote (CA)',
+            'An updated employer address lost its remote scope or repeated a familiar city');
+        check(await card(2).locator('.pp-card-toggle').getAttribute('aria-description') ===
+            'New York, NY · Los Angeles, CA · Remote (CA)', 'Updated address is incomplete for screen readers');
+        check(await card(9).locator('.pp-data-loc').innerText() === 'New York, NY' &&
+            await card(10).locator('.pp-data-loc').innerText() === 'Los Angeles, CA',
+            'Two separate applications lost their distinguishing office names');
+        if (mobile) {
+            await card(9).locator('.pp-card-toggle').click();
+            await card(9).locator('.pp-read-btn').click();
+            check((await page.locator('.m-overlay-meta').innerText()).includes('New York, NY'),
+                'The mobile detail view lost the distinguishing city');
+            await page.keyboard.press('Escape');
+            await page.waitForSelector('#m-overlay[open]', { state: 'hidden' });
+        }
+        await search.fill('New York Creative Director');
+        await page.waitForFunction(s => document.querySelectorAll(s + ' .pp-card-wrap').length === 1, feed);
+        check(await visible() === '9' && !await card(9).locator('.pp-data-loc').count(),
+            'A familiar office stayed visible for a single result');
+        jobs.pop();
+        jobs.pop();
+        jobs[1] = original;
         results.push(width);
     }
     check(!errors.length, errors.join(', '));

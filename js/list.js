@@ -716,13 +716,16 @@
     function statedOffices(opp) {
         // A state-level remote tag can coexist with a narrower requirement
         // in the actual posting. Do not take city names from company history.
-        if (!opp.is_remote || opp.country !== 'US' || opp.city || !opp.state) return [];
+        if (!opp.is_remote || opp.country !== 'US' || !opp.state) return [];
+        const choices = opp.city ? locationChoices(opp.location_raw || '') : [];
+        if (opp.city && !choices.some(place => /^Remote \([A-Z]{2}\)$/.test(place))) return [];
         const text = listingDescription(opp).replace(/\s+/g, ' ');
         const match = text.match(officeStatement);
         if (!match) return [];
         const places = match.slice(1).map(name => officeName(name.trim().replace(/^New York City$/i, 'New York')));
         const keys = places.map(cityKey);
         if (keys[0] === keys[1] || !keys.every(key => cityNames.some(([city]) => city === key))) return [];
+        if (opp.city && !keys.every(key => choices.some(place => cityKey(place) === key))) return [];
         return places;
     }
 
@@ -768,9 +771,28 @@
         return place || null;
     }
 
-    function cardLocation(opp) {
+    function distinguishOffices(listings) {
+        // Two applications can share the same employer, title and pay.
+        // Keep the city visible when it distinguishes the applications.
+        const groups = new Map();
+        for (const opp of listings) {
+            if (opp.is_remote || !opp.city || locationChoices(opp.location_raw || '').length) continue;
+            const key = JSON.stringify([listingEmployer(opp), opp.title, cardPay(opp)]);
+            if (!groups.has(key)) groups.set(key, { cities: new Set(), ids: [] });
+            const group = groups.get(key);
+            group.cities.add(cityKey(getLocation(opp)));
+            group.ids.push(opp.id);
+        }
+        const show = new Set();
+        for (const group of groups.values()) {
+            if (group.cities.size > 1) group.ids.forEach(id => show.add(id));
+        }
+        return show;
+    }
+
+    function cardLocation(opp, showOffice = false) {
         const place = getLocation(opp);
-        if (!place || state.sharedId) return { place };
+        if (!place || state.sharedId || showOffice) return { place };
         const familiar = familiarCities();
         if (!familiar.size) return { place };
         if (opp.is_remote && postingNotes(opp).offices.length) {
@@ -1740,7 +1762,7 @@
         card.querySelectorAll('[data-status-action]').forEach(button => updateStatusButton(button, status));
     }
 
-    function createListingCard(opp, mode) {
+    function createListingCard(opp, mode, showOffice) {
         var wrap = document.createElement('div');
         wrap.className = 'pp-card-wrap';
         wrap.setAttribute('data-opportunity-id', opp.id);
@@ -1834,7 +1856,7 @@
 
         var sal = cardPay(opp);
         appendDataCell(dataGrid, 'pp-data-sal', sal);
-        const { place, familiar, fullPlace } = cardLocation(opp);
+        const { place, familiar, fullPlace } = cardLocation(opp, showOffice);
         if (fullPlace) toggle.setAttribute('aria-description', fullPlace);
         if (!familiar) {
             appendDataCell(dataGrid, 'pp-data-loc', place || 'Location not listed');
@@ -1908,7 +1930,7 @@
         function renderDetails() {
             if (body.dataset.ready) return;
             body.dataset.ready = 'true';
-            appendRoleDetails(opp, body, mode);
+            appendRoleDetails(opp, body, mode, showOffice);
         }
         function toggleDetails() {
             const expanded = !body.classList.contains('is-open');
@@ -1967,7 +1989,7 @@
         body.appendChild(details);
     }
 
-    function appendRoleDetails(opp, body, mode) {
+    function appendRoleDetails(opp, body, mode, showOffice) {
         appendPostingNotes(opp, body);
         appendMatchReasons(opp, body);
         var bullets = cardHighlights(opp);
@@ -2011,7 +2033,7 @@
             readBtn.textContent = 'Read full posting →';
             readBtn.addEventListener('click', function(e) {
                 e.stopPropagation();
-                openOverlay(opp, readBtn);
+                openOverlay(opp, readBtn, showOffice);
             });
             body.appendChild(readBtn);
             if (opp.is_active !== false && state.statusFilter === 'all' && !state.sharedId) body.appendChild(buildSwipeRow());
@@ -2387,6 +2409,7 @@
         searchExcerpts = new WeakMap();
         updateListingError();
         var filtered = getFilteredListings();
+        const showOffices = distinguishOffices(filtered);
         updateResultsCaption(filtered.length);
         if (!state.isMobile) renderVisibleCounts(filtered);
 
@@ -2416,7 +2439,7 @@
             }
 
             filtered.forEach(function(opp) {
-                feed.appendChild(createListingCard(opp, 'swipe'));
+                feed.appendChild(createListingCard(opp, 'swipe', showOffices.has(opp.id)));
             });
             updateMobileCounts();
             return;
@@ -2439,7 +2462,7 @@
         }
 
         filtered.forEach(function(opp, index) {
-            var card = createListingCard(opp, 'feed');
+            var card = createListingCard(opp, 'feed', showOffices.has(opp.id));
             card.style.animationDelay = Math.min(index * 25, 350) + 'ms';
             els.companyList.appendChild(card);
         });
@@ -3382,7 +3405,7 @@
         }, 280);
     }
 
-    function openOverlay(opp, opener) {
+    function openOverlay(opp, opener, showOffice) {
         const overlay = document.getElementById('m-overlay');
         const flipper = document.getElementById('m-overlay-flipper');
         const content = document.getElementById('m-overlay-content');
@@ -3390,7 +3413,7 @@
         overlayOpener = opener;
 
         const sal = cardPay(opp);
-        const { place: loc, fullPlace } = cardLocation(opp);
+        const { place: loc, fullPlace } = cardLocation(opp, showOffice);
         if (fullPlace) overlay.setAttribute('aria-description', fullPlace);
         else overlay.removeAttribute('aria-description');
 
