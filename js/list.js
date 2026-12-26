@@ -536,6 +536,14 @@
     function cardPay(opp) {
         const raw = listedPay(opp);
         let label = formatSalary(opp.salary_min, opp.salary_max, raw);
+        // Some contract listings give a dollar amount without saying how often
+        // it is paid. Keep the quote and avoid assuming an hourly rate.
+        const quoted = raw.match(/^\$(\d{1,3}(?:\.\d{1,2})?)\s*[-–—]\s*\$?(\d{1,3}(?:\.\d{1,2})?)(\s+USD)?$/i);
+        if (quoted && !opp.salary_min && !opp.salary_max && !opp.pay_scope) {
+            const [first, last, currency] = quoted.slice(1);
+            const amount = '$' + first + (Number(first) === Number(last) ? '' : '–$' + last);
+            return amount + (currency || '') + ' · Pay period not stated';
+        }
         if (postingNotes(opp).duration && raw && !nonAnnualRate.test(raw) && !/\b(?:annual|yearly|per year)\b/i.test(label)) {
             const annual = /\b(?:yearly|annual(?:ly)?|per year|per annum)\b|\/yr\b/i.test(raw)
                 || /\b(?:annual(?:ized)? (?:base )?(?:salary|pay|compensation)|USD annual(?:ly)?)\b/i.test(listingDescription(opp));
