@@ -128,16 +128,54 @@
         return id ? 'pp_city_' + id : null;
     }
 
-    function preferredCities() {
-        if (state.workCity) return [state.workCity];
-        if (state.userConfig?.locations?.length === 1) return state.userConfig.locations;
-        return [];
+    let lastCityPreferences;
+    function cityPreferences() {
+        const locations = state.userConfig?.locations;
+        const device = state.workCity;
+        if (lastCityPreferences?.device === device && lastCityPreferences.locations === locations) {
+            return lastCityPreferences;
+        }
+        // A region or remote preference does not make every city in it familiar.
+        const saved = new Map();
+        for (const value of Array.isArray(locations) ? locations : []) {
+            if (typeof value !== 'string') continue;
+            for (const city of splitPlaces(value)) {
+                if (/^(?:usa|united states(?: of america)?|canada|remote\b.*|hybrid)$/i.test(city)) continue;
+                if (/^[a-z]{2}$/i.test(city) && !/^(?:dc|sf)$/i.test(city)) continue;
+                const key = cityKey(officeName(city));
+                if (!saved.has(key)) saved.set(key, city);
+            }
+        }
+        const cities = new Map();
+        if (device.trim()) cities.set(cityKey(officeName(device.trim())), device.trim());
+        for (const [key, city] of saved) {
+            if (!cities.has(key)) cities.set(key, city);
+        }
+        lastCityPreferences = {
+            device, locations, saved: [...saved.values()], cities: [...cities.values()], keys: new Set(cities.keys()),
+        };
+        return lastCityPreferences;
+    }
+
+    function familiarCities() {
+        const { keys } = cityPreferences();
+        if (!keys.size && state.statusFilter === 'all' && state.locationScope === 'local') {
+            return new Set(['new york']);
+        }
+        return keys;
     }
 
     function syncCityButtons() {
-        const city = preferredCities()[0];
+        const { saved, cities } = cityPreferences();
+        const account = $id('account-cities');
+        account.hidden = !saved.length;
+        account.textContent = saved.length ? 'From your profile · ' + saved.join(' · ') : '';
+        $id('city-title').textContent = cities.length > 1 ? 'My cities' : 'My city';
+        $id('city-form').querySelector('.city-clear').textContent = saved.length ? 'Clear device city' : 'Use default';
         document.querySelectorAll('.city-settings').forEach(button => {
-            button.textContent = city ? 'My city · ' + city : 'Set my city';
+            button.textContent = cities.length > 1 ? 'My cities · ' + cities.length :
+                cities.length ? 'My city · ' + cities[0] : 'Set my city';
+            button.title = cities.length > 1 ? cities.join(' · ') : '';
         });
     }
 
@@ -145,7 +183,8 @@
         const dialog = $id('city-dialog');
         const field = $id('work-city');
         field.value = state.workCity;
-        field.placeholder = preferredCities()[0] || 'City, state';
+        const { saved } = cityPreferences();
+        field.placeholder = saved.length === 1 ? saved[0] : 'City, state';
         const options = $id('city-options');
         const cities = new Set();
         for (const job of availableListings()) {
@@ -647,8 +686,12 @@
             .replace(/^Remote\s*[-–]\s*USA?$/i, 'Remote (US)');
     }
 
+    function splitPlaces(raw) {
+        return raw.split(/;|(?<!,)\s+or\s+(?=[a-z])/i).map(item => item.trim()).filter(Boolean);
+    }
+
     function locationChoices(raw) {
-        const places = raw.split(/;|(?<!,)\s+or\s+(?=[a-z])/i).map(item => item.trim()).filter(Boolean);
+        const places = splitPlaces(raw);
         return places.length < 2 ? [] : places.map(officeName);
     }
 
@@ -727,27 +770,28 @@
 
     function cardLocation(opp) {
         const place = getLocation(opp);
-        const homeCity = preferredCities()[0] || (state.statusFilter === 'all' && state.locationScope === 'local' ? 'New York' : '');
-        if (!state.sharedId && homeCity && opp.is_remote && postingNotes(opp).offices.length) {
-            const others = place.split(' · ').filter(city => cityKey(city) !== cityKey(homeCity));
+        if (!place || state.sharedId) return { place };
+        const familiar = familiarCities();
+        if (!familiar.size) return { place };
+        if (opp.is_remote && postingNotes(opp).offices.length) {
+            const others = place.split(' · ').filter(city => !familiar.has(cityKey(city)));
             return { place: others.join(' · '), fullPlace: place };
         }
         // Shared links must stand alone. Remote work may still have a residency requirement.
-        if (!place || state.sharedId || opp.is_remote || /\b(?:remote|on.site)\b/i.test(place)) return { place };
-        if (!homeCity) return { place };
-        const home = cityKey(homeCity);
+        if (opp.is_remote || /\b(?:remote|on.site)\b/i.test(place)) return { place };
         const choices = locationChoices(opp.location_raw || '');
         if (choices.length) {
-            const other = choices.filter(choice => cityKey(choice) !== home);
+            const other = choices.filter(choice => !familiar.has(cityKey(choice)));
             if (other.length === choices.length) return { place };
             if (other.length) return { place: 'Also ' + other.join(' · '), fullPlace: place };
         }
         const city = place.replace(/ · Hybrid$/, '');
-        if (!choices.length && cityKey(city) !== home) {
+        if (!choices.length && !familiar.has(cityKey(city))) {
             // A commute option can be absent from the board's primary address.
             // If it is the chosen city, label the other office just as we do
             // for a listing with multiple addresses.
-            if (additionalMarkets(opp, new Set([cityKey(city)]), true).has(home)) {
+            const alternatives = additionalMarkets(opp, new Set([cityKey(city)]), true);
+            if ([...familiar].some(home => alternatives.has(home))) {
                 return { place: 'Also ' + place, fullPlace: place };
             }
             return { place };
@@ -870,8 +914,7 @@
     }
 
     function remoteOfficeLabel(office) {
-        const home = preferredCities()[0];
-        const known = !state.sharedId && home && cityKey(home) === cityKey(office.city);
+        const known = !state.sharedId && cityPreferences().keys.has(cityKey(office.city));
         if (office.hybrid) return known ? 'Hybrid option' : 'Hybrid in ' + office.city.replace(/^Culver City, LA$/i, 'Culver City');
         return known ? 'Office option' : office.city + ' hub available';
     }
@@ -1801,8 +1844,7 @@
         // until the person opens the employer's full requirement.
         if (state.search && !state.sharedId) {
             const city = searchIntent(state.search).city;
-            const home = preferredCities()[0] || (state.statusFilter === 'all' && state.locationScope === 'local' ? 'New York' : '');
-            const area = city && city !== cityKey(home) && searchFields(opp).areas.get(city);
+            const area = city && !familiarCities().has(city) && searchFields(opp).areas.get(city);
             if (area) appendDataCell(dataGrid, 'pp-data-loc summary-only', area);
         }
         const { hours, duration, workplace, shift, term, onsite, mode: policyLine, partTime, remoteDay, weekly,
@@ -2939,10 +2981,10 @@
             const config = await window.api.getUserConfig();
             if (revision !== digestLoadRevision || account !== accountKey()) return;
             if (config.user_id !== window.api.getCurrentUser()?.id) throw new Error('Account mismatch');
-            const oldCities = preferredCities().join('|');
+            const oldCities = cityPreferences().cities.join('|');
             state.userConfig = config;
             syncCityButtons();
-            if (oldCities !== preferredCities().join('|')) renderListings();
+            if (oldCities !== cityPreferences().cities.join('|')) renderListings();
             renderDigestPreference();
         } catch {
             if (revision !== digestLoadRevision || account !== accountKey()) return;
