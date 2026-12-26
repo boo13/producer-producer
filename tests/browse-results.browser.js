@@ -95,6 +95,22 @@ async (page) => {
             const id = Number(path.split('/').pop());
             if (id === 11) return json(earlier[0]);
             if (id === 13) return json({ ...base, id, title: 'Excluded role', filter_status: 'fail' });
+            if (id === 14) return json({
+                ...base, id, title: 'Video Producer', source: 'workday', company_name: 'Warner Bros Discovery',
+                department: 'CNN', posted_date: '2026-02-10T00:01:00Z', first_seen: '2026-02-10T23:59:00Z',
+                description: 'Hybrid position.\nProduce original videos for the evening newscast.\n' +
+                    'This role may also qualify for annual incentives and comprehensive benefits.\n' +
+                    'Willingness to work evenings and weekends as the news demands.',
+            });
+            if (id === 15) return json({
+                ...base, id, title: 'Digital Editor - As Needed', source: 'workday', company_name: 'Disney',
+                department: 'ESPN', salary_raw: '$40.00 to $50.00 per hour', posted_date: ago(7), first_seen: ago(3),
+                description: 'Fully on-site position.\nPart-time position.\n' +
+                    'This position is with our television station.\nEdit breaking news for the mobile app.\n' +
+                    'Must be willing to work mornings, evenings, and weekends.\n' +
+                    'An As-Needed employee is hired to work on a daily basis with no requirement for a regular schedule.\n' +
+                    'Minimum of 2 years of experience in digital news and multiplatform production.',
+            });
             if (id === 7) return json(remoteJob);
             if (id === 8) return json({ ...base, id, title: 'Closed editor role', is_active: false });
             if (id === 9) return route.fulfill({ status: 404, body: 'Opportunity not found' });
@@ -611,7 +627,11 @@ async (page) => {
     });
     await page.goto('http://localhost:8080/?q=Sony&category=producer#private');
     await card(1).locator('.pp-card-toggle').click();
+    check(await card(1).locator('.pp-job-link').getAttribute('aria-label') === 'Copy job link for Field Producer, Dateline',
+        'Copy control does not identify the role');
     await card(1).locator('.pp-job-link').click();
+    check(await page.textContent('#job-link-status') === 'Job link copied for Field Producer, Dateline',
+        'The copied link was not announced');
     const shared = await page.evaluate(() => window.copiedJob);
     check(shared === 'http://localhost:8080/?job=1', 'Copied link included other filters or account information');
     const lookups = historyRequests;
@@ -638,6 +658,26 @@ async (page) => {
     await page.goto('http://localhost:8080/?job=1234');
     await page.waitForSelector('#error-banner .listing-retry');
     check((await page.textContent('.empty-state')).includes('could not load'), 'Unavailable API looked like a closed job');
+    await page.goto('http://localhost:8080/?job=14');
+    await card(14).locator('.pp-work').waitFor();
+    check(await card(14).locator('.pp-co-name').textContent() === 'CNN', 'The newsroom was hidden by the parent company');
+    check(!(await card(14).locator('.pp-co-row').textContent()).includes('Added'), 'The same date was listed twice');
+    check((await card(14).locator('.pp-work').textContent()).includes('evenings and weekends'), 'Weekend schedule missing');
+    check(!(await card(14).locator('.pp-bullets').textContent()).includes('incentive'), 'Benefits replaced a duty');
+    await page.goto('http://localhost:8080/?job=15');
+    await card(15).locator('.pp-work').waitFor();
+    check(await card(15).locator('.pp-co-name').textContent() === 'ESPN', 'Business unit missing');
+    check((await card(15).locator('.pp-co-row').textContent()).includes('Added'), 'A distinct discovery date was hidden');
+    const schedule = await card(15).locator('.pp-work').textContent();
+    check(schedule.includes('On-site · Part-time') && schedule.includes('no regular schedule') && schedule.includes('weekends'),
+        'Part-time details missing');
+    const highlights = await card(15).locator('.pp-bullets').textContent();
+    check(highlights.includes('2 years of experience') && !highlights.includes('television station'),
+        'Required experience lost to company boilerplate');
+    await card(15).locator('.pp-full-description summary').click();
+    const body = await card(15).locator('.pp-description').textContent();
+    check(body.includes('breaking news') && !body.includes('Fully on-site position.') && !body.includes('Part-time position.'),
+        'The posting dropped duties or repeated schedule headers');
     await page.goto('http://localhost:8080/?job=-1');
     await card(1).waitFor();
     check(!await urlParam('job'), 'Invalid job ID stayed in the link');

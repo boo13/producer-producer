@@ -1484,6 +1484,15 @@ input {
     padding-top: 1rem;
 }
 
+#job-link-status {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
 .pp-action-btn,
 .pp-action-link {
     border-radius: 2px;
