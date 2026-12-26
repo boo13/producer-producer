@@ -669,11 +669,11 @@
         if (choices.length) {
             const other = choices.filter(choice => cityKey(choice) !== home);
             if (other.length === choices.length) return { place };
-            if (other.length) return { place: 'Also ' + other.join(' · ') };
+            if (other.length) return { place: 'Also ' + other.join(' · '), fullPlace: place };
         }
         const city = place.replace(/ · Hybrid$/, '');
         if (!choices.length && cityKey(city) !== home) return { place };
-        return { familiar: true, place: city !== place ? 'Hybrid' : '' };
+        return { familiar: true, place: city !== place ? 'Hybrid' : '', fullPlace: place };
     }
 
     const employerIntro = /\b(?:our mission|equal opportunity|all qualified applicants|award-winning (?:company|shows)|global leader|benefits package|we are proud|we are committed|our company|company overview|our values|we believe|we offer|we strive|who we are|accommodations|job applicants|privacy policy|terms of use|discrimination|diversity and inclusion|whatever your role|work with talented teams|in every role|opportunity to make an impact|we are an employer|we are a team)\b/i;
@@ -732,17 +732,19 @@
             // An explicit office schedule can coexist with a location restriction and a shift.
             if (line && workplace.length < (essential ? 3 : 2) && !workplace.includes(line)) workplace.push(line);
         };
+        // A hidden city can still be an explicit requirement or a preferred office.
+        addWork(lines.find(line => /\b(?:must|are required to) (?:also )?(?:live|reside|be based) (?:in|within|near)\b/i.test(line)), true);
         if (locationChoices(opp.location_raw || '').length) {
-            addWork(lines.find(line => /\b(?:office|working out of|based in|location)\b/i.test(line)
+            addWork(lines.find(line => /\b(?:office|working out of|based (?:in|out of)|work in|location)\b/i.test(line)
                 && !/\b(?:salar(?:y|ies)|compensation|pay|benefits|market data|not limited to)\b/i.test(line)
-                && /\b(?:only|limited to|for .{1,60} roles? exclusively)\b/i.test(line)));
+                && /\b(?:only|limited to|for .{1,60} roles? exclusively|preference|preferred)\b/i.test(line)), true);
         }
         addWork(lines.find(line => /\b(?:must be commutable|must live within commuting distance|must be within commuting distance)\b/i.test(line)));
         // Keep employers' qualifications and exceptions intact. A remote role
         // can require local contacts, travel or a specific home base.
         if (opp.is_remote) {
             addWork(lines.find(line => /\b(?:approved states|location that .{1,45} approves|approved location within|must live in|must reside in)\b/i.test(line)));
-            addWork(lines.find(line => /\b(?:travel|in[- ]person meetings)\b.{0,75}\b(?:required|expected|mandatory)\b/i.test(line)));
+            addWork(lines.find(line => /\b(?:travel|in[- ]person meetings)\b.{0,75}\b(?:required|expected|mandatory)\b/i.test(line)), true);
             addWork(lines.find(line => /\b(?:must|should|need to|are required to) (?:be |live |reside |have |work )?(?:deeply rooted|based in|in |within |near |local to|ties to|connections to)\b/i.test(line)));
             addWork(lines.find(line => /\b(?:remote and based in|remote position based in|in-person meetings|in person meetings|must reside in|must live in)\b/i.test(line)));
             addWork(lines.find(line => /\b(?:must be eligible|must be authorized|must have authorization) to work in\b/i.test(line)));
@@ -757,8 +759,8 @@
             && /\b(?:sun(?:day)?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?)\s*(?:[-–—]|to|through)\s*(?:sun(?:day)?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?)\b/i.test(line));
         const weekends = lines.find(line => /\b(?:ability to|able to|flexibility to|willing to|expected to|required to|must|may include)\s+work\b/i.test(line)
             && /\b(?:weekends?|nights?|overnights?|holidays?)\b/i.test(line));
-        addWork(shift || days || weekends, true);
         addWork(schedule, true);
+        addWork(shift || days || weekends, true);
         const onsite = !opp.is_remote && lines.find(onSiteRequirement);
         if (!schedule) addWork(onsite || lines.find(line =>
             /\b(?:work in[- ]office|work on[- ]site|hybrid (?:position|schedule)|requires in[- ]office|in[- ]office presence|in[- ]office expectations)\b/i.test(line)
@@ -794,6 +796,21 @@
         return days + minimum + ' ' + unit + (days === 1 ? '' : 's') + '/week in office';
     }
 
+    function workNote(opp, line) {
+        // Only shorten an attendance sentence if the card already lists
+        // exactly those offices. Keep any extra conditions in the original.
+        const attendance = line.match(/^The employee will be required to be in the office at one of our (.+) locations ((?:at least )?(?:\d+|one|two|three|four|five) days? (?:a|each|per) week)\.?$/i);
+        if (attendance) {
+            const offices = locationChoices(opp.location_raw || '').map(cityKey);
+            const listed = locationChoices(attendance[1].replace(/;\s*or\s+/gi, ';')).map(cityKey);
+            if (offices.length && listed.length === offices.length && listed.every(city => offices.includes(city))) {
+                return 'In the office ' + attendance[2] + '.';
+            }
+        }
+        return line.replace(/^The employee must also reside in /i, 'Must live in ')
+            .replace(/^The standard work schedule for this opportunity is /i, '');
+    }
+
     function appendPostingNotes(opp, body) {
         const { workplace, apply } = postingNotes(opp);
         for (const [name, title, lines] of [
@@ -806,7 +823,7 @@
             appendDataCell(note, 'pp-section-lbl', title);
             for (const line of lines) {
                 const p = document.createElement('p');
-                p.textContent = line;
+                p.textContent = name === 'pp-work' ? workNote(opp, line) : line;
                 note.appendChild(p);
             }
             body.appendChild(note);
@@ -1454,7 +1471,8 @@
 
         var sal = cardPay(opp);
         appendDataCell(dataGrid, 'pp-data-sal', sal);
-        const { place, familiar } = cardLocation(opp);
+        const { place, familiar, fullPlace } = cardLocation(opp);
+        if (fullPlace) toggle.setAttribute('aria-description', fullPlace);
         if (!familiar) {
             appendDataCell(dataGrid, 'pp-data-loc', place || 'Location not listed');
             if (!place) dataGrid.lastElementChild.classList.add('detail-only');
@@ -1484,10 +1502,14 @@
         body.id = 'posting-' + opp.id;
         body.appendChild(buildFeedActions(opp));
 
-        if (opp.department && !/^(?:all|none|other|n\/a|loading\.{0,3})$/i.test(opp.department.trim())) {
+        const department = (opp.department || '').trim().replace(/\s+-\s+(?:[A-Z]{4,}|\d{3,})$/, '');
+        const repeated = /^(?:editing|editorial)$/i.test(department) && /\bedit(?:or|ing|orial)s?\b/i.test(opp.title)
+            || /^video$/i.test(department) && /\bvideo\b/i.test(opp.title)
+            || /^reporting$/i.test(department) && /\breport(?:er|ing)s?\b/i.test(opp.title);
+        if (department && !repeated && !/^(?:all|none|other|n\/a|loading\.{0,3})$/i.test(department)) {
             const dept = document.createElement('p');
             dept.className = 'pp-department';
-            dept.textContent = 'Department · ' + opp.department;
+            dept.textContent = 'Department · ' + department;
             body.appendChild(dept);
         }
         if (opp.is_active === false) {
@@ -2858,7 +2880,9 @@
         overlayOpener = opener;
 
         const sal = cardPay(opp);
-        const { place: loc } = cardLocation(opp);
+        const { place: loc, fullPlace } = cardLocation(opp);
+        if (fullPlace) overlay.setAttribute('aria-description', fullPlace);
+        else overlay.removeAttribute('aria-description');
 
         content.innerHTML = '';
 
@@ -2871,12 +2895,7 @@
         backBtn.innerHTML = '<span class="m-overlay-back-icon">↺</span><span class="m-overlay-back-lbl">Back to card</span>';
         backBtn.addEventListener('click', closeOverlay);
 
-        const barTitle = document.createElement('div');
-        barTitle.className = 'm-overlay-bar-title';
-        barTitle.textContent = 'Full Posting';
-
         bar.appendChild(backBtn);
-        bar.appendChild(barTitle);
         content.appendChild(bar);
 
         const body = document.createElement('div');

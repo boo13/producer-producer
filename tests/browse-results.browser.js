@@ -23,13 +23,14 @@ async (page) => {
             description: 'Ability to work nights, weekends, and holidays. Edit recorded video. A valid driver’s license preferred. ' +
                 '5+ years of editing experience preferred. 10+ years of experience is a plus. 18 years of age or older.',
             salary_min: 34320, first_seen: ago(1), city: 'Trenton', state: 'NJ', is_remote: true },
-        { ...base, id: 3, title: 'Crash Producer, TODAY', score: 92, first_seen: ago(18),
+        { ...base, id: 3, title: 'Crash Producer, TODAY', department: 'Washington Desk - NWASHD', score: 92, first_seen: ago(18),
             location_raw: 'Washington DC or New York',
             source_updated_at: '2025-12-25', match_reasons: ['The title points to production work.'],
             salary_max: 155000, posted_date: '2025-12-25',
-            description: 'This role requires three days a week in the office. ' +
+            description: 'The employee will be required to be in the office at one of our Washington, D.C.; or New York City, NY locations at least three days a week. ' +
                 'Actual salaries will vary based on factors including but not limited to geographic location and market data. ' +
                 'Our Washington office is open to the News role only. ' +
+                'The employee must also reside in the New York City or Washington metro areas. ' +
                 'Work Sunday through Thursday, 12:00 p.m. to 9:00 p.m. ET. ' +
                 'This is a short term position with an estimated duration of 6 months or less. ' +
                 'Qualifications & Experience… Minimum of 5 years of production experience in a newsroom. ' +
@@ -40,6 +41,7 @@ async (page) => {
                 'Benefits vary by full-time or part-time schedule. Remote and hybrid working options are not offered. ' +
                 'Application deadline is Friday from 1pm to 4pm. Manage temporary staff with 6 months of experience. ' +
                 'This is not an onsite position. The firm oversees a portfolio of brands. ' +
+                'We have a preference for candidates who will work in New York City, with a secondary preference for Washington, DC. ' +
                 'Our company has 50+ years of production experience. 10 years in business.' },
         { ...base, id: 5, title: 'Senior Story Editor, 60 Minutes', score: null, salary_raw: '$105,000 CAD',
             description: null, company_name: 'CBS', city: 'New York', state: 'NEW YORK' },
@@ -156,7 +158,11 @@ async (page) => {
     check(await card(4).locator('.pp-data-sal').textContent() === 'From $95k', 'Lower bound mislabeled');
     check(await card(5).locator('.pp-data-sal').textContent() === '$105,000 CAD', 'Currency lost');
     check(!(await card(5).locator('.pp-data-loc').count()), 'Local city repeated');
+    check(await card(5).locator('.pp-card-toggle').getAttribute('aria-description') === 'New York, NY',
+        'The familiar city was lost for screen readers');
     check(await card(3).locator('.pp-data-loc').textContent() === 'Also Washington, DC', 'Alternate office hidden');
+    check(await card(3).locator('.pp-card-toggle').getAttribute('aria-description') === 'Washington, DC · New York, NY',
+        'The alternate office description lost a city');
     check(await card(4).locator('.pp-data-loc').textContent() === 'Also Culver City, CA · Washington, DC', 'Multiple cities lost');
     check(await card(6).locator('.pp-data-loc').textContent() === 'Portland, OR', 'Oregon abbreviation split');
     check(await card(5).locator('.pp-score').isHidden(), 'Missing score appeared as a number');
@@ -178,17 +184,24 @@ async (page) => {
     const workplace = await card(3).locator('.pp-work').textContent();
     check(workplace.includes('Washington office') && !workplace.includes('Actual salaries'),
         'Salary boilerplate replaced the restriction on the second office');
+    check(workplace.includes('Must live in') && workplace.includes('In the office at least three days a week.'),
+        'Residence or attendance requirement lost');
+    check(await card(3).locator('.pp-department').textContent() === 'Department · Washington Desk',
+        'Internal department code displayed');
     await card(3).locator('.pp-card-toggle').click();
     check(await card(6).locator('.pp-data-loc').isVisible(), 'A different city was hidden');
     await card(5).locator('.pp-card-toggle').click();
     check(await card(5).locator('.pp-data-loc').isHidden(), 'Familiar city returned in the details');
     await card(5).locator('.pp-card-toggle').click();
     await page.click('.listings-rail .city-settings');
+    check(!(await page.textContent('.city-help')).includes('Open a job'), 'City settings promised a repeated location');
     await page.fill('#work-city', 'Portland, OR');
     await page.click('#city-form [type=submit]');
     check(await card(6).locator('.pp-data-loc').isHidden(), 'City preference did not simplify the card');
     check(await card(3).locator('.pp-data-loc').textContent() === 'Washington, DC · New York, NY',
         'An office outside the preferred city was hidden');
+    check(await card(3).locator('.pp-card-toggle').getAttribute('aria-description') === null,
+        'Visible offices also appeared in an accessible description');
     check(await card(6).locator('.pp-work-summary').textContent() === 'On-site', 'Familiar city hid the on-site requirement');
     await card(6).locator('.pp-card-toggle').click();
     check((await card(6).locator('.pp-work').textContent()).includes('onsite work model'), 'Missing employer work policy');
@@ -245,6 +258,8 @@ async (page) => {
     await card(4).locator('.pp-card-toggle').click();
     check(!(await card(4).locator('.pp-action-link').count()), 'Unsafe original URL became a link');
     check(!(await card(4).locator('.pp-bullets').count()), 'Generic employer introduction displayed as role summary');
+    check((await card(4).locator('.pp-work').textContent()).includes('secondary preference for Washington'),
+        'The preferred office disappeared when the city was hidden');
     check(!(await card(4).locator('.pp-match').count()), 'Invented an explanation for a job without evidence');
     await card(6).locator('.pp-card-toggle').click();
     check(await card(6).locator('.pp-action-link').getAttribute('href') === 'https://boards.greenhouse.io/studio/jobs/6',
@@ -409,6 +424,11 @@ async (page) => {
     const alternate = await page.textContent('dialog[open] .m-overlay-meta');
     check(alternate.includes('Also Washington, DC') && !alternate.includes('New York, NY'),
         'Full posting should show only the alternate office');
+    check(await page.locator('dialog[open]').getAttribute('aria-description') === 'Washington, DC · New York, NY',
+        'Full posting did not describe the full location to screen readers');
+    check(!(await page.locator('.m-overlay-bar-title').count()), 'Full posting repeated its label');
+    check(await page.locator('.m-overlay-meta').evaluate(el => getComputedStyle(el).color) === 'rgb(101, 93, 81)',
+        'Mobile location contrast regressed');
     check(!(await page.locator('dialog[open] .pp-bullets').count()), 'Full posting duplicated the preview');
     check(await page.textContent('dialog[open] .pp-qualification p') === 'Minimum of 5 years of production experience in a newsroom.',
         'Full posting omitted the experience requirement or repeated the section heading');
