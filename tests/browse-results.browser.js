@@ -1,0 +1,177 @@
+// Run with playwright-cli run-code --filename tests/browse-results.browser.js
+async (page) => {
+    const day = 86400000;
+    const ago = days => new Date(Date.now() - days * day).toISOString();
+    const base = {
+        company_name: 'Studio One', city: 'New York', state: 'NY', first_seen: ago(2),
+        url: 'https://example.com/jobs/123', is_active: true, description: 'Produce interviews for the daily show.',
+    };
+    const jobs = [
+        { ...base, id: 1, title: 'Field Producer, Dateline', score: 74.87, posted_date: '2025-12-20',
+            salary_min: 93500, salary_max: 137500, description: [
+                '&lt;p&gt;Our mission is to make award-winning shows for all audiences.&lt;/p&gt;',
+                '&lt;p&gt;Book guests and shoot interviews in the field using a Sony camera.&lt;/p&gt;',
+                '&lt;p&gt;Produce an original documentary series for national broadcast.&lt;/p&gt;',
+            ].join('') },
+        { ...base, id: 2, title: 'Video Editor', score: 62, salary_raw: '$16.50 per hour',
+            salary_min: 34320, first_seen: ago(1), city: 'Trenton', state: 'NJ', is_remote: true },
+        { ...base, id: 3, title: 'Crash Producer, TODAY', score: 92, first_seen: ago(18),
+            salary_max: 155000, posted_date: '2025-12-25', description: 'Produce breaking news. '.repeat(350) },
+        { ...base, id: 4, title: 'Social Producer', score: 50, salary_min: 95000, url: 'javascript:void(0)',
+            description: 'Our mission is to create award-winning shows for the next generation of viewers.' },
+        { ...base, id: 5, title: 'Senior Story Editor, 60 Minutes', score: null, salary_raw: '$105,000 CAD',
+            description: null, company_name: 'CBS', city: 'New York', state: 'NEW YORK' },
+        { ...base, id: 6, title: 'Podcast Producer', score: 87, media_category: 'podcast',
+            description: 'Record interviews and cut narrative audio segments for the weekly podcast.' },
+    ];
+    const check = (ok, message) => { if (!ok) throw new Error(message); };
+    const errors = [];
+    let feedRequests = 0;
+    let moreRequests = 0;
+    page.on('pageerror', error => errors.push(error.message));
+    page.setDefaultTimeout(5000);
+    await page.route('**/*', async route => {
+        const url = new URL(route.request().url());
+        if (url.hostname === 'localhost') return route.continue();
+        const path = url.pathname.replace(/^\/v1/, '');
+        const json = data => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(data) });
+        if (path === '/health') return json({ status: 'healthy' });
+        if (path === '/stats') return json({ active_opportunities: 54731, active_companies: 240, opportunities_added_24h: 44 });
+        if (path === '/opportunities/feed') {
+            if (url.searchParams.get('filter_status') === 'exception') {
+                moreRequests++;
+                return json([{ ...base, id: 7, title: 'Senior Editor, Local Reporting', score: 88,
+                    city: null, state: null, location_raw: 'Remote', is_remote: true, filter_status: 'exception' }]);
+            }
+            feedRequests++;
+            return json(jobs);
+        }
+        return route.abort();
+    });
+
+    const ids = selector => page.locator(selector + ' .pp-card-wrap').evaluateAll(cards =>
+        cards.map(card => Number(card.dataset.opportunityId)));
+    const card = id => page.locator('[data-opportunity-id="' + id + '"]');
+    const urlParam = key => page.evaluate(key => new URL(location.href).searchParams.get(key), key);
+    await page.setViewportSize({ width: 1200, height: 880 });
+    await page.goto('http://localhost:8080/');
+    await page.waitForSelector('.pp-card-wrap');
+    check((await ids('#company-list')).join() === '1,2,3,4,5,6', 'Default feed omitted matches or lost the API order');
+    check(await page.textContent('#score-value') === 'All', 'Default score must show all jobs');
+    check(await card(1).locator('.pp-data-sal').textContent() === '$93.5k–$137.5k', 'Salary precision lost');
+    check(await card(2).locator('.pp-data-sal').textContent() === '$16.50 per hour', 'Hourly pay was annualized');
+    check(await card(2).locator('.pp-data-loc').textContent() === 'Trenton, NJ · Remote', 'Remote indicator lost');
+    check(await card(3).locator('.pp-data-sal').textContent() === 'Up to $155k', 'Upper bound mislabeled');
+    check(await card(4).locator('.pp-data-sal').textContent() === 'From $95k', 'Lower bound mislabeled');
+    check(await card(5).locator('.pp-data-sal').textContent() === '$105,000 CAD', 'Currency lost');
+    check(await card(5).locator('.pp-data-loc').textContent() === 'New York, NY', 'Location repeated');
+    check(await card(5).locator('.pp-score').textContent() === '—', 'Missing score appeared as zero');
+    check((await card(1).textContent()).includes('Posted Dec 20, 2025'), 'Employer posting date missing');
+    check((await card(2).textContent()).includes('Added'), 'Discovery date mislabeled');
+    check(!(await card(3).textContent()).includes('EXPIRES'), 'Unsupported expiration claim');
+    await card(1).locator('.pp-card-toggle').focus();
+    await page.keyboard.press('Enter');
+    check(await card(1).locator('.pp-card-toggle').getAttribute('aria-expanded') === 'true', 'Keyboard expand failed');
+    const summary = await card(1).locator('.pp-bullets').textContent();
+    check(!summary.includes('<p>') && !(await card(1).locator('.pp-description').textContent()).includes('</p>'),
+        'Escaped provider HTML was displayed as job text');
+    check(summary.includes('Book guests') && summary.includes('documentary') && !summary.includes('Our mission'),
+        'Role highlights omitted work or used boilerplate');
+    check(await card(1).locator('.pp-action-link').getAttribute('href') === jobs[0].url, 'Original link missing');
+    await page.keyboard.press('Space');
+    check(await card(1).locator('.pp-card-toggle').getAttribute('aria-expanded') === 'false', 'Keyboard collapse failed');
+    await card(4).locator('.pp-card-toggle').click();
+    check(!(await card(4).locator('.pp-action-link').count()), 'Unsafe original URL became a link');
+    check(!(await card(4).locator('.pp-bullets').count()), 'Generic employer introduction displayed as role summary');
+
+    await page.click('#category-chips [data-category="news"]');
+    check((await ids('#company-list')).join() === '1,3,5', 'News missed a named show');
+    await page.click('#category-chips [data-category="producer"]');
+    check((await ids('#company-list')).join() === '1,3,4,6', 'Producer filter failed');
+    await page.fill('#desktop-browse .listing-search', 'Sony Studio');
+    await page.waitForFunction(() => document.querySelectorAll('#company-list .pp-card-wrap').length === 1);
+    check((await ids('#company-list'))[0] === 1 && await urlParam('q') === 'Sony Studio', 'Search missed employer or skills');
+    await page.fill('#desktop-browse .listing-search', 'no matches');
+    await page.waitForSelector('.empty-state');
+    await page.click('#desktop-browse .listing-reset');
+    check(await urlParam('q') === null && await urlParam('category') === null, 'Reset left filters in URL');
+    await page.selectOption('#desktop-browse .listing-sort', 'posted');
+    check((await ids('#company-list')).slice(0, 2).join() === '3,1', 'Employer date sorting failed');
+    await page.selectOption('#desktop-browse .listing-sort', 'pay');
+    check((await ids('#company-list')).slice(0, 3).join() === '3,1,4', 'Annual pay sorting included nonannual amounts');
+    await page.selectOption('#desktop-browse .listing-sort', 'score');
+    check((await ids('#company-list')).join() === '3,6,1,2,4,5', 'Score sorting failed');
+    await page.focus('#min-score');
+    await page.keyboard.press('End');
+    await page.keyboard.press('ArrowLeft');
+    check(!(await ids('#company-list')).length, 'Score threshold did not apply');
+    await page.click('#desktop-browse .listing-reset');
+    check(feedRequests === 1, 'Local filters made a repeat API request');
+    check(moreRequests === 0, 'Additional locations loaded without a user request');
+    await page.click('.listings-rail .location-toggle');
+    await card(7).waitFor();
+    check(await page.evaluate(() => document.activeElement.classList.contains('location-toggle')),
+        'Location selection lost keyboard focus');
+    check(await urlParam('locations') === 'extended', 'Additional locations were not preserved in the URL');
+    check((await card(7).textContent()).includes('Remote'), 'Remote match was not identified');
+    await page.click('.listings-rail .location-toggle');
+    check((await ids('#company-list')).length === 6, 'NYC area did not restore the default feed');
+    await page.click('.listings-rail .location-toggle');
+    check(moreRequests === 1, 'Previously loaded matches were fetched again');
+    await page.click('#desktop-browse .listing-reset');
+    check(await urlParam('locations') === null, 'Reset did not restore the location scope');
+    await page.setViewportSize({ width: 390, height: 820 });
+    await page.waitForSelector('#m-feed .pp-card-wrap');
+    await page.click('.m-location-toggle');
+    check((await ids('#m-feed')).length === 7, 'Additional locations missing on mobile');
+    await page.click('.m-location-toggle');
+    await page.selectOption('#m-min-score', '75');
+    check((await ids('#m-feed')).join() === '1,3,6', 'Mobile threshold did not match the rounded score');
+    check(await urlParam('min_score') === '75', 'Mobile score filter missing from the URL');
+    await page.selectOption('#m-min-score', '0');
+    await card(3).locator('.pp-card-toggle').click();
+    await card(3).locator('.pp-read-btn').click();
+    await page.waitForSelector('dialog[open]');
+    const link = await page.locator('.m-overlay-apply').boundingBox();
+    check(link && link.y < 460, 'Original posting link was buried below the description');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('dialog[open]', { state: 'hidden' });
+    check(await page.evaluate(() => document.activeElement.classList.contains('pp-read-btn')), 'Focus not restored after Escape');
+    await card(3).locator('.pp-action-save').click();
+    await page.waitForSelector('#undo-toast-btn');
+    check(await page.textContent('#m-saved-ct') === '1 saved', 'Guest save did not appear');
+    await page.click('#undo-toast-btn');
+    check(await page.textContent('#m-saved-ct') === '0 saved', 'Mobile undo did not restore status');
+    await card(3).locator('.pp-card-toggle').click();
+    await card(3).locator('.pp-action-pass').click();
+    check(!(await ids('#m-feed')).includes(3), 'Pass did not remove job');
+    await page.click('#undo-toast-btn');
+    check((await ids('#m-feed')).includes(3), 'Pass could not be undone');
+    check(await page.evaluate(() => document.activeElement.closest('.pp-card-wrap')?.dataset.opportunityId === '3'),
+        'Undo did not restore keyboard focus');
+    await page.setViewportSize({width: 320, height: 360});
+    await page.click('#m-sign-in-btn');
+    await page.waitForSelector('#auth-dialog[open]');
+    for (let i = 0; i < 8; i++) {
+        await page.keyboard.press('Tab');
+        check(await page.evaluate(() => document.activeElement.closest('#auth-dialog') !== null),
+            'Keyboard focus escaped sign-in');
+    }
+    check(await page.evaluate(() => {
+        const panel = document.querySelector('.auth-dialog-panel');
+        return panel.clientWidth <= innerWidth && panel.scrollWidth <= panel.clientWidth &&
+            panel.clientHeight <= innerHeight;
+    }), 'Sign-in panel overflowed a small screen');
+    await page.keyboard.press('Escape');
+    check(await page.evaluate(() => document.activeElement.id === 'm-sign-in-btn'), 'Escape lost sign-in focus');
+    for (const width of [320, 390, 768, 1200]) {
+        await page.setViewportSize({ width, height: 820 });
+        await page.waitForSelector((width < 768 ? '#m-feed' : '#company-list') + ' .pp-card-wrap');
+        const overflow = await page.evaluate(() => [...document.querySelectorAll(
+            '.mobile-app, .m-filters, .browse-controls, .pp-card, .pp-data-grid, .listings-content-area'
+        )].filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1).map(el => el.className));
+        check(!overflow.length, 'Horizontal overflow at ' + width + 'px in ' + overflow.join(', '));
+    }
+    check(!errors.length, 'Browser errors ' + errors.join(', '));
+    return { jobs: jobs.length, feedRequests, moreRequests, errors };
+}
