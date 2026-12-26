@@ -291,6 +291,12 @@ async (page) => {
     };
     check(await search('remote') === '2', 'Remote interviews counted as remote jobs');
     check((await search('remote interviews')).split(',')[0] === '6', 'Specific job skill was lost');
+    check(await search('remote editor') === '2' && await search('remote producer') === '',
+        'An interview or colleague was mistaken for a remote role');
+    check(await search('remote part-time') === '' && await search('remote hourly') === '2' && await search('remote in NYC') === '',
+        'A remote work requirement was dropped when combined with pay, hours or a city');
+    check(await search('temporary') === '3' && await search('temp producer') === '3',
+        'A short-term position was missed or managing temporary staff counted as temporary work');
     check(await search('video editors') === '2,1,6', 'Title, direct skill and collaborator mentions were not ranked in order');
     check((await card(1).locator('.pp-search-excerpt').textContent()).includes('Edit video'), 'Direct editing duty was hidden');
     check(!(await card(2).locator('.pp-search-excerpt').count()), 'Redundant excerpt for the exact role title');
@@ -687,6 +693,7 @@ async (page) => {
     // A second feed isolates names that overlap with cities, production tasks and shifts.
     jobs.splice(0, jobs.length,
         { ...base, id: 21, company_name: 'The New York Post', title: 'Video Producer',
+            city: 'New York City', state: null, location_raw: 'New York City, United States',
             description: 'The shift starts on a Wed-Sun schedule before moving to weekdays. Edit video for the daily show.' },
         { ...base, id: 22, company_name: 'The New York Times', title: 'Producer, Audio/Video',
             description: 'This is a Sunday-Thursday role and requires some evening work. Work with a video editor.' },
@@ -694,13 +701,22 @@ async (page) => {
             description: 'Edit for the CBS News Washington bureau. Ability to work nights and weekends.' },
         { ...base, id: 24, company_name: 'CBS', title: 'Production Manager, CBS Media Ventures',
             description: 'Post clips for the weekend news. We work with producers. No weekend work is required. ' +
+                'Manage freelance crews, lead contract negotiations and hire temporary staff. ' +
+                'This is not a full-time role. This is a non-hybrid position. ' +
+                'Cover the Los Angeles Olympics and coordinate with the San Francisco bureau. ' +
                 'Salaries or hourly rates depend on location. Positions in the studio span full-time and part-time roles.',
             salary_raw: '$100,000 per year' },
         { ...base, id: 25, company_name: 'Studio Two', title: 'Video Editor', city: 'Los Angeles', state: 'CA',
             description: 'Roll out our New York City coverage. Work on the occasional post production assignment.' },
         { ...base, id: 26, company_name: 'The Washington Post', title: 'Producer', city: 'Washington', state: 'DC',
             location_raw: 'Washington, DC or New York', salary_raw: '$45/hour',
-            description: 'Manage the desk. The show airs at night. Work on post production for the evening broadcast.' });
+            description: 'Manage the desk. The show airs at night. Work on post production for the evening broadcast.' },
+        { ...base, id: 27, title: 'Audio Engineer', city: 'San Francisco', state: 'CA',
+            description: 'This is a freelance position. The pay range for candidates in NY and DC is different. ' +
+                'Applicants must work in-office five days a week.' },
+        { ...base, id: 28, title: 'Sound Designer',
+            description: 'New hires must be commutable to one of our current office locations in New York City or Los Angeles. ' +
+                'This is a fixed-term contract role.' });
     await page.goto('http://localhost:8080/');
     await card(21).waitFor();
     check(await search('NY Post') === '21' && await search('The New York Post producer') === '21',
@@ -712,6 +728,27 @@ async (page) => {
     check(await search('New York City video editors') === '23,21,22', 'Location displaced the exact title or matched a market');
     check(await search('NYC video editor') === '23,21,22', 'Location aliases changed the ranking');
     check(await search('producer in New York City') === '21,22,26', 'A second office was ignored');
+    check(await search('New York, NY producer') === '21,22,26' && await search('NYC, NY producers') === '21,22,26',
+        'A state abbreviation changed the role search');
+    check(await search('New York, New York video editor') === '23,21,22', 'The city changed the ranking of editing work');
+    check(await search('Washington, D.C.') === '26' && await search('DC') === '26',
+        'A pay region matched a city search or a second office was missed');
+    check(await search('Washington') === '26', 'A newsroom bureau was mistaken for a workplace');
+    check(await search('San Francisco, CA') === '27' && await search('SF') === '27',
+        'A newsroom bureau was treated as the job location');
+    check(await search('Los Angeles') === '25,28' && await search('LA') === '25,28',
+        'An event became a workplace or an explicit commute option was lost');
+    check(await card(28).locator('.pp-data-loc').textContent() === 'Los Angeles option', 'Commute option was hidden');
+    await card(28).locator('.pp-card-toggle').click();
+    check(await card(28).locator('.pp-data-loc').isHidden() &&
+        (await card(28).locator('.pp-work').textContent()).includes('Los Angeles'), 'Commute option repeated or disappeared');
+    check(await search('on-site') === '27', 'A mandatory five-day office schedule was missed');
+    check(await search('full-time') === '' && await search('hybrid') === '23', 'An explicit denial matched a work condition');
+    check(await search('Los Angeles, CA video editor') === '25', 'City and role did not combine');
+    check(await search('freelance') === '27' && await search('freelance SF audio engineer') === '27',
+        'A colleague was mistaken for a freelance opening');
+    check(await search('contract') === '28' && await search('fixed term') === '28' &&
+        await search('temporary LA') === '28', 'The employment terms were not matched to this role');
     check(await search('weekend producer') === '21,22' && await search('weekends producer') === '21,22',
         'A shift range was missed or an unrelated mention of a weekend matched');
     check(await search('evening producer') === '22', 'A broadcast time was mistaken for working hours');
@@ -721,14 +758,17 @@ async (page) => {
     check(await search('post production') === '25,26', 'A production task was mistaken for an employer');
     const remoteUS = { ...base, country: 'US', city: null, state: null, is_remote: true, location_raw: 'US - United States' };
     jobs.splice(0, jobs.length,
-        { ...remoteUS, id: 31, title: 'Producer',
+        { ...remoteUS, id: 31, title: 'Producer', salary_min: 91300, salary_max: 150000,
+            pay_scope: 'For CA, CO, NJ, NY & WA',
             description: 'This role can be remote in the US or hybrid in Culver City, LA.' },
-        { ...remoteUS, id: 32, title: 'Senior Producer',
+        { ...remoteUS, id: 32, title: 'Senior Producer', salary_min: 115000, salary_max: 130000,
+            pay_scope: 'Local range applies',
             description: 'Join the team based in the U.S. remotely or from our Culver City hub.' },
         { ...base, id: 33, title: 'Morning Editor',
             description: 'The standard work schedule for this opportunity is Sunday through Thursday from 10am ET - 7pm ET.' },
         { ...base, id: 34, title: 'Video Producer',
-            description: 'The shift for this position will start out on a Wed-Sun schedule before moving to weekdays after a period of time.' },
+            description: 'The shift for this position will start out on a Wed-Sun schedule before moving to weekdays after a period of time. ' +
+                'This is a hybrid position. Cover remote broadcasts.' },
         { ...base, id: 35, title: 'Camera Operator',
             description: 'This role requires onsite presence at an office or stadium, and remote and/or hybrid working options are not offered.' },
         { ...base, id: 36, title: 'Senior Editor', location_raw: 'Los Angeles, CA; New York, NY',
@@ -737,22 +777,29 @@ async (page) => {
     await page.goto('http://localhost:8080/');
     await card(31).waitFor();
     check(await card(31).locator('.pp-data-loc').textContent() === 'Remote (US)', 'Full country label repeated');
+    check(await card(31).locator('.pp-data-sal').textContent() === '$91.3k–$150k · For CA, CO, NJ, NY & WA',
+        'State-specific pay looked nationwide');
     check(await card(31).locator('.pp-work-summary').textContent() === 'Hybrid in Culver City', 'Hybrid alternative missing');
     check(await card(32).locator('.pp-work-summary').textContent() === 'Culver City hub available', 'Office choice treated as hybrid');
     check(await card(33).locator('.pp-work-summary').textContent() === 'Sun–Thu 10 am–7 pm ET', 'Repeated time zone lost');
     check(await card(34).locator('.pp-work-summary').textContent() === 'Wed–Sun, then weekdays', 'Temporary shift looked permanent');
     check(await card(36).locator('.pp-work-summary').textContent() === '4 days/week in New York office',
         'An office-specific schedule appeared to apply to both cities');
-    check(await search('hybrid') === '31' && await search('on-site') === '35',
+    check(await search('hybrid') === '31,34' && await search('on-site') === '35',
         'A denial of remote work hid the actual office requirement');
+    check(await search('remote hybrid') === '31', 'A remote broadcast was confused with remote work');
     check(await search('Culver City') === '31,32', 'The alternate office was not searchable');
+    check(await search('Culver City, CA') === '31,32', 'A state abbreviation lost remote office options');
     await page.click('.listings-rail .city-settings');
     await page.fill('#work-city', 'Culver City, CA');
     await page.click('#city-form [type=submit]');
     check(await card(31).locator('.pp-work-summary').textContent() === 'Hybrid option', 'A familiar alternative city repeated');
     check(await card(32).locator('.pp-data-loc').textContent() === 'Remote (US)', 'A familiar city hid remote eligibility');
+    check(await card(32).locator('.pp-data-sal').textContent() === '$115k–$130k · Local range applies',
+        'A familiar workplace hid a local salary qualification');
     await page.goto('http://localhost:8080/?job=32');
     await card(32).locator('.pp-work').waitFor();
+    check((await card(32).locator('.pp-data-sal').textContent()).includes('Local range applies'), 'Shared pay lost its scope');
     check((await card(32).locator('.pp-work').textContent()).includes('Culver City hub'), 'A shared job lost its office option');
     check(statsRequests === 0, 'Summary made an unnecessary stats request');
     check(!errors.length, 'Browser errors ' + errors.join(', '));

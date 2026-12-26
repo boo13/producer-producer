@@ -1387,6 +1387,7 @@ input {
     font-weight: 700;
     min-width: 0;
     overflow-wrap: anywhere;
+    text-wrap: balance;
 }
 
 .pp-data-loc,
@@ -2118,6 +2119,7 @@ input {
 .m-overlay-meta {
   font-size: 12px;
   color: #655d51;
+  text-wrap: pretty;
   margin-bottom: 18px;
   border-bottom: 1px solid var(--rule);
   padding-bottom: 14px;

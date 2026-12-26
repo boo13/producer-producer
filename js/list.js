@@ -535,13 +535,15 @@
 
     function cardPay(opp) {
         const raw = listedPay(opp);
-        const label = formatSalary(opp.salary_min, opp.salary_max, raw);
-        if (!postingNotes(opp).duration || !raw || nonAnnualRate.test(raw) || /\b(?:annual|yearly|per year)\b/i.test(label)) {
-            return label;
+        let label = formatSalary(opp.salary_min, opp.salary_max, raw);
+        if (postingNotes(opp).duration && raw && !nonAnnualRate.test(raw) && !/\b(?:annual|yearly|per year)\b/i.test(label)) {
+            const annual = /\b(?:yearly|annual(?:ly)?|per year|per annum)\b|\/yr\b/i.test(raw)
+                || /\b(?:annual(?:ized)? (?:base )?(?:salary|pay|compensation)|USD annual(?:ly)?)\b/i.test(listingDescription(opp));
+            if (annual) label += '/yr';
         }
-        const annual = /\b(?:yearly|annual(?:ly)?|per year|per annum)\b|\/yr\b/i.test(raw)
-            || /\b(?:annual(?:ized)? (?:base )?(?:salary|pay|compensation)|USD annual(?:ly)?)\b/i.test(listingDescription(opp));
-        return annual ? label + '/yr' : label;
+        // The geographic limits of an advertised salary still matter for a
+        // remote role, even when a familiar workplace is hidden.
+        return opp.is_remote && opp.pay_scope ? label + ' · ' + opp.pay_scope : label;
     }
 
     function normalizeDescription(rawDescription) {
@@ -634,16 +636,18 @@
             .replace(/^Remote\s*[-–]\s*USA?$/i, 'Remote (US)'));
     }
 
+    // Use the same place names for search and for hiding a familiar office.
+    const cityNames = [
+        ['new york', /\b(?:(?:nyc|new york(?: city)?)(?: ny| new york)?|ny ny)\b/],
+        ['washington dc', /\b(?:washington (?:dc|district of columbia)|dc)\b/],
+        ['san francisco', /\b(?:sf|san francisco(?: ca| california)?)\b/],
+        ['culver city', /\bculver city(?: ca| california| la)?\b/],
+        ['los angeles', /\b(?:los angeles(?: ca| california)?|la)\b/],
+    ];
+
     function cityKey(place) {
         const text = String(place || '').toLowerCase().replace(/\./g, '').replace(/[,\s]+/g, ' ').trim();
-        if (/^(?:nyc|new york(?: city)?(?: ny| new york)?)$/.test(text)) {
-            return 'new york';
-        }
-        if (/^(?:dc|washington dc|washington district of columbia)$/.test(text)) return 'washington dc';
-        if (/^(?:sf|san francisco(?: ca| california)?)$/.test(text)) return 'san francisco';
-        if (/^los angeles(?: ca| california)?$/.test(text)) return 'los angeles';
-        if (/^culver city(?: ca| california| la)?$/.test(text)) return 'culver city';
-        return text;
+        return cityNames.find(([, pattern]) => text.match(pattern)?.[0] === text)?.[0] || text;
     }
 
     function getLocation(opp) {
@@ -741,6 +745,8 @@
     function onSiteRequirement(line) {
         if (/\b(?:requires?|must have) on[- ]?site presence\b/i.test(line) &&
             !/\b(?:no|does not|may|optional|occasionally|flexible)\b/i.test(line)) return true;
+        if (/\b(?:in[- ]office|in the office|on[- ]?site)\s+(?:five|5) days? (?:a|per|each) week\b/i.test(line)
+            && !/\b(?:no|not|optional|may|can|occasionally|flexible|hybrid|remote|up to|at most)\b/i.test(line)) return true;
         return /\b(?:on[- ]?site|in[- ]office) (?:work model|work arrangement|position|role|schedule)\b|\b(?:work arrangement|workplace)\s*:\s*on[- ]?site\b/i.test(line)
             && !/\b(?:no|not|optional|may|can|occasionally|flexible|hybrid|remote)\b/i.test(line);
     }
@@ -1609,6 +1615,14 @@
             appendDataCell(dataGrid, 'pp-data-loc', place || 'Location not listed');
             if (!place) dataGrid.lastElementChild.classList.add('detail-only');
         }
+        // If a search found an additional commute area, explain the match
+        // until the person opens the employer's full requirement.
+        if (state.search && !state.sharedId) {
+            const city = searchIntent(state.search).city;
+            const home = preferredCities()[0] || (state.statusFilter === 'all' && state.locationScope === 'local' ? 'New York' : '');
+            const area = city && city !== cityKey(home) && searchFields(opp).areas.get(city);
+            if (area) appendDataCell(dataGrid, 'pp-data-loc summary-only', area);
+        }
         const { hours, duration, workplace, shift, term, onsite, mode: policyLine, partTime, remoteDay, weekly, alternative, schedule } = postingNotes(opp);
         const attendance = officeSummary(opp);
         const office = attendance || (familiar && !hours ? place || (weekly ? 'Weekly office attendance' : onsite ? 'On-site' : '') : '');
@@ -1784,6 +1798,7 @@
         return String(value || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
             .replace(/[’']/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
             .replace(/\b(part|full) time\b/g, '$1time').replace(/\bon site\b/g, 'onsite')
+            .replace(/\b(fixed|short|limited) term\b/g, '$1term')
             .replace(/\b(producer|editor|director|journalist|videographer|photographer|sample|weekend|night|evening)s\b/g, '$1');
     }
 
@@ -1805,12 +1820,24 @@
         return conditions;
     }
 
+    const roleNames = ['producer', 'editor', 'director', 'journalist', 'videographer', 'photographer'];
+    const appointmentTypes = ['freelance', 'contract', 'temporary', 'fixedterm', 'shortterm', 'limitedterm'];
+    const appointmentPatterns = appointmentTypes.map(type => {
+        const label = type.replace('term', '[- ]term');
+        return [type, new RegExp(
+            '\\b(?:employment type|job type|position type|contract type)\\s*[:–-]\\s*' + label +
+            '\\b|\\b' + label + '(?:\\s*\\([^)]{1,30}\\))?(?: (?:in-office|hybrid|remote|paid|full-time|part-time|contract|freelance))* ' +
+            '(?:position|role|job|opening|appointment|assignment|opportunity)\\b', 'i'
+        )];
+    });
+
     function jobConditions(opp, title, location) {
         // An employer may list benefits for both full-time and part-time
         // employees, or describe a hybrid format without offering hybrid work.
         const text = listingDescription(opp).replace(/\s+/g, ' ')
             .replace(/\b(?:full[- ]?time|part[- ]?time)\s*(?:or|and|\/)\s*(?:part[- ]?time|full[- ]?time)\b/gi, '');
-        const conditions = [];
+        const conditions = opp.is_remote ? ['remote'] : [];
+        const titleWords = title.split(' ');
         for (const type of ['part', 'full']) {
             const keyword = type + 'time';
             const mode = type + '[- ]?time';
@@ -1818,11 +1845,20 @@
                 '\\b(?:employment type|job type|schedule|position type|status)\\s*[:–-]\\s*' + mode +
                 '\\b|\\b' + mode + '(?:,? (?:exempt|non-exempt|paid|temporary|permanent))? (?:job|role|position|schedule|opening|opportunity)\\b', 'i'
             );
-            if (title.split(' ').includes(keyword) || explicit.test(text)) conditions.push(keyword);
+            const denied = new RegExp('\\b(?:not (?:an? )?|no |non[- ])' + mode + '\\b', 'i');
+            if (!denied.test(text) && (titleWords.includes(keyword) || explicit.test(text))) conditions.push(keyword);
         }
-        const hybrid = /\bhybrid(?:[- ]permitted| (?:role|position|schedule|work model|work arrangement|workplace)| \d\s*(?:x|days?))\b|#li-hybrid\b/i;
-        const excluded = /\b(?:no|not a|not eligible for)\s+(?:remote (?:or|and) )?hybrid\b|\bhybrid\b.{0,38}\b(?:not offered|not available|not permitted|not an option)\b/i;
+        // A job managing freelancers or negotiating contracts is not itself
+        // a freelance or contract opening. Check the advertised appointment.
         const notes = postingNotes(opp);
+        const advertised = notes.lines.filter(line => !employerIntro.test(line) &&
+            !/\b(?:not|no|without|benefits?|work with|manage|oversee|hire|recruit|support)\b/i.test(line));
+        for (const [type, pattern] of appointmentPatterns) {
+            if (titleWords.includes(type) || advertised.some(line => pattern.test(line))) conditions.push(type);
+        }
+        if (!conditions.includes('temporary') && conditions.some(type => type.endsWith('term'))) conditions.push('temporary');
+        const hybrid = /\bhybrid(?:[- ]permitted| (?:role|position|schedule|work model|work arrangement|workplace)| \d\s*(?:x|days?))\b|#li-hybrid\b/i;
+        const excluded = /\bnon[- ]hybrid\b|\b(?:no|not (?:a )?|not eligible for )\s*(?:remote (?:or|and) )?hybrid\b|\bhybrid\b.{0,38}\b(?:not offered|not available|not permitted|not an option)\b/i;
         if (!excluded.test(text) && (/\bhybrid\b/.test(location) || hybrid.test(text) || notes.remoteDay || notes.alternative?.hybrid)) conditions.push('hybrid');
         if (postingNotes(opp).onsite) conditions.push('onsite');
         return conditions.concat(shiftConditions(opp, title));
@@ -1832,18 +1868,35 @@
         if (searchCache.has(opp)) return searchCache.get(opp);
         const title = searchText(opp.title);
         const company = searchText(opp.company_name);
-        const location = searchText([getLocation(opp), opp.location_raw, postingNotes(opp).alternative?.city].join(' '));
-        const offices = locationChoices(opp.location_raw || '');
-        const city = getLocation(opp).replace(/ · (?:Hybrid|Remote)$/i, '');
-        const placeAlias = [city, ...offices].some(place => cityKey(place) === 'new york') ? 'nyc' : '';
+        const notes = postingNotes(opp);
+        const place = getLocation(opp);
+        const location = searchText([place, opp.location_raw, notes.alternative?.city].join(' '));
+        const cities = new Set([...(place || '').split(' · '), notes.alternative?.city].map(cityKey));
+        const areas = new Map();
+        // An explicit commute or residency requirement can name additional
+        // markets. A client, event, salary region or news bureau cannot.
+        for (const line of notes.workplace) {
+            if (!/\b(?:must be commutable|must (?:also )?(?:live|reside|be based))\b/i.test(line)) continue;
+            const area = searchText(line).replace(/\bd c\b/g, 'dc');
+            for (const [key, pattern] of cityNames) {
+                if (!pattern.test(area) || cities.has(key)) continue;
+                cities.add(key);
+                const name = key.replace(/\b\w/g, letter => letter.toUpperCase()).replace('Dc', 'DC');
+                areas.set(key, name + (/commutable/i.test(line) ? ' option' : ' area'));
+            }
+        }
+        // The unqualified name can refer to DC or the state. Only use an
+        // actual office, and keep "Washington Post" an employer query.
+        if (cities.has('washington dc') || /^(?:WA|Washington)$/i.test(opp.state || '')
+            || /,\s*(?:WA|Washington)(?:\s*·|$)/i.test(place || '')) cities.add('washington');
         const employerAlias = /^(?:the )?new york times$/.test(company) ? 'nyt' : company === 'nbcuniversal' ? 'nbc' : '';
         const raw = listedPay(opp);
         const pay = /\b(?:hourly|per hour)\b|\/\s*(?:hr|hour)\b/i.test(raw) ? 'hourly' : '';
         const conditions = jobConditions(opp, title, location);
         if (pay) conditions.push(pay);
-        const metadata = [title, company, employerAlias, location, placeAlias, searchText(opp.department), ...conditions].join(' ');
+        const metadata = [title, company, employerAlias, location, searchText(opp.department), ...conditions].join(' ');
         const body = searchText([opp.requirements, listingDescription(opp)].join(' '));
-        const fields = { title, company, metadata, body, placeAlias, conditions };
+        const fields = { title, company, metadata, body, cities, areas, conditions };
         searchCache.set(opp, fields);
         return fields;
     }
@@ -1894,23 +1947,30 @@
             company = publisher[0].replace(/^the /, '').replace(/^ny /, 'new york ');
             text = text.replace(publisher[0], ' ');
         }
-        const city = /\b(?:nyc|new york(?: city)?)\b/.test(text);
-        if (city) text = text.replace(/\b(?:nyc|new york(?: city)?)\b/g, ' ');
-        const qualifiers = ['parttime', 'fulltime', 'hybrid', 'onsite', 'hourly', 'weekend', 'night', 'evening'];
-        const words = text.trim().split(/\s+/).filter(Boolean);
+        text = text.replace(/\bd c\b/g, 'dc');
+        const city = cityNames.find(([, pattern]) => pattern.test(text))
+            || (/\bwashington\b/.test(text) ? ['washington', /\bwashington\b/] : null);
+        if (city) text = text.replace(new RegExp(city[1], 'g'), ' ');
+        const qualifiers = ['parttime', 'fulltime', 'hybrid', 'onsite', 'hourly', 'weekend', 'night', 'evening', ...appointmentTypes];
+        const words = text.replace(/\btemp\b/g, 'temporary').trim().split(/\s+/).filter(Boolean);
         const conditions = words.filter(term => qualifiers.includes(term));
+        // "Remote editor" describes the opening. "Remote interviews" is a skill.
+        if (words.includes('remote') && (words.length === 1 || city || company || conditions.length ||
+            words.some(word => roleNames.includes(word)))) {
+            conditions.push('remote');
+        }
         const hasQualifier = city || company || conditions.length;
         const rest = words.filter(term => !conditions.includes(term)
             && !(hasQualifier && ['in', 'at', 'for', 'and'].includes(term)));
-        return { company, city, conditions, query: rest.join(' '), terms: [...new Set(rest)] };
+        return { company, city: city?.[0], conditions, query: rest.join(' '), terms: [...new Set(rest)] };
     }
 
     function searchRank(opp, intent) {
         const { query, terms } = intent;
         if (!query && !intent.city && !intent.company && !intent.conditions.length) return 1;
-        const { title, company, metadata, body, placeAlias, conditions } = searchFields(opp);
+        const { title, company, metadata, body, cities, conditions } = searchFields(opp);
         const contains = (text, word) => (' ' + text + ' ').includes(' ' + word + ' ');
-        if (intent.city && !placeAlias) return 0;
+        if (intent.city && !cities.has(intent.city)) return 0;
         const cbsNews = intent.company === 'cbs news' && company === 'cbs'
             && (contains(title, 'cbs news') || contains(body, 'cbs news'));
         if (intent.company && !contains(company, intent.company) && !cbsNews) return 0;
@@ -1918,7 +1978,6 @@
         if (!query) return 1;
         // Interviewing someone remotely does not make the opening remote.
         if (terms.includes('remote') && !opp.is_remote && !contains(body, query)) return 0;
-        if (query === 'remote') return opp.is_remote ? 1 : 0;
         if (contains(title, query)) return 6;
         if (contains(company, query)) return 5;
         // A publisher called "Post" and a production department aren't evidence
@@ -1933,7 +1992,7 @@
         if (terms.every(term => contains(title, term))) return 4;
         // Searching for a role should find the person being hired. "Work
         // with producers" is useful context, but isn't a producer opening.
-        if (terms.length === 1 && ['producer', 'editor', 'director', 'journalist', 'videographer', 'photographer'].includes(query)) {
+        if (terms.length === 1 && roleNames.includes(query)) {
             const wanted = new RegExp('\\b(?:seeking|hiring|looking for|serve as|as (?:a|an|the)|role for)\\b' +
                 '(?: [a-z]+){0,5} ' + query + '\\b');
             const line = postingNotes(opp).lines.find(item => !employerIntro.test(item) && wanted.test(searchText(item)));
