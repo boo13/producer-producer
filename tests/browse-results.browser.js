@@ -801,6 +801,66 @@ async (page) => {
     await card(32).locator('.pp-work').waitFor();
     check((await card(32).locator('.pp-data-sal').textContent()).includes('Local range applies'), 'Shared pay lost its scope');
     check((await card(32).locator('.pp-work').textContent()).includes('Culver City hub'), 'A shared job lost its office option');
+
+    jobs.splice(0, jobs.length,
+        { ...base, id: 37, title: 'Executive Editor', city: 'San Francisco', state: 'CA',
+            description: 'Candidates should be based on the West Coast – the time zone of almost our entire team. ' +
+                'If you are within commuting distance of our San Francisco office, there is an in-office expectation of at least three days a week.' },
+        { ...base, id: 38, title: 'Producer', description: 'Employees collaborate in office 3 times per week. ' +
+            'New hires must be commutable to one of our current office locations in New York City, Los Angeles, Chicago, and Stamford, CT.' },
+        { ...base, id: 39, title: 'Story Editor', description: 'We also have offices in Stamford and Chicago. ' +
+            'If you join the bureau, you work in the office five days a week. Please submit a cover letter answering the following prompt:\n' +
+            'What makes a reader return? Drawing on specific examples, explain what you changed. How would you apply that insight here?\n' +
+            'About us: We publish the daily paper.' },
+        { ...base, id: 40, title: 'News Editor', description: 'Application deadline: January 17 at 11:59 pm ET. ' +
+            'Please submit a cover letter in addition to your resume. In your cover letter, explain your best editing skill. ' +
+            'Also, give an example of working across teams. The newsroom covers politics.' },
+        { ...base, id: 41, title: 'Data Editor', description: 'Please submit a cover letter about three stories. ' +
+            'For each, please link to the work and describe your contributions in one to three paragraphs. ' +
+            'Your cover letter should not exceed four pages in total. Responsibilities:\n- Edit reports.' },
+        { ...base, id: 42, title: 'Video Journalist', description: 'Your portfolio and work samples should show good judgment. ' +
+            'Please speak to your expertise in your cover letter:\n- General news\n- Investigations\n- Enterprise\n' +
+            'Applications without links to video portfolios/work samples will not be considered.' });
+    await page.goto('http://localhost:8080/');
+    await card(37).waitFor();
+    check(await card(37).locator('.pp-work-summary').textContent() === '3+ days/week if local',
+        'A conditional attendance policy became mandatory for every applicant');
+    check(await card(39).locator('.pp-work-summary').count() === 0, 'An uncertain condition became a fixed schedule');
+    check(await search('on-site') === '', 'A conditional schedule became an on-site role');
+    check(await search('Chicago, IL') === '38' && await search('Stamford, CT producer') === '38',
+        'A company address became a work location or another commute option was missed');
+    check(await search('LA producer') === '38', 'The original alternate office was lost');
+    await page.click('.listings-rail .city-settings');
+    await page.fill('#work-city', 'Los Angeles, CA');
+    await page.click('#city-form [type=submit]');
+    check(await card(38).locator('.pp-data-loc').textContent() === 'Also New York, NY',
+        'An alternate office appeared to be the only option, or the chosen city was repeated');
+    await search('');
+    check(await card(38).locator('.pp-data-loc').textContent() === 'Also New York, NY',
+        'An alternate office lost its context outside a search');
+    for (const id of [37, 38, 39, 40, 41, 42]) await card(id).locator('.pp-card-toggle').click();
+    const regionalPolicy = await card(37).locator('.pp-work').textContent();
+    check(regionalPolicy.includes('based on the West Coast') && regionalPolicy.includes('within commuting distance'),
+        'A geographic restriction disappeared from the expanded card');
+    check((await card(38).locator('.pp-work').textContent()).includes('Los Angeles, Chicago, and Stamford'),
+        'The full commute rule was lost');
+    const instructions = async id => card(id).locator('.pp-apply-tip').textContent();
+    const prompt = await instructions(39);
+    check(prompt.includes('What makes a reader return?') && prompt.includes('Drawing on specific examples') &&
+        prompt.includes('How would you apply') && !prompt.includes('About us'), 'The letter prompt was incomplete or overran its section');
+    const deadline = await instructions(40);
+    check(deadline.includes('January 17') && deadline.includes('best editing skill') && deadline.includes('across teams') &&
+        !deadline.includes('newsroom covers politics'), 'A deadline or application instruction was lost');
+    const sample = await instructions(41);
+    check(sample.includes('one to three paragraphs') && sample.includes('four pages') && !sample.includes('Responsibilities'),
+        'The sample requirements or page limit were lost');
+    const topics = await instructions(42);
+    check(['General news', 'Investigations', 'Enterprise', 'will not be considered'].every(word => topics.includes(word)) &&
+        !topics.includes('good judgment'), 'The requested specialties or explicit portfolio rule were lost');
+    await page.goto('http://localhost:8080/?job=38');
+    await card(38).locator('.pp-work').waitFor();
+    check(await card(38).locator('.pp-data-loc').textContent() === 'New York, NY' &&
+        (await card(38).locator('.pp-work').textContent()).includes('Los Angeles'), 'A shared link depended on the sender’s city');
     check(statsRequests === 0, 'Summary made an unnecessary stats request');
     check(!errors.length, 'Browser errors ' + errors.join(', '));
     return { jobs: jobs.length, feedRequests, moreRequests, olderRequests, errors };
