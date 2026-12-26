@@ -3,7 +3,7 @@ async (page) => {
     const day = 86400000;
     const ago = days => new Date(Date.now() - days * day).toISOString();
     const base = {
-        company_name: 'Studio One', city: 'New York', state: 'NY', first_seen: ago(2),
+        company_name: 'Studio One', department: 'Production Department', city: 'New York', state: 'NY', first_seen: ago(2),
         url: 'https://example.com/jobs/123', is_active: true, description: 'Produce interviews for the daily show.',
     };
     const jobs = [
@@ -13,27 +13,34 @@ async (page) => {
                 '&lt;p&gt;Our mission is to make award-winning shows for all audiences.&lt;/p&gt;',
                 '&lt;p&gt;Book guests and shoot interviews in the field using a Sony camera.&lt;/p&gt;',
                 '&lt;p&gt;Produce an original documentary series for national broadcast.&lt;/p&gt;',
+                '&lt;p&gt;This position requires regular attendance in the office four days each week.&lt;/p&gt;',
+                '&lt;p&gt;Please submit a resume, cover letter and six work samples.&lt;/p&gt;',
             ].join('') },
         { ...base, id: 2, title: 'Video Editor', score: 62, salary_raw: '$16.50 per hour',
             salary_min: 34320, first_seen: ago(1), city: 'Trenton', state: 'NJ', is_remote: true },
         { ...base, id: 3, title: 'Crash Producer, TODAY', score: 92, first_seen: ago(18),
             source_updated_at: '2025-12-25', match_reasons: ['The title points to production work.'],
-            salary_max: 155000, posted_date: '2025-12-25', description: 'Produce breaking news. '.repeat(350) },
+            salary_max: 155000, posted_date: '2025-12-25',
+            description: 'This role requires three days a week in the office. ' + 'Produce breaking news. '.repeat(350) },
         { ...base, id: 4, title: 'Social Producer', score: 50, salary_min: 95000, url: 'javascript:void(0)',
             description: 'Our mission is to create award-winning shows for the next generation of viewers.' },
         { ...base, id: 5, title: 'Senior Story Editor, 60 Minutes', score: null, salary_raw: '$105,000 CAD',
             description: null, company_name: 'CBS', city: 'New York', state: 'NEW YORK' },
         { ...base, id: 6, title: 'Podcast Producer', score: 87, media_category: 'podcast',
-            description: 'Record remote interviews and cut narrative audio segments for the weekly podcast. Film social-first clips for the show.' },
+            url: 'http://boards.greenhouse.io/studio/jobs/6',
+            description: 'Record remote interviews and cut narrative audio segments for the weekly podcast. Film social-first clips for the show. Work with the video editor on each episode.' },
     ];
     const remoteJob = { ...base, id: 7, title: 'Senior Editor, Local Reporting', score: 88,
+        description: 'Candidates should be deeply rooted in the Twin Cities or Phoenix.',
         posted_date: '2025-01-14', source_updated_at: '2025-12-19',
         match_reasons: ['The employer updated this older posting recently.'],
         city: null, state: null, location_raw: 'Remote', is_remote: true, filter_status: 'exception' };
     const earlier = [
         { ...base, id: 11, title: 'Senior Producer, Metro', filter_status: 'pass', score: 82, first_seen: ago(44),
-            posted_date: ago(44), source_updated_at: ago(4) },
+            posted_date: ago(44), source_updated_at: ago(4), salary_raw: '$62.61 - $93.41 USD', salary_max: 194293,
+            description: 'The hourly rate of base pay for this role is: $62.61 - $93.41 USD.' },
         { ...base, id: 12, title: 'Remote Editor, Newsletters', filter_status: 'exception', score: 68, first_seen: ago(52),
+            salary_max: 120000, description: 'This part-time position is based in Arkansas. Candidates must live in Bentonville.',
             city: null, state: null, location_raw: 'Remote', is_remote: true, posted_date: ago(52), source_updated_at: ago(6) },
     ];
     const check = (ok, message) => { if (!ok) throw new Error(message); };
@@ -126,6 +133,10 @@ async (page) => {
         'Escaped provider HTML was displayed as job text');
     check(summary.includes('Book guests') && summary.includes('documentary') && !summary.includes('Our mission'),
         'Role highlights omitted work or used boilerplate');
+    check((await card(1).locator('.pp-work').textContent()).includes('four days each week'), 'Office requirement missing');
+    check((await card(1).locator('.pp-apply-tip').textContent()).includes('six work samples'), 'Application requirements missing');
+    check(await card(1).locator('.pp-description').evaluate(el => getComputedStyle(el).userSelect) === 'text',
+        'Description cannot be copied');
     check(await card(1).locator('.pp-action-link').getAttribute('href') === jobs[0].url, 'Original link missing');
     await card(1).locator('.pp-match summary').click();
     check(await card(1).locator('.pp-match li').count() === 2, 'Missing explanations');
@@ -137,6 +148,23 @@ async (page) => {
     check(!(await card(4).locator('.pp-action-link').count()), 'Unsafe original URL became a link');
     check(!(await card(4).locator('.pp-bullets').count()), 'Generic employer introduction displayed as role summary');
     check(!(await card(4).locator('.pp-match').count()), 'Invented an explanation for a job without evidence');
+    await card(6).locator('.pp-card-toggle').click();
+    check(await card(6).locator('.pp-action-link').getAttribute('href') === 'https://boards.greenhouse.io/studio/jobs/6',
+        'Known Greenhouse link did not use HTTPS');
+
+    const search = async value => {
+        const input = '#desktop-browse .listing-search';
+        await page.fill(input, value);
+        await page.press(input, 'Enter');
+        return (await ids('#company-list')).join();
+    };
+    check(await search('remote') === '2', 'Remote interviews counted as remote jobs');
+    check((await search('remote interviews')).split(',')[0] === '6', 'Specific job skill was lost');
+    check(await search('video editors') === '2,6', 'Title match did not precede a mention in the body');
+    check(await search('NYC Sony') === '1', 'City alias did not combine with a skill');
+    check(await search('part time') === '', 'Department or other unrelated words matched part-time work');
+    check(await search('hourly') === '2', 'Pay period missing from search');
+    await page.click('#desktop-browse .listing-reset');
 
     await page.click('#category-chips [data-category="news"]');
     check((await ids('#company-list')).join() === '1,3,5', 'News missed a named show');
@@ -175,6 +203,8 @@ async (page) => {
     check((await card(7).textContent()).includes('Remote'), 'Remote match was not identified');
     await page.selectOption('#listing-location', 'remote');
     check((await ids('#company-list')).join() === '2,7', 'Remote search included a mention of remote interviews');
+    await card(7).locator('.pp-card-toggle').click();
+    check((await card(7).locator('.pp-work').textContent()).includes('Twin Cities or Phoenix'), 'Remote restriction missing');
     check(await urlParam('locations') === 'remote', 'Remote selection was not shareable');
     await page.click('#category-chips [data-category="news"]');
     check((await ids('#company-list')).join() === '7', 'News missed the remote reporting role');
@@ -221,6 +251,7 @@ async (page) => {
     await page.waitForSelector('dialog[open]');
     const link = await page.locator('.m-overlay-apply').boundingBox();
     check(link && link.y < 460, 'Original posting link was buried below the description');
+    check((await page.textContent('dialog[open] .pp-work')).includes('three days a week'), 'Mobile schedule missing');
     await page.click('dialog[open] .pp-match summary');
     check(await page.textContent('dialog[open] .pp-match li') === jobs[2].match_reasons[0], 'Mobile explanation missing');
     await page.keyboard.press('Escape');
@@ -308,6 +339,8 @@ async (page) => {
     check((await ids('#company-list')).length === 6, 'Guest history leaked into the public feed');
     await page.goto('http://localhost:8080/?older=1&category=producer');
     await card(11).waitFor();
+    check(await card(11).locator('.pp-data-sal').textContent() === '$62.61 - $93.41 USD per hour',
+        'Hourly pay heading was lost on an older job');
     check((await ids('#company-list')).join() === '1,3,4,6,11', 'Shared earlier search did not restore its filters');
     await card(11).locator('.pp-card-toggle').click();
     await card(11).locator('.pp-action-save').click();
