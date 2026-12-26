@@ -515,6 +515,14 @@ class APIClient {
         });
     }
 
+    async getOpportunityStatuses() {
+        return this.request('/users/me/opportunities/statuses', { method: 'GET', cache: 'no-store' });
+    }
+
+    async clearOpportunityStatus(opportunityId) {
+        return this.request(`/users/me/opportunities/${opportunityId}`, { method: 'DELETE' });
+    }
+
     /**
      * Opportunities: Update opportunity status
      */

@@ -158,6 +158,10 @@ async (page) => {
             };
             return json(user.config);
         }
+        if (path === '/users/me/opportunities/statuses' && request.method() === 'GET') {
+            const user = requireUser(request);
+            return json(Object.fromEntries(actions.get(user.email)));
+        }
         if (path === '/users/me/opportunities' && request.method() === 'GET') {
             const user = requireUser(request);
             const statusFilter = queryParam('status_filter');
@@ -173,6 +177,12 @@ async (page) => {
             const offset = Number(queryParam('offset') || 0);
             const limit = Number(queryParam('limit') || 50);
             return json(records.slice(offset, offset + limit));
+        }
+        if (/^\/users\/me\/opportunities\/\d+$/.test(path) && request.method() === 'DELETE') {
+            const user = requireUser(request);
+            const id = Number(path.split('/').pop());
+            actions.get(user.email).delete(id);
+            return route.fulfill({ status: 204 });
         }
         if (/^\/users\/me\/opportunities\/\d+$/.test(path) && request.method() === 'PUT') {
             const user = requireUser(request);
@@ -228,6 +238,19 @@ async (page) => {
 
     await page.click('[data-opportunity-id="1"] .pp-card');
     await page.click('[data-opportunity-id="1"] .pp-action-save');
+    await page.click('#undo-toast-btn');
+    await page.click('#status-chips [data-status="saved"]');
+    await expectText('#company-list', 'No saved jobs yet');
+    if (actions.get('desktop@example.com').size) throw new Error('Undo did not clear the saved job');
+    await page.click('#status-chips [data-status="all"]');
+
+    await page.click('[data-opportunity-id="1"] .pp-card');
+    await page.click('[data-opportunity-id="1"] .pp-action-save');
+    await page.click('[data-opportunity-id="1"] .pp-action-apply');
+    if (await page.isVisible('[data-opportunity-id="1"] .pp-action-save.is-active')) {
+        throw new Error('Save and Applied must be mutually exclusive');
+    }
+    await page.click('#undo-toast-btn');
     await page.click('[data-opportunity-id="2"] .pp-card');
     await page.click('[data-opportunity-id="2"] .pp-action-apply');
     await page.click('[data-opportunity-id="3"] .pp-card');
@@ -247,6 +270,14 @@ async (page) => {
     await expectText('#company-list', 'Senior Producer');
     await page.click('#sign-out-btn');
     await page.waitForFunction(() => !localStorage.getItem('pp_auth_token'));
+    await page.waitForSelector('#sign-in-btn:not(.is-hidden)');
+
+    await page.reload();
+    await signIn('other-account@example.com');
+    await page.click('#status-chips [data-status="saved"]');
+    await expectText('#company-list', 'No saved jobs yet');
+    if (actions.get('other-account@example.com').size) throw new Error('Cross-account action replay');
+    await page.click('#sign-out-btn');
     await page.waitForSelector('#sign-in-btn:not(.is-hidden)');
 
     await page.fill('#newsletter-email', 'subscriber@example.com');
