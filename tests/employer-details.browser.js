@@ -18,7 +18,8 @@ async page => {
                 'Writing sample is required Location: Charlotte, NC Position Type: Regular Time Type: Part time ' +
                 'Pay Type: Hourly Benefits: Insurance may be available.' },
         { ...office, id: 2, title: 'Senior Editor', salary_min: 105000, salary_max: 200000,
-            description: 'Develop and edit features about Hollywood. Salary maximum: $200,000 ' +
+            description: 'Full-time position. Develop and edit features about Hollywood. ' +
+                'This position will at times include night, early-morning, and weekend work. Salary maximum: $200,000 ' +
                 'This position is based in Los Angeles or New York City. ' +
                 'Job offers are contingent upon reference checks and proof of vaccination.' },
         { ...office, id: 3, description: long +
@@ -26,7 +27,27 @@ async page => {
                 'Health benefits apply to hourly employees. Pay Type: Salary.' },
         { ...base, id: 4, city: 'New York', state: 'NY', is_remote: false, filter_status: 'pass',
             location_raw: 'New York, NY', salary_raw: '$42.50 per hour',
-            description: 'Produce original documentaries. Writing samples are optional.' },
+            description: 'Produce original documentaries. Writing samples are optional. ' +
+                'This is a hybrid role for someone who enjoys both editing and reporting. ' +
+                'The livestream runs from 2 – 10pm ET. This job is not eligible for remote candidates.' },
+        { ...base, id: 5, is_remote: false, city: 'New York', state: 'NY', filter_status: 'pass',
+            title: 'Senior Producer, Events', location_raw: 'New York, NY; Washington, DC',
+            description: 'Produce a range of live events for a national audience. Remote candidates may also be considered.' },
+        { ...base, id: 6, is_remote: false, city: 'Washington', state: 'DC',
+            title: 'Director of Digital Programming', location_raw: 'Washington, DC; Burbank, CA',
+            description: 'Direct the newsroom. The role is hybrid, based out of either our newsroom in ' +
+                'Washington DC or Los Angeles and reporting to the director. ' +
+                'The anticipated weekly work schedule is five days, 2 – 10pm ET.' },
+        { ...base, id: 7, is_remote: false, city: 'Washington', state: 'DC',
+            title: 'Print Editor', location_raw: 'Washington, DC',
+            description: 'All of your application materials, including work samples, must be uploaded to the portal. ' +
+                'This position is based in our Washington, D.C., newsroom and includes some night and/or weekend work as needed. ' +
+                'Interested candidates should upload a résumé and a cover letter to our jobs portal. ' +
+                'Applications will be reviewed on a rolling basis until the position is filled, but those received by Dec. 13 will be prioritized. ' +
+                'The cover letter should be addressed to Managing Editor Pat Smith and Features Editor Lee Brown.' },
+        { ...base, id: 8, is_remote: false, city: 'New York', state: 'NY', filter_status: 'pass',
+            title: 'Booking Producer', location_raw: 'New York, NY',
+            description: 'Book studio guests. Comfort working at the pace and early schedule of news programming.' },
     ];
     const check = (condition, message) => { if (!condition) throw Error(message); };
     page.setDefaultTimeout(6500);
@@ -57,7 +78,7 @@ async page => {
             cards.map(c => Number(c.dataset.opportunityId)).sort().join(','));
         await page.setViewportSize({ width, height: 844 });
         await page.goto(root + '?locations=extended');
-        await page.waitForFunction(s => document.querySelectorAll(s + ' .pp-card-wrap').length === 4, feed);
+        await page.waitForFunction(([s, n]) => document.querySelectorAll(s + ' .pp-card-wrap').length === n, [feed, jobs.length]);
         check(await card(1).locator('.pp-data-sal').innerText() === 'Hourly · Rate not listed', 'Missing hourly basis');
         check(await card(4).locator('.pp-data-sal').textContent() === '$42.50 per hour', 'Known rate changed');
         check(await card(2).locator('.pp-data-loc').innerText() === 'Los Angeles · Remote (CA)', 'Familiar office or regional tag');
@@ -73,10 +94,22 @@ async page => {
         await card(2).locator('.pp-card-toggle').click();
         const detail = await card(2).locator('.pp-card-body').innerText();
         check(detail.includes('Hollywood') && !detail.includes('vaccination'), 'Employer terms obscured duties');
+        check(detail.includes('Based in Los Angeles or New York City.') && detail.includes('early mornings'), 'Office or shift missing');
         await card(2).locator('.pp-card-toggle').click();
+        check(await card(5).locator('.pp-work-summary').innerText() === 'Remote considered', 'Conditional remote claim');
+        check((await card(6).locator('.pp-work-summary').innerText()).includes('2 pm–10 pm ET · Hybrid'), 'Missing shift or mode');
+        check(await card(8).locator('.pp-work-summary').innerText() === 'Early schedule', 'Early schedule missing');
+        await card(7).locator('.pp-card-toggle').click();
+        const application = await card(7).locator('.pp-apply-tip').innerText();
+        check(application.includes('résumé and cover letter') && application.includes('Pat Smith') &&
+            application.includes('Lee Brown') && application.includes('rolling basis') &&
+            !application.includes('deadline'), 'Cover letter or priority date lost');
+        check((await card(7).locator('.pp-work').innerText()).includes('Nights or weekends as needed'), 'Missing night shift');
+        await card(7).locator('.pp-card-toggle').click();
         for (const [query, ids] of [
             ['hourly', '1,4'], ['weekend hourly', '1'], ['evening producer', '1'],
-            ['New York editor', '2'], ['Los Angeles', '2'], ['New York', '2,4'], ['remote', '1,2,3'],
+            ['New York editor', '2'], ['Los Angeles', '2,6'], ['New York', '2,4,5,8'], ['remote', '1,2,3,5'],
+            ['hybrid', '6'], ['evening hybrid Los Angeles', '6'], ['full time', '2'], ['night editor', '2,7'],
         ]) {
             await search.fill(query);
             await page.waitForFunction(([selector, text]) => new URL(location.href).searchParams.get('q') === text &&
@@ -84,6 +117,12 @@ async page => {
             check(await visible() === ids, query + ' for ' + width + ' returned ' + await visible());
         }
         check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Horizontal overflow');
+        await search.fill('');
+        await page.waitForFunction(([s, n]) => document.querySelectorAll(s + ' .pp-card-wrap').length === n, [feed, jobs.length]);
+        if (mobile) await page.click('#show-filters');
+        await page.selectOption(mobile ? '.m-location-select' : '#listing-location', 'remote');
+        await page.waitForFunction(s => document.querySelectorAll(s + ' .pp-card-wrap').length === 3, feed);
+        check(await visible() === '1,2,3', 'Conditional remote role was marked fully remote');
         await page.goto(root + '?job=2');
         await card(2).locator('.pp-data-loc').waitFor();
         check((await card(2).locator('.pp-data-loc').innerText()).includes('New York, NY'), 'Shared place is incomplete');
