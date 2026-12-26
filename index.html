@@ -27,7 +27,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=JetBrains+Mono:wght@400;500;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/list.css?v=20261226-4">
+    <link rel="stylesheet" href="css/list.css?v=20261226-5">
 </head>
 
 <body>
@@ -169,7 +169,9 @@
                             <option value="remote">Remote only</option>
                             <option value="extended">All locations</option>
                         </select>
-                        <p id="location-help">Choose All locations for more cities and older roles that employers recently updated.</p>
+                        <p id="location-help">All locations also includes roles outside the NYC area.</p>
+                        <button type="button" class="listing-updates" aria-pressed="false" aria-describedby="updates-help">Include older posts</button>
+                        <p id="updates-help">Adds earlier listings that employers updated in the last 21 days.</p>
                     </div>
                     <div class="rail-section">
                         <span class="rail-label">Category</span>
@@ -237,9 +239,9 @@
         </section>
     </dialog>
 
-    <script src="js/api.js?v=20261226-4"></script>
+    <script src="js/api.js?v=20261226-5"></script>
     <script src="js/auth.js?v=20260408"></script>
-    <script src="js/list.js?v=20261226-4"></script>
+    <script src="js/list.js?v=20261226-5"></script>
     <script>
         (function () {
             document.addEventListener('keydown', function (e) {

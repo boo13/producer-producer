@@ -30,10 +30,18 @@ async (page) => {
         posted_date: '2025-01-14', source_updated_at: '2025-12-19',
         match_reasons: ['The employer updated this older posting recently.'],
         city: null, state: null, location_raw: 'Remote', is_remote: true, filter_status: 'exception' };
+    const earlier = [
+        { ...base, id: 11, title: 'Senior Producer, Metro', filter_status: 'pass', score: 82, first_seen: ago(44),
+            posted_date: ago(44), source_updated_at: ago(4) },
+        { ...base, id: 12, title: 'Remote Editor, Newsletters', filter_status: 'exception', score: 68, first_seen: ago(52),
+            city: null, state: null, location_raw: 'Remote', is_remote: true, posted_date: ago(52), source_updated_at: ago(6) },
+    ];
     const check = (ok, message) => { if (!ok) throw new Error(message); };
     const errors = [];
     let feedRequests = 0;
     let moreRequests = 0;
+    let olderRequests = 0;
+    let failOlder = false;
     let failExtras = false;
     let historyRequests = 0;
     let statsRequests = 0;
@@ -48,6 +56,7 @@ async (page) => {
         if (/^\/opportunities\/\d+$/.test(path)) {
             historyRequests++;
             const id = Number(path.split('/').pop());
+            if (id === 11) return json(earlier[0]);
             if (id === 7) return json(remoteJob);
             if (id === 8) return json({ ...base, id, title: 'Closed editor role', is_active: false });
             if (id === 9) return route.fulfill({ status: 404, body: 'Opportunity not found' });
@@ -58,6 +67,12 @@ async (page) => {
             return json({ active_opportunities: 54731, active_companies: 240, opportunities_added_24h: 44 });
         }
         if (path === '/opportunities/feed') {
+            if (url.searchParams.get('window') === 'updated') {
+                olderRequests++;
+                check(url.searchParams.get('filter_status') === 'eligible', 'Update search included unqualified jobs');
+                if (failOlder) return route.fulfill({ status: 503, body: 'Please try again' });
+                return json(earlier);
+            }
             if (url.searchParams.get('filter_status') === 'exception') {
                 moreRequests++;
                 if (failExtras) return route.fulfill({ status: 503, body: 'Please try again' });
@@ -168,14 +183,34 @@ async (page) => {
     check((await ids('#company-list')).length === 6, 'NYC area did not restore the default feed');
     await page.selectOption('#listing-location', 'extended');
     check(moreRequests === 1, 'Previously loaded matches were fetched again');
+    check(olderRequests === 0, 'Older posts were fetched without a user request');
+    await page.click('.rail-section .listing-updates');
+    await card(11).waitFor();
+    check((await ids('#company-list')).join() === '1,2,3,4,5,6,7,11,12', 'Older posts did not follow the regular feed');
+    check(await urlParam('older') === '1', 'Earlier posts preference is missing from the URL');
+    check((await card(11).textContent()).includes('Updated'), 'Older job lacks its employer update date');
+    await page.selectOption('#listing-location', 'local');
+    check((await ids('#company-list')).join() === '1,2,3,4,5,6,11', 'Local filter admitted an older exception');
+    await page.selectOption('#listing-location', 'remote');
+    check((await ids('#company-list')).join() === '2,7,12', 'Remote filter ignored the earlier results');
+    await page.click('.rail-section .listing-updates');
+    check((await ids('#company-list')).join() === '2,7', 'Turning off older posts hid recent jobs');
+    await page.click('.rail-section .listing-updates');
+    check(olderRequests === 1, 'Earlier results were fetched twice');
     await page.click('#desktop-browse .listing-reset');
     check(await urlParam('locations') === null, 'Reset did not restore the location scope');
+    check(await urlParam('older') === null, 'Reset kept earlier posts');
     await page.setViewportSize({ width: 390, height: 820 });
     await page.waitForSelector('#m-feed .pp-card-wrap');
     await page.selectOption('.m-location-select', 'extended');
     check((await ids('#m-feed')).length === 7, 'Additional locations missing on mobile');
     await page.selectOption('.m-location-select', 'remote');
     check((await ids('#m-feed')).join() === '2,7', 'Remote filter failed on mobile');
+    await page.click('.m-filter-views .listing-updates');
+    check((await ids('#m-feed')).join() === '2,7,12', 'Earlier remote results were missing on mobile');
+    check(await page.locator('.m-filter-views .listing-updates').getAttribute('aria-pressed') === 'true',
+        'Earlier results toggle did not announce the current state');
+    await page.click('.m-filter-views .listing-updates');
     await page.selectOption('.m-location-select', 'local');
     await page.selectOption('#m-min-score', '75');
     check((await ids('#m-feed')).join() === '1,3,6', 'Mobile threshold did not match the rounded score');
@@ -222,7 +257,7 @@ async (page) => {
         await page.setViewportSize({ width, height: 820 });
         await page.waitForSelector((width < 768 ? '#m-feed' : '#company-list') + ' .pp-card-wrap');
         const overflow = await page.evaluate(() => [...document.querySelectorAll(
-            '.mobile-app, .m-filters, .m-callsheet-row, .browse-controls, .pp-card, .pp-data-grid, .listings-content-area'
+            '.mobile-app, .m-filters, .m-filter-views > *, .m-callsheet-row, .browse-controls, .pp-card, .pp-data-grid, .listings-content-area'
         )].filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1).map(el => el.className));
         check(!overflow.length, 'Horizontal overflow at ' + width + 'px in ' + overflow.join(', '));
     }
@@ -271,7 +306,28 @@ async (page) => {
     check(await page.evaluate(() => localStorage.getItem('pp_guest_appliedIds')) === '[10]', 'Failed lookup removed a saved action');
     await page.click('#status-filter-group [data-status="all"]');
     check((await ids('#company-list')).length === 6, 'Guest history leaked into the public feed');
+    await page.goto('http://localhost:8080/?older=1&category=producer');
+    await card(11).waitFor();
+    check((await ids('#company-list')).join() === '1,3,4,6,11', 'Shared earlier search did not restore its filters');
+    await card(11).locator('.pp-card-toggle').click();
+    await card(11).locator('.pp-action-save').click();
+    await page.goto('http://localhost:8080/');
+    await card(1).waitFor();
+    await page.click('#status-filter-group [data-status="saved"]');
+    await card(11).waitFor();
+    check(await page.locator('.rail-section .listing-updates').isDisabled(), 'Saved jobs were subject to the date filter');
+    await page.click('#status-filter-group [data-status="all"]');
+    failOlder = true;
+    await page.click('.rail-section .listing-updates');
+    await page.waitForSelector('#error-banner:not(.is-hidden)');
+    check((await ids('#company-list')).length === 6, 'A failed earlier request removed existing results');
+    check(!(await page.textContent('#results-caption')).includes('No older updates'), 'A failed fetch looked like an empty result');
+    failOlder = false;
+    await page.click('.rail-section .listing-updates');
+    await page.click('.rail-section .listing-updates');
+    await card(11).waitFor();
+    check((await ids('#company-list')).length === 7, 'An earlier request could not be retried');
     check(statsRequests === 0, 'Summary made an unnecessary stats request');
     check(!errors.length, 'Browser errors ' + errors.join(', '));
-    return { jobs: jobs.length, feedRequests, moreRequests, errors };
+    return { jobs: jobs.length, feedRequests, moreRequests, olderRequests, errors };
 }

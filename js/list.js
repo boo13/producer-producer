@@ -30,6 +30,8 @@
         sort: 'recommended',
         locationScope: 'local',
         extraJobs: null,
+        includeOlder: false,
+        olderJobs: null,
         statusFilter: 'all',
         listings: [],
         pendingAuthEmail: null,
@@ -52,7 +54,7 @@
     const categoryCache = new WeakMap();
     var listingLoadGeneration = 0;
     var locationLoadGeneration = 0;
-    var loadingLocations = false;
+    const loadingExtras = new Set();
     const guestHistory = new Map();
     var guestHistoryGeneration = 0;
     var loadingGuestHistory = false;
@@ -298,6 +300,7 @@
             sort: state.sort === 'recommended' ? null : state.sort,
             q: state.search.trim(),
             locations: state.locationScope === 'local' ? null : state.locationScope,
+            older: state.includeOlder ? '1' : null,
         };
         Object.entries(filters).forEach(([key, value]) => {
             if (value) url.searchParams.set(key, String(value));
@@ -345,6 +348,7 @@
         state.category = 'all';
         state.sort = 'recommended';
         state.locationScope = 'local';
+        state.includeOlder = false;
         commitMinScore(DEFAULT_MIN_SCORE);
     }
 
@@ -778,12 +782,13 @@
         return fetchFeed();
     }
 
-    async function fetchFeed(filterStatus) {
+    async function fetchFeed(filterStatus, windowName) {
         const items = [];
 
         for (let page = 0; page < MAX_PAGES; page += 1) {
             const batch = await window.api.getOpportunityFeed({
                 filter_status: filterStatus,
+                window: windowName,
                 limit: PAGE_SIZE,
                 offset: items.length,
             });
@@ -799,11 +804,14 @@
 
     function availableListings() {
         if (state.statusFilter === 'all') {
-            if (!state.extraJobs || state.locationScope === 'local') return state.listings;
-            return dedupeListings([...state.listings, ...state.extraJobs]);
+            const local = state.locationScope === 'local';
+            const extras = local ? [] : state.extraJobs || [];
+            const older = state.includeOlder ? (state.olderJobs || []).filter(job => !local || job.filter_status === 'pass') : [];
+            if (!extras.length && !older.length) return state.listings;
+            return dedupeListings([...state.listings, ...extras, ...older]);
         }
         if (isAuthenticated()) return state.listings;
-        return dedupeListings([...state.listings, ...(state.extraJobs || []), ...guestHistory.values()]);
+        return dedupeListings([...state.listings, ...(state.extraJobs || []), ...(state.olderJobs || []), ...guestHistory.values()]);
     }
 
     function resetGuestHistory() {
@@ -849,27 +857,41 @@
         renderListings();
     }
 
-    async function loadExtraJobs() {
-        if (loadingLocations || state.extraJobs !== null || state.locationScope === 'local') return;
-        const generation = ++locationLoadGeneration;
-        loadingLocations = true;
+    function needsExtraJobs(field) {
+        return state.statusFilter === 'all' && (field === 'olderJobs' ? state.includeOlder : state.locationScope !== 'local');
+    }
+
+    function loadingMoreJobs() {
+        return Array.from(loadingExtras).some(needsExtraJobs);
+    }
+
+    async function loadExtraJobs(field, filterStatus, windowName) {
+        if (!needsExtraJobs(field) || loadingExtras.has(field) || state[field] !== null) return;
+        const generation = locationLoadGeneration;
+        loadingExtras.add(field);
         syncFilterControls();
         try {
-            const extras = await fetchFeed('exception');
+            const extras = await fetchFeed(filterStatus, windowName);
             if (generation !== locationLoadGeneration) return;
-            state.extraJobs = extras;
+            state[field] = extras;
         } catch (error) {
             if (generation !== locationLoadGeneration) return;
-            if (state.locationScope !== 'local' && state.statusFilter === 'all') {
-                showError('Some jobs could not load. Refresh to try again.');
+            if (needsExtraJobs(field)) {
+                showError(field === 'olderJobs' ? 'Older posts could not load. Refresh to try again.' :
+                    'Some jobs could not load. Refresh to try again.');
             }
         } finally {
             if (generation === locationLoadGeneration) {
-                loadingLocations = false;
+                loadingExtras.delete(field);
                 syncFilterControls();
                 renderListings();
             }
         }
+    }
+
+    function loadAdditionalResults() {
+        loadExtraJobs('extraJobs', 'exception');
+        loadExtraJobs('olderJobs', 'eligible', 'updated');
     }
 
     function sortListings(listings) {
@@ -1250,7 +1272,7 @@
 
     function browsingIsFiltered() {
         return state.category !== 'all' || Boolean(state.search.trim()) ||
-            (state.statusFilter === 'all' && (state.minScore > 0 || state.locationScope === 'remote'));
+            (state.statusFilter === 'all' && (state.minScore > 0 || state.locationScope === 'remote' || state.includeOlder));
     }
 
     function getEmptyStateCopy() {
@@ -1261,7 +1283,7 @@
         if (status !== 'all' && guestHistoryIncomplete) {
             return { title: 'Some tracked jobs could not load.', body: 'Refresh to try again.' };
         }
-        if (status === 'all' && state.locationScope !== 'local' && loadingLocations) {
+        if (loadingMoreJobs()) {
             return { title: 'Loading more jobs…', body: '' };
         }
         if (browsingIsFiltered()) {
@@ -1363,15 +1385,19 @@
         const caption = count === total ? fmtInteger(count) : fmtInteger(count) + ' of ' + fmtInteger(total);
         const score = status === 'all' && state.minScore ? ` · Score ${state.minScore}+` : '';
         const locations = status !== 'all' || state.locationScope === 'local' ? '' :
-            loadingLocations ? ' · Loading more jobs…' : state.locationScope === 'remote' ? ' · Remote only' :
+            state.locationScope === 'remote' ? ' · Remote only' :
             state.extraJobs?.length === 0 ? ' · No additional matches today' : ' · All locations';
+        const older = status !== 'all' || !state.includeOlder || !state.olderJobs ? '' :
+            state.olderJobs?.some(job => state.locationScope === 'local' ? job.filter_status === 'pass' :
+                state.locationScope !== 'remote' || job.is_remote === true) ? ' · Includes older posts' : ' · No older updates';
         if (els.resultsCaption) {
             els.resultsCaption.textContent = loadingGuestHistory ? 'Loading tracked jobs…' :
-                caption + ' ' + (count === 1 && label === 'jobs' ? 'job' : label) + score + locations;
+                caption + ' ' + (count === 1 && label === 'jobs' ? 'job' : label) + score +
+                (loadingMoreJobs() ? ' · Loading more jobs…' : locations + older);
         }
         if ($id('m-results-caption')) {
-            $id('m-results-caption').textContent = loadingGuestHistory || (status === 'all' && state.locationScope !== 'local' && loadingLocations)
-                ? 'Loading…' : caption + ' ' + label;
+            $id('m-results-caption').textContent = loadingGuestHistory || loadingMoreJobs()
+                ? 'Loading…' : older && !state.olderJobs.length ? 'No older posts' : caption + ' ' + label;
         }
     }
 
@@ -1440,9 +1466,10 @@
             state.listings = listings;
             if (state.statusFilter === 'all') {
                 state.extraJobs = null;
+                state.olderJobs = null;
                 locationLoadGeneration++;
-                loadingLocations = false;
-                if (state.locationScope !== 'local') loadExtraJobs();
+                loadingExtras.clear();
+                loadAdditionalResults();
             }
             if (state.statusFilter !== 'all' && !isAuthenticated()) loadGuestHistory();
             renderListings();
@@ -1475,6 +1502,7 @@
         state.statusFilter = status;
         if (guestHistoryIncomplete) clearError();
         if (!isAuthenticated()) loadGuestHistory();
+        if (!isAuthenticated() && status === 'all') loadAdditionalResults();
         syncFilterControls();
         renderListings();
         if (isAuthenticated()) {
@@ -1504,7 +1532,13 @@
         document.querySelectorAll('.location-select').forEach(select => {
             select.value = state.locationScope;
             select.disabled = state.statusFilter !== 'all';
-            select.setAttribute('aria-busy', String(loadingLocations));
+            select.setAttribute('aria-busy', String(loadingExtras.has('extraJobs')));
+        });
+        document.querySelectorAll('.listing-updates').forEach(button => {
+            button.disabled = state.statusFilter !== 'all';
+            button.setAttribute('aria-pressed', String(state.includeOlder));
+            button.setAttribute('aria-busy', String(loadingExtras.has('olderJobs')));
+            button.classList.toggle('is-active', state.includeOlder);
         });
         if (els.minScoreInput) els.minScoreInput.disabled = state.statusFilter !== 'all';
         const mobileScore = $id('m-min-score');
@@ -1561,6 +1595,15 @@
             });
             views.insertBefore(pill, score);
         });
+        const older = document.createElement('button');
+        older.type = 'button';
+        older.className = 'm-filter-pill listing-updates';
+        older.textContent = 'Older';
+        const suffix = document.createElement('span');
+        suffix.textContent = ' posts';
+        older.appendChild(suffix);
+        older.setAttribute('aria-label', 'Include older posts updated by employers in the last 21 days');
+        views.appendChild(older);
     }
 
     function updateMobileCounts() {
@@ -1601,7 +1644,15 @@
             select.addEventListener('change', () => {
                 state.locationScope = select.value;
                 clearError();
-                if (state.locationScope !== 'local') loadExtraJobs();
+                loadAdditionalResults();
+                applyBrowseFilters();
+            });
+        });
+        document.querySelectorAll('.listing-updates').forEach(button => {
+            button.addEventListener('click', () => {
+                state.includeOlder = !state.includeOlder;
+                clearError();
+                loadAdditionalResults();
                 applyBrowseFilters();
             });
         });
@@ -2253,6 +2304,7 @@
         state.search = (params.get('q') || '').slice(0, 100);
         state.sort = SORTS.includes(params.get('sort')) ? params.get('sort') : 'recommended';
         state.locationScope = LOCATIONS.includes(params.get('locations')) ? params.get('locations') : 'local';
+        state.includeOlder = params.get('older') === '1';
         setScoreControlValue(state.minScore);
         updateFiltersInUrl();
         bindEvents();
