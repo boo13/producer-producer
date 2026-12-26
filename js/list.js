@@ -10,8 +10,9 @@
     const LOCATIONS = ['local', 'remote', 'extended'];
     const STATUS_FILTERS = [
         { key: 'all', label: 'All Jobs' },
-        { key: 'saved', label: 'Saved' },
-        { key: 'applied', label: 'Applied' },
+        { key: 'saved', label: 'Saved', store: 'savedIds', status: 'todo' },
+        { key: 'applied', label: 'Applied', store: 'appliedIds', status: 'applied' },
+        { key: 'passed', label: 'Passed', store: 'passedIds', status: 'ignored' },
     ];
 
     const CATEGORY_LABELS = {
@@ -34,6 +35,8 @@
         olderJobs: null,
         statusFilter: 'all',
         listings: [],
+        sharedId: null,
+        sharedJob: null,
         pendingAuthEmail: null,
         pendingAuthContext: null,
         userConfig: null,
@@ -43,7 +46,11 @@
         isMobile: window.matchMedia('(max-width: 767px)').matches,
     };
 
-    const statusKeys = ['savedIds', 'passedIds', 'appliedIds'];
+    const statusKeys = STATUS_FILTERS.map(filter => filter.store).filter(Boolean);
+    function currentStatusFilter() {
+        return STATUS_FILTERS.find(filter => filter.key === state.statusFilter);
+    }
+
     var activeAccount;
     var statusWrites = new Map();
     var statusRevision = 0;
@@ -54,8 +61,12 @@
     const postingNotesCache = new WeakMap();
     const categoryCache = new WeakMap();
     var listingLoadGeneration = 0;
+    var loadingListings = true;
+    var listingLoadFailed = false;
+    var showingListingError = false;
     var locationLoadGeneration = 0;
     const loadingExtras = new Set();
+    const failedExtras = new Set();
     const guestHistory = new Map();
     var guestHistoryGeneration = 0;
     var loadingGuestHistory = false;
@@ -190,7 +201,7 @@
         if (status === 'todo') return 'Saved';
         if (status === 'applied') return 'Applied';
         if (status === 'ignored') return 'Passed';
-        return 'Updated';
+        return 'Removed from list';
     }
 
     function hideUndoToast() {
@@ -299,6 +310,7 @@
     function updateFiltersInUrl() {
         const url = new URL(window.location.href);
         const filters = {
+            job: state.sharedId,
             min_score: state.minScore || null,
             category: state.category === 'all' ? null : state.category,
             sort: state.sort === 'recommended' ? null : state.sort,
@@ -334,8 +346,16 @@
         return score;
     }
 
+    function leaveSharedJob() {
+        if (!state.sharedId) return;
+        state.sharedId = state.sharedJob = null;
+        updateFiltersInUrl();
+        if (!loadingListings && !listingLoadFailed) loadAdditionalResults();
+    }
+
     function applyBrowseFilters() {
         clearTimeout(searchTimer);
+        leaveSharedJob();
         updateFiltersInUrl();
         syncFilterControls();
         renderListings();
@@ -532,14 +552,33 @@
         return `Added ${age} days ago`;
     }
 
+    function locationChoices(raw) {
+        const places = raw.split(/;|(?<!,)\s+or\s+(?=[a-z])/i).map(item => item.trim()).filter(Boolean);
+        if (places.length < 2) return [];
+        return places.map(place => place
+            .replace(/,\s*United States(?: of America)?$/i, '')
+            .replace(/,\s*District of Columbia$/i, ', DC')
+            .replace(/,\s*New York$/i, ', NY')
+            .replace(/,\s*California$/i, ', CA')
+            .replace(/^Washington\s+D\.?C\.?$/i, 'Washington, DC')
+            .replace(/^New York$/i, 'New York, NY')
+            .replace(/^Remote\s*[-–]\s*USA?$/i, 'Remote (US)'));
+    }
+
     function getLocation(opp) {
-        const city = String(opp.city || '').trim();
+        const city = String(opp.city || '').trim().replace(/^US\s*-\s*/i, '');
         let region = String(opp.state || '').trim();
         if (/^new york$/i.test(region)) region = 'NY';
         if (region.toLowerCase() === city.toLowerCase()) region = '';
         const raw = String(opp.location_raw || '').trim();
-        if (raw.includes(';')) return raw.split(';').map(item => item.trim()).filter(Boolean).join(' · ');
-        let place = [city, region].filter(Boolean).join(', ') || raw;
+        const choices = locationChoices(raw);
+        let place = choices.join(' · ') || [city, region].filter(Boolean).join(', ') || raw;
+        if (opp.is_remote && opp.country === 'US' && /^remote(?:,\s*United States)?$/i.test(place)) {
+            return 'Remote (US)';
+        }
+        if (opp.is_remote && !city && region && /^[A-Za-z ]+\s*-\s*Remote\b/i.test(raw)) {
+            return raw.replace(/,\s*United States(?: of America)?$/i, '').replace(/\s*-\s*/, ' · ');
+        }
         const work = opp.is_remote ? 'Remote' : /\bhybrid\b/i.test(raw) ? 'Hybrid' : '';
         if (work && !place.toLowerCase().includes(work.toLowerCase())) {
             place = [place, work].filter(Boolean).join(' · ');
@@ -770,24 +809,25 @@
         }
     }
 
-    function showError(message) {
-        if (els.errorBanner) {
-            els.errorBanner.textContent = message;
-            els.errorBanner.classList.remove('is-hidden');
-        }
-        var mErr = document.getElementById('m-error');
-        if (mErr) {
-            var diagnostics = window.api && window.api.getNetworkDiagnostics
-                ? window.api.getNetworkDiagnostics()
-                : null;
-            mErr.textContent = diagnostics && diagnostics.activeBaseUrl
-                ? message + ' (API: ' + diagnostics.activeBaseUrl + ')'
-                : message;
-            mErr.classList.remove('is-hidden');
-        }
+    function showError(message, retry) {
+        showingListingError = Boolean(retry);
+        [els.errorBanner, $id('m-error')].forEach(banner => {
+            if (!banner) return;
+            banner.textContent = message;
+            if (retry) {
+                const button = document.createElement('button');
+                button.className = 'listing-retry';
+                button.type = 'button';
+                button.textContent = 'Retry';
+                button.addEventListener('click', retry);
+                banner.appendChild(button);
+            }
+            banner.classList.remove('is-hidden');
+        });
     }
 
     function clearError() {
+        showingListingError = false;
         if (els.errorBanner) {
             els.errorBanner.textContent = '';
             els.errorBanner.classList.add('is-hidden');
@@ -796,6 +836,31 @@
         if (mErr) {
             mErr.textContent = '';
             mErr.classList.add('is-hidden');
+        }
+    }
+
+    function failedAdditionalResults() {
+        return Array.from(failedExtras).filter(needsExtraJobs);
+    }
+
+    function updateListingError() {
+        const failed = failedAdditionalResults();
+        if (listingLoadFailed) {
+            showError(state.sharedId ? 'Could not load this job.' : state.listings.length ?
+                'Could not refresh. Showing the last jobs loaded.' : 'Could not load jobs.', loadListings);
+        } else if (guestHistoryIncomplete) {
+            showError('Some tracked jobs could not load.', () => {
+                loadGuestHistory();
+                renderListings();
+            });
+        } else if (failed.length) {
+            showError(failed.length === 1 && failed[0] === 'olderJobs' ? 'Older posts could not load.' :
+                'Some jobs could not load.', () => {
+                loadAdditionalResults();
+                renderListings();
+            });
+        } else if (showingListingError) {
+            clearError();
         }
     }
 
@@ -827,9 +892,9 @@
             await Promise.all(statusWrites.values());
             if (account !== activeAccount || statusFilter !== state.statusFilter) return [];
             const revision = statusRevision;
-            var statusMap = { saved: 'todo', applied: 'applied' };
+            const filter = currentStatusFilter();
             var params = {
-                status_filter: statusMap[state.statusFilter],
+                status_filter: filter.status,
                 limit: PAGE_SIZE,
             };
             var results = [];
@@ -845,7 +910,7 @@
             var normalized = results.map(normalizeUserOpportunity).filter(Boolean);
 
             if (account === activeAccount && statusFilter === state.statusFilter && revision === statusRevision) {
-                state[statusFilter === 'saved' ? 'savedIds' : 'appliedIds'].clear();
+                state[filter.store].clear();
                 normalized.forEach(opp => setLocalStatus(opp.id, opp.user_status));
             }
 
@@ -899,7 +964,7 @@
         loadingGuestHistory = guestHistoryIncomplete = false;
         if (activeAccount !== null || state.statusFilter === 'all') return;
         const local = new Set(availableListings().map(opp => opp.id));
-        const tracked = state.statusFilter === 'saved' ? state.savedIds : state.appliedIds;
+        const tracked = state[currentStatusFilter().store];
         const missing = [...tracked].filter(id => !local.has(id));
         if (!missing.length) return;
         loadingGuestHistory = true;
@@ -926,12 +991,12 @@
         await Promise.all(Array.from({ length: Math.min(3, missing.length) }, fetchNext));
         if (generation !== guestHistoryGeneration || activeAccount !== null) return;
         loadingGuestHistory = false;
-        if (guestHistoryIncomplete) showError('Some tracked jobs could not load. Refresh to try again.');
         renderListings();
     }
 
     function needsExtraJobs(field) {
-        return state.statusFilter === 'all' && (field === 'olderJobs' ? state.includeOlder : state.locationScope !== 'local');
+        return !state.sharedId && state.statusFilter === 'all' &&
+            (field === 'olderJobs' ? state.includeOlder : state.locationScope !== 'local');
     }
 
     function loadingMoreJobs() {
@@ -941,6 +1006,7 @@
     async function loadExtraJobs(field, filterStatus, windowName) {
         if (!needsExtraJobs(field) || loadingExtras.has(field) || state[field] !== null) return;
         const generation = locationLoadGeneration;
+        failedExtras.delete(field);
         loadingExtras.add(field);
         syncFilterControls();
         try {
@@ -949,10 +1015,7 @@
             state[field] = extras;
         } catch (error) {
             if (generation !== locationLoadGeneration) return;
-            if (needsExtraJobs(field)) {
-                showError(field === 'olderJobs' ? 'Older posts could not load. Refresh to try again.' :
-                    'Some jobs could not load. Refresh to try again.');
-            }
+            failedExtras.add(field);
         } finally {
             if (generation === locationLoadGeneration) {
                 loadingExtras.delete(field);
@@ -963,6 +1026,7 @@
     }
 
     function loadAdditionalResults() {
+        if (loadingListings || listingLoadFailed) return;
         loadExtraJobs('extraJobs', 'exception');
         loadExtraJobs('olderJobs', 'eligible', 'updated');
     }
@@ -1037,25 +1101,67 @@
         return link;
     }
 
+    function jobLink(opp) {
+        const url = new URL('/', window.location.origin);
+        url.searchParams.set('job', opp.id);
+        const link = document.createElement('a');
+        link.className = 'pp-job-link';
+        link.href = url.href;
+        link.textContent = 'Job link';
+        if (navigator.clipboard?.writeText) {
+            link.textContent = 'Copy job link';
+            link.setAttribute('role', 'button');
+            link.addEventListener('keydown', event => {
+                if (event.key === ' ' && link.hasAttribute('role')) {
+                    event.preventDefault();
+                    link.click();
+                }
+            });
+            link.addEventListener('click', async event => {
+                if (!link.hasAttribute('role')) return;
+                event.preventDefault();
+                try {
+                    await navigator.clipboard.writeText(url.href);
+                    link.textContent = 'Copied ✓';
+                    setTimeout(() => { link.textContent = 'Copy job link'; }, 3000);
+                } catch {
+                    link.removeAttribute('role');
+                    link.textContent = 'Open job link';
+                }
+            });
+        }
+        return link;
+    }
+
     function buildFeedActions(opp) {
         const div = document.createElement('div');
         div.className = 'pp-actions';
         const current = statusFromSnapshot(statusSnapshot(opp.id));
         const actions = opp.is_active === false
-            ? [['ignored', 'pass', 'Remove from list']]
-            : [['todo', 'save', 'Save'], ['applied', 'apply', 'Applied'], ['ignored', 'pass', 'Pass']];
-        actions.forEach(([status, key, label]) => {
+            ? [[null, 'pass', 'Remove from list']]
+            : [['todo', 'save', 'Save', 'Unsave'], ['applied', 'apply', 'Applied', 'Unmark applied'],
+                ['ignored', 'pass', 'Pass', 'Restore']];
+        actions.forEach(([status, key, label, selectedLabel]) => {
             const button = document.createElement('button');
             button.className = 'pp-action-btn pp-action-' + key;
-            button.classList.toggle('is-active', current === status);
-            button.setAttribute('aria-pressed', String(current === status));
+            if (status) {
+                button.dataset.statusAction = status;
+                button.dataset.label = label;
+                button.dataset.selectedLabel = selectedLabel;
+                updateStatusButton(button, current);
+            } else {
+                button.textContent = label;
+            }
             button.type = 'button';
-            button.textContent = label;
-            button.addEventListener('click', () => recordStatus(opp, status, button));
+            button.addEventListener('click', () => {
+                const active = statusFromSnapshot(statusSnapshot(opp.id)) === status;
+                recordStatus(opp, active ? null : status, button);
+            });
             div.appendChild(button);
         });
         const link = originalLink(opp, false);
         if (link) div.appendChild(link);
+        if (opp.is_active !== false && ['pass', 'exception'].includes(opp.filter_status)) div.appendChild(jobLink(opp));
         return div;
     }
 
@@ -1109,17 +1215,19 @@
         control?.focus({ preventScroll: true });
     }
 
+    function updateStatusButton(button, status) {
+        const selected = button.dataset.statusAction === status;
+        button.classList.toggle('is-active', selected);
+        button.setAttribute('aria-pressed', String(selected));
+        button.textContent = selected ? button.dataset.selectedLabel : button.dataset.label;
+    }
+
     function updateCardState(card, status) {
         const label = card.querySelector('.pp-card-status');
         if (!label || card.classList.contains('is-closed')) return;
-        label.textContent = status === 'todo' || status === 'applied' ? statusLabel(status) : '';
+        label.textContent = status ? statusLabel(status) : '';
         label.hidden = !label.textContent;
-        const activeClass = status === 'todo' ? 'pp-action-save' : status === 'applied' ? 'pp-action-apply' : '';
-        card.querySelectorAll('.pp-action-btn').forEach(button => {
-            const selected = Boolean(activeClass) && button.classList.contains(activeClass);
-            button.classList.toggle('is-active', selected);
-            button.setAttribute('aria-pressed', String(selected));
-        });
+        card.querySelectorAll('[data-status-action]').forEach(button => updateStatusButton(button, status));
     }
 
     function createListingCard(opp, mode) {
@@ -1231,8 +1339,9 @@
         toggle.addEventListener('click', toggleDetails);
         card.appendChild(body);
         wrap.appendChild(card);
+        if (state.sharedId === opp.id) toggleDetails();
 
-        if (mode === 'swipe' && opp.is_active !== false) {
+        if (mode === 'swipe' && opp.is_active !== false && state.statusFilter === 'all' && !state.sharedId) {
             var saveStamp = document.createElement('div');
             saveStamp.className = 'pp-stamp for-save';
             saveStamp.textContent = 'SAVE';
@@ -1312,7 +1421,7 @@
                 openOverlay(opp, readBtn);
             });
             body.appendChild(readBtn);
-            if (opp.is_active !== false) body.appendChild(buildSwipeRow());
+            if (opp.is_active !== false && state.statusFilter === 'all' && !state.sharedId) body.appendChild(buildSwipeRow());
         }
     }
 
@@ -1364,16 +1473,17 @@
         return missing.length === 1 && contains(body, missing[0]) ? 1 : 0;
     }
 
-    function getFilteredListings() {
+    function getFilteredListings(ignoreScore = false) {
+        if (state.sharedId) return state.sharedJob ? [state.sharedJob] : [];
         const query = searchText(state.search);
         const terms = [...new Set(query.split(' ').filter(Boolean))];
         const ranks = new Map();
+        const tracked = state[currentStatusFilter().store];
         const matches = availableListings().filter(function(opp) {
             if (state.statusFilter === 'all' && (state.passedIds.has(opp.id) || opp.is_active === false)) return false;
             if (state.statusFilter === 'all' && state.locationScope === 'remote' && opp.is_remote !== true) return false;
-            if (state.statusFilter === 'saved' && !state.savedIds.has(opp.id)) return false;
-            if (state.statusFilter === 'applied' && !state.appliedIds.has(opp.id)) return false;
-            if (state.statusFilter === 'all' && state.minScore && Math.round(opp.score ?? -1) < state.minScore) return false;
+            if (tracked && !tracked.has(opp.id)) return false;
+            if (!ignoreScore && state.statusFilter === 'all' && state.minScore && Math.round(opp.score ?? -1) < state.minScore) return false;
             if (!matchesCategory(opp, state.category)) return false;
             const rank = searchRank(opp, query, terms);
             if (rank) ranks.set(opp, rank);
@@ -1394,12 +1504,23 @@
         var status = state.statusFilter;
         var authed = isAuthenticated();
 
-        if (status !== 'all' && loadingGuestHistory) return { title: 'Loading tracked jobs…', body: '' };
-        if (status !== 'all' && guestHistoryIncomplete) {
-            return { title: 'Some tracked jobs could not load.', body: 'Refresh to try again.' };
-        }
+        if (loadingListings) return { title: 'Loading jobs…', body: '' };
+        if (loadingGuestHistory) return { title: 'Loading tracked jobs…', body: '' };
         if (loadingMoreJobs()) {
             return { title: 'Loading more jobs…', body: '' };
+        }
+        if (listingLoadFailed || guestHistoryIncomplete || failedAdditionalResults().length) {
+            return { title: 'Results could not load.', body: 'Select Retry to load the missing jobs.' };
+        }
+        if (state.sharedId) {
+            return { title: 'This job is no longer available.', body: 'Browse all jobs to see current openings.' };
+        }
+        if (status === 'all' && state.minScore > 0) {
+            const possible = getFilteredListings(true).length;
+            if (possible) {
+                const count = fmtInteger(possible) + (possible === 1 ? ' job' : ' jobs');
+                return { title: 'No jobs reach this score.', body: 'Show all scores to see ' + count + ' matching your other filters.' };
+            }
         }
         if (browsingIsFiltered()) {
             return { title: 'No jobs match these filters.', body: 'Try another search or reset the filters.' };
@@ -1414,6 +1535,10 @@
             return authed
                 ? { title: 'No applied jobs yet.', body: 'Jobs marked Applied will collect here.' }
                 : { title: 'No applications on this device.', body: 'Mark jobs as applied to track them here.' };
+        }
+
+        if (status === 'passed') {
+            return { title: 'No passed jobs yet.', body: 'Jobs you pass on appear here. Select Restore to see them again.' };
         }
 
         return {
@@ -1434,7 +1559,21 @@
         if (feed) feed.innerHTML = '';
     }
 
+    function addBrowseAllButton(container) {
+        if (!state.sharedId) return;
+        const button = document.createElement('button');
+        button.className = 'pp-browse-all';
+        button.type = 'button';
+        button.textContent = '← Browse all jobs';
+        button.addEventListener('click', () => {
+            resetBrowseFilters();
+            focusListing();
+        });
+        container.appendChild(button);
+    }
+
     function renderListings() {
+        updateListingError();
         var filtered = getFilteredListings();
         updateResultsCaption(filtered.length);
         if (!state.isMobile) renderVisibleCounts(filtered);
@@ -1444,6 +1583,7 @@
             var feed = document.getElementById('m-feed');
             if (!feed) return;
             feed.innerHTML = '';
+            addBrowseAllButton(feed);
 
             if (!filtered.length) {
                 var emptyCopy = getEmptyStateCopy();
@@ -1473,6 +1613,7 @@
         clearMobileFeed();
         if (els.skeletonList) els.skeletonList.classList.add('is-hidden');
         clearListingList();
+        addBrowseAllButton(els.companyList);
 
         if (!filtered.length) {
             var copy = getEmptyStateCopy();
@@ -1494,10 +1635,12 @@
     function updateResultsCaption(count) {
         const status = state.statusFilter;
         const label = status === 'all' ? 'jobs' : status;
-        const total = status === 'all'
-            ? availableListings().filter(opp => !state.passedIds.has(opp.id) && opp.is_active !== false).length
-            : state[status === 'saved' ? 'savedIds' : 'appliedIds'].size;
+        const total = state.sharedId ? count : status === 'all'
+            ? availableListings().filter(opp => !state.passedIds.has(opp.id) && opp.is_active !== false &&
+                (state.locationScope !== 'remote' || opp.is_remote === true)).length
+            : state[currentStatusFilter().store].size;
         const caption = count === total ? fmtInteger(count) : fmtInteger(count) + ' of ' + fmtInteger(total);
+        const countText = caption + ' ' + (total === 1 && label === 'jobs' ? 'job' : label);
         const score = status === 'all' && state.minScore ? ` · Score ${state.minScore}+` : '';
         const locations = status !== 'all' || state.locationScope === 'local' ? '' :
             state.locationScope === 'remote' ? ' · Remote only' :
@@ -1506,13 +1649,13 @@
             state.olderJobs?.some(job => state.locationScope === 'local' ? job.filter_status === 'pass' :
                 state.locationScope !== 'remote' || job.is_remote === true) ? ' · Includes older posts' : ' · No older updates';
         if (els.resultsCaption) {
-            els.resultsCaption.textContent = loadingGuestHistory ? 'Loading tracked jobs…' :
-                caption + ' ' + (count === 1 && label === 'jobs' ? 'job' : label) + score +
+            els.resultsCaption.textContent = loadingListings ? 'Loading jobs…' : loadingGuestHistory ? 'Loading tracked jobs…' :
+                countText + score +
                 (loadingMoreJobs() ? ' · Loading more jobs…' : locations + older);
         }
         if ($id('m-results-caption')) {
-            $id('m-results-caption').textContent = loadingGuestHistory || loadingMoreJobs()
-                ? 'Loading…' : older && !state.olderJobs.length ? 'No older posts' : caption + ' ' + label;
+            $id('m-results-caption').textContent = loadingListings || loadingGuestHistory || loadingMoreJobs()
+                ? 'Loading…' : countText;
         }
     }
 
@@ -1564,30 +1707,61 @@
         }
     }
 
+    async function findSharedJob(id, listings) {
+        const visible = listings.find(job => job.id === id && job.is_active !== false);
+        if (visible) return visible;
+        try {
+            const job = await window.api.getOpportunity(id);
+            if (job?.id === id && job.is_active === true && ['pass', 'exception'].includes(job.filter_status)) {
+                return job;
+            }
+        } catch (error) {
+            if (error.status !== 404) throw error;
+        }
+        return null;
+    }
+
     async function loadListings() {
         if (!window.api || typeof window.api.getOpportunityFeed !== 'function') {
+            loadingListings = false;
             showError('API client unavailable. Unable to load listings.');
             return;
         }
 
         var generation = ++listingLoadGeneration;
         resetGuestHistory();
+        loadingListings = true;
+        listingLoadFailed = false;
         setLoading(true);
         clearError();
+        if (!state.listings.length) renderListings();
 
         try {
             const listings = await fetchAllListings();
             if (generation !== listingLoadGeneration) return;
             state.listings = listings;
+            const sharedId = state.sharedId;
+            if (sharedId) {
+                const job = await findSharedJob(sharedId, listings);
+                if (generation !== listingLoadGeneration) return;
+                if (sharedId === state.sharedId) state.sharedJob = job;
+            }
+            loadingListings = false;
             if (state.statusFilter === 'all') {
                 state.extraJobs = null;
                 state.olderJobs = null;
                 locationLoadGeneration++;
                 loadingExtras.clear();
+                failedExtras.clear();
                 loadAdditionalResults();
             }
             if (state.statusFilter !== 'all' && !isAuthenticated()) loadGuestHistory();
             renderListings();
+            if (state.sharedJob) {
+                const view = state.isMobile ? $id('m-feed') : els.companyList;
+                view?.querySelector('.pp-card-toggle')?.focus({ preventScroll: true });
+                if (!state.isMobile) view?.querySelector('.pp-browse-all')?.scrollIntoView({ block: 'start' });
+            }
             if (state.statusFilter === 'all') renderFeaturedCompanies();
             if (els.lastUpdated) {
                 els.lastUpdated.textContent = `Checked ${fmtDateTime(new Date())}`;
@@ -1595,8 +1769,9 @@
         } catch (error) {
             if (generation !== listingLoadGeneration) return;
             console.error('Failed to load listings:', error);
+            loadingListings = false;
+            listingLoadFailed = true;
             renderListings();
-            showError(state.listings.length ? 'Could not refresh. Showing the last jobs loaded.' : 'Could not load jobs. Please try again.');
         } finally {
             if (generation === listingLoadGeneration) {
                 setLoading(false);
@@ -1612,17 +1787,26 @@
     }
 
     function setStatusFilter(status) {
-        if (!STATUS_FILTERS.some(function(item) { return item.key === status; }) || status === state.statusFilter) return;
+        if (!STATUS_FILTERS.some(function(item) { return item.key === status; })) return;
+        if (state.sharedId) {
+            leaveSharedJob();
+            if (status === state.statusFilter) {
+                renderListings();
+                return;
+            }
+        }
+        if (status === state.statusFilter) return;
         if (isAuthenticated()) state.listings = [];
         state.statusFilter = status;
-        if (guestHistoryIncomplete) clearError();
-        if (!isAuthenticated()) loadGuestHistory();
-        if (!isAuthenticated() && status === 'all') loadAdditionalResults();
         syncFilterControls();
-        renderListings();
         if (isAuthenticated()) {
             loadListings();
+        } else {
+            loadGuestHistory();
+            if (status === 'all') loadAdditionalResults();
+            renderListings();
         }
+        if (state.isMobile) $id('m-feed')?.scrollTo(0, 0);
     }
 
     function syncFilterControls() {
@@ -1705,6 +1889,13 @@
             pill.setAttribute('data-status', filter.key);
             pill.setAttribute('data-mobile-status', 'true');
             pill.textContent = filter.label;
+            if (filter.key === 'all') {
+                pill.textContent = 'All';
+                const jobs = document.createElement('span');
+                jobs.textContent = ' Jobs';
+                pill.appendChild(jobs);
+                pill.setAttribute('aria-label', filter.label);
+            }
             pill.addEventListener('click', function() {
                 setStatusFilter(filter.key);
             });
@@ -1758,7 +1949,6 @@
         document.querySelectorAll('.location-select').forEach(select => {
             select.addEventListener('change', () => {
                 state.locationScope = select.value;
-                clearError();
                 loadAdditionalResults();
                 applyBrowseFilters();
             });
@@ -1766,7 +1956,6 @@
         document.querySelectorAll('.listing-updates').forEach(button => {
             button.addEventListener('click', () => {
                 state.includeOlder = !state.includeOlder;
-                clearError();
                 loadAdditionalResults();
                 applyBrowseFilters();
             });
@@ -2338,14 +2527,16 @@
             const applied = document.createElement('button');
             applied.className = 'm-overlay-applied';
             applied.type = 'button';
-            applied.textContent = state.appliedIds.has(opp.id) ? 'Applied ✓' : 'Mark as applied';
-            applied.setAttribute('aria-pressed', String(state.appliedIds.has(opp.id)));
+            applied.dataset.statusAction = 'applied';
+            applied.dataset.label = 'Mark as applied';
+            applied.dataset.selectedLabel = 'Applied ✓ · Undo';
+            updateStatusButton(applied, statusFromSnapshot(statusSnapshot(opp.id)));
             applied.addEventListener('click', function() {
-                recordStatus(opp, 'applied', applied);
-                applied.textContent = 'Applied ✓';
-                applied.setAttribute('aria-pressed', 'true');
+                const status = state.appliedIds.has(opp.id) ? null : 'applied';
+                recordStatus(opp, status, applied);
+                updateStatusButton(applied, status);
                 const card = overlayOpener?.closest('.pp-card');
-                if (card) updateCardState(card, 'applied');
+                if (card) updateCardState(card, status);
             });
             body.appendChild(applied);
         }
@@ -2421,6 +2612,16 @@
         state.sort = SORTS.includes(params.get('sort')) ? params.get('sort') : 'recommended';
         state.locationScope = LOCATIONS.includes(params.get('locations')) ? params.get('locations') : 'local';
         state.includeOlder = params.get('older') === '1';
+        const id = params.get('job');
+        if (/^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id))) {
+            state.sharedId = Number(id);
+            state.minScore = DEFAULT_MIN_SCORE;
+            state.category = 'all';
+            state.search = '';
+            state.sort = 'recommended';
+            state.locationScope = 'local';
+            state.includeOlder = false;
+        }
         setScoreControlValue(state.minScore);
         updateFiltersInUrl();
         bindEvents();

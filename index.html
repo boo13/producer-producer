@@ -27,7 +27,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=JetBrains+Mono:wght@400;500;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/list.css?v=20261226-6">
+    <link rel="stylesheet" href="css/list.css?v=20261226-7">
 </head>
 
 <body>
@@ -76,7 +76,7 @@
         </div>
     </div>
 
-    <div class="error-banner is-hidden" id="error-banner"></div>
+    <div class="error-banner is-hidden" id="error-banner" role="alert"></div>
 
     <main class="listings-page">
 
@@ -190,6 +190,7 @@
                             <button type="button" class="chip is-active" data-status="all">All Jobs</button>
                             <button type="button" class="chip" data-status="saved">Saved</button>
                             <button type="button" class="chip" data-status="applied">Applied</button>
+                            <button type="button" class="chip" data-status="passed">Passed</button>
                         </div>
                     </div>
                 </form>
@@ -241,7 +242,7 @@
 
     <script src="js/api.js?v=20261226-5"></script>
     <script src="js/auth.js?v=20260408"></script>
-    <script src="js/list.js?v=20261226-6"></script>
+    <script src="js/list.js?v=20261226-7"></script>
     <script>
         (function () {
             document.addEventListener('keydown', function (e) {
