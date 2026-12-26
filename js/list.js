@@ -643,6 +643,8 @@
         ['san francisco', /\b(?:sf|san francisco(?: ca| california)?)\b/],
         ['culver city', /\bculver city(?: ca| california| la)?\b/],
         ['los angeles', /\b(?:los angeles(?: ca| california)?|la)\b/],
+        ['chicago', /\bchicago(?: il| illinois)?\b/],
+        ['stamford', /\bstamford(?: ct| connecticut)?\b/],
     ];
 
     function cityKey(place) {
@@ -690,7 +692,15 @@
             if (other.length) return { place: 'Also ' + other.join(' · '), fullPlace: place };
         }
         const city = place.replace(/ · Hybrid$/, '');
-        if (!choices.length && cityKey(city) !== home) return { place };
+        if (!choices.length && cityKey(city) !== home) {
+            // A commute option can be absent from the board's primary address.
+            // If it is the chosen city, label the other office just as we do
+            // for a listing with multiple addresses.
+            if (additionalMarkets(opp, new Set([cityKey(city)]), true).has(home)) {
+                return { place: 'Also ' + place, fullPlace: place };
+            }
+            return { place };
+        }
         return { familiar: true, place: city !== place ? 'Hybrid' : '', fullPlace: place };
     }
 
@@ -743,6 +753,7 @@
     }
 
     function onSiteRequirement(line) {
+        if (/\b(?:if|unless|depending on|subject to)\b/i.test(line)) return false;
         if (/\b(?:requires?|must have) on[- ]?site presence\b/i.test(line) &&
             !/\b(?:no|does not|may|optional|occasionally|flexible)\b/i.test(line)) return true;
         if (/\b(?:in[- ]office|in the office|on[- ]?site)\s+(?:five|5) days? (?:a|per|each) week\b/i.test(line)
@@ -779,9 +790,46 @@
         return known ? 'Office option' : office.city + ' hub available';
     }
 
+    function applicationDetails(lines, allLines) {
+        const materials = /\b(?:cover letters?|work samples?|demo reels?|writing samples?|portfolio of your work|links to (?:a |your )?portfolio)\b/i;
+        const requested = lines.filter(line => materials.test(line)
+            && /\b(?:submit|provide|include|attach|send|applicants?|applications?|please|your)\b/i.test(line));
+        const deadline = lines.find(line => /\b(?:application deadline|apply by)\b/i.test(line));
+        const required = lines.find(line =>
+            /\bapplications? without\b.{0,95}\b(?:portfolios?|work samples?|reels?|links?)\b.{0,40}\b(?:will not be considered|will not be reviewed)\b/i.test(line));
+        const fallback = lines.find(line => /\b(?:portfolio of (?:3d|your work)|(?:submit|provide) (?:a |your )?(?:resume|résumé|cv))\b/i.test(line));
+        // Prefer a mandatory submission rule over a description of a good portfolio.
+        const letter = required && requested.find(line => /\bcover letter\b/i.test(line));
+        const selected = [...new Set([deadline, required, letter, ...requested, fallback].filter(Boolean))]
+            .slice(0, deadline && required && letter ? 3 : 2);
+        const details = new Set();
+        for (const line of selected) {
+            details.add(line);
+            if (!/\bcover letter\b/i.test(line)) continue;
+            // Some employers put the actual questions or specialty names on
+            // the next lines. Stop at the first unrelated sentence or section.
+            const start = allLines.indexOf(line) + 1;
+            const prompt = /\bcover letter\b.{0,56}\b(?:prompt|questions?)\s*:\s*$/i.test(line);
+            const topics = /\bcover letter\s*:\s*$/i.test(line);
+            let length = line.length;
+            for (const next of allLines.slice(start, start + 3)) {
+                if (next.length > 220 || length + next.length > 415 ||
+                    /^(?:about|benefits|duties|overview|qualifications|requirements|responsibilities|salary|schedule)\b/i.test(next)) break;
+                const question = prompt && /^(?:how|what|why|when|which|explain|share|give|describe|tell us|drawing on)\b/i.test(next);
+                const instruction = /^(?:in your cover letter\b|for each\b|also,? (?:give|describe|include|explain|provide|share)\b|your cover letter should\b)/i.test(next);
+                const topic = topics && /^[A-Z][a-z]+(?: (?:and )?[A-Za-z]+)?(?: \([^)]{1,65}\))?$/.test(next);
+                if (!question && !instruction && !topic) break;
+                details.add(next);
+                length += next.length;
+            }
+        }
+        return Array.from(details);
+    }
+
     function postingNotes(opp) {
         if (postingNotesCache.has(opp)) return postingNotesCache.get(opp);
-        const lines = postingLines(opp).filter(line => line.length >= 15 && line.length <= 320);
+        const allLines = postingLines(opp);
+        const lines = allLines.filter(line => line.length >= 15 && line.length <= 320);
         const alternative = remoteOffice(opp, lines);
         const workplace = [];
         const addWork = (line, essential = false) => {
@@ -794,6 +842,7 @@
         };
         // A hidden city can still be an explicit requirement or a preferred office.
         addWork(lines.find(line => /\b(?:must|are required to) (?:also )?(?:live|reside|be based) (?:in|within|near)\b/i.test(line)), true);
+        addWork(lines.find(line => /\b(?:candidates?|applicants?) (?:should|must) be based on the (?:west|east) coast\b/i.test(line)), true);
         if (locationChoices(opp.location_raw || '').length) {
             addWork(lines.find(line => /\b(?:office|working out of|based (?:in|out of)|work in|location)\b/i.test(line)
                 && !/\b(?:salar(?:y|ies)|compensation|pay|benefits|market data|not limited to)\b/i.test(line)
@@ -850,12 +899,7 @@
         addWork(lines.find(line =>
             /\b(?:must|requires?|required|expected|willingness|may include|may be required)\b/i.test(line)
             && /\b(?:nights? and weekends?|weekend coverage|working weekends?|evening or weekend work|weekends? as needed|in-person meetings|travel to .{1,55}required)\b/i.test(line)));
-        const materials = /\b(?:cover letters?|work samples?|demo reels?|writing samples?|portfolio of your work|links to (?:a |your )?portfolio)\b/i;
-        const requested = lines.filter(line => materials.test(line)
-            && /\b(?:submit|provide|include|attach|send|applicants?|applications?|please|your)\b/i.test(line));
-        const deadline = lines.find(line => /\b(?:application deadline|apply by)\b/i.test(line));
-        const fallback = lines.find(line => /\b(?:portfolio of (?:3d|your work)|(?:submit|provide) (?:a |your )?(?:resume|résumé|cv))\b/i.test(line));
-        const apply = [...new Set([deadline, ...requested, fallback].filter(Boolean))].slice(0, 2);
+        const apply = applicationDetails(lines, allLines);
         const notes = { workplace, apply, lines, schedule, duration, hours, term, shift, onsite, mode, partTime, remoteDay, weekly, alternative };
         postingNotesCache.set(opp, notes);
         return notes;
@@ -868,6 +912,8 @@
         // is an uncertain attendance requirement and should stay verbatim.
         const policy = schedule.replace(/\bone of our .{1,130} locations\b/i, 'an office');
         if (/\b(?:no|not|may|can|could|optional|up to|at most|less than|depending|unless|either|or)\b/i.test(policy)) return '';
+        const localOnly = /^if you (?:are|live) within commuting distance of (?:our|the) [^,]{1,65} office,/i.test(policy);
+        if (!localOnly && /\b(?:if|when|subject to|depending on|provided that)\b/i.test(policy)) return '';
         const matches = [...schedule.matchAll(/\b([1-5]|one|two|three|four|five)\s+(days?|times?)\s+(?:a|each|per)\s+week\b/gi)];
         if (matches.length !== 1 || /\b(?:[1-5]|one|two|three|four|five)\s*(?:[-–]|to)\s*[1-5a-z]+\s+(?:days?|times?)\b/i.test(schedule)) return '';
         const count = matches[0][1].toLowerCase();
@@ -876,11 +922,14 @@
         const unit = /^time/i.test(matches[0][2]) ? 'visit' : 'day';
         const base = locationChoices(opp.location_raw || '').length ?
             schedule.match(/\bbased in ([a-z ]{2,30}) and include/i)?.[1] : '';
-        return days + minimum + ' ' + unit + (days === 1 ? '' : 's') + '/week in ' + (base ? base + ' ' : '') + 'office';
+        const where = localOnly ? ' if local' : ' in ' + (base ? base + ' ' : '') + 'office';
+        return days + minimum + ' ' + unit + (days === 1 ? '' : 's') + '/week' + where;
     }
 
     function workNote(opp, line) {
         if (workHeaders.has(line)) return workHeaders.get(line);
+        const coast = line.match(/^(Candidates should be based on the (?:West|East) Coast) [–—-] the time zone of almost our entire team\.$/i);
+        if (coast) return coast[1] + '.';
         const { alternative, shift, hours } = postingNotes(opp);
         if (alternative?.line === line) return remoteOfficeLabel(alternative) + '.';
         if (line === shift && /^(?:The standard work schedule for this opportunity is|The shift for this position will start out on)\b/i.test(line)) {
@@ -1864,6 +1913,23 @@
         return conditions.concat(shiftConditions(opp, title));
     }
 
+    function additionalMarkets(opp, cities, commuteOnly = false) {
+        const areas = new Map();
+        // An explicit commute or residency requirement can name additional
+        // markets. A client, event, salary region or news bureau cannot.
+        for (const line of postingNotes(opp).workplace) {
+            const commute = /\bmust be commutable\b/i.test(line);
+            if (!commute && (commuteOnly || !/\bmust (?:also )?(?:live|reside|be based)\b/i.test(line))) continue;
+            const area = searchText(line).replace(/\bd c\b/g, 'dc');
+            for (const [key, pattern] of cityNames) {
+                if (!pattern.test(area) || cities.has(key)) continue;
+                const name = key.replace(/\b\w/g, letter => letter.toUpperCase()).replace('Dc', 'DC');
+                areas.set(key, name + (commute ? ' option' : ' area'));
+            }
+        }
+        return areas;
+    }
+
     function searchFields(opp) {
         if (searchCache.has(opp)) return searchCache.get(opp);
         const title = searchText(opp.title);
@@ -1872,19 +1938,8 @@
         const place = getLocation(opp);
         const location = searchText([place, opp.location_raw, notes.alternative?.city].join(' '));
         const cities = new Set([...(place || '').split(' · '), notes.alternative?.city].map(cityKey));
-        const areas = new Map();
-        // An explicit commute or residency requirement can name additional
-        // markets. A client, event, salary region or news bureau cannot.
-        for (const line of notes.workplace) {
-            if (!/\b(?:must be commutable|must (?:also )?(?:live|reside|be based))\b/i.test(line)) continue;
-            const area = searchText(line).replace(/\bd c\b/g, 'dc');
-            for (const [key, pattern] of cityNames) {
-                if (!pattern.test(area) || cities.has(key)) continue;
-                cities.add(key);
-                const name = key.replace(/\b\w/g, letter => letter.toUpperCase()).replace('Dc', 'DC');
-                areas.set(key, name + (/commutable/i.test(line) ? ' option' : ' area'));
-            }
-        }
+        const areas = additionalMarkets(opp, cities);
+        for (const key of areas.keys()) cities.add(key);
         // The unqualified name can refer to DC or the state. Only use an
         // actual office, and keep "Washington Post" an employer query.
         if (cities.has('washington dc') || /^(?:WA|Washington)$/i.test(opp.state || '')
