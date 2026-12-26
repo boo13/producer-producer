@@ -877,7 +877,19 @@ async (page) => {
                 'Develop story ideas for the weekly show. This role is also eligible for various benefits.' },
         { ...base, id: 47, title: 'Creative Director', city: 'Los Gatos', state: 'CA',
             location_raw: 'Los Gatos, CA,US, US; Los Angeles, CA,US, US' },
-        { ...remoteUS, id: 48, title: 'Video Producer', state: 'OR', location_raw: 'Remote, OR,US, US' });
+        { ...remoteUS, id: 48, title: 'Video Producer', state: 'OR', location_raw: 'Remote, OR,US, US' },
+        { ...base, id: 49, title: 'Supervising Producer', is_remote: false, city: 'Los Angeles', state: 'CA',
+            description: 'WORK OPTION: In Office _________________\nAbility to travel up to 20% of the time.' },
+        { ...base, id: 50, title: 'Senior Editor',
+            description: 'This position is full-time and could include some nights, weekend and holiday work.' },
+        { ...base, id: 51, title: 'Producer', salary_raw: '$190,000 - $240,000', pay_scope: 'Includes commission',
+            description: 'Travel up to 20% is optional. Work option: In office or remote.' },
+        { ...remoteUS, id: 52, title: 'Game Director', country: 'Canada', city: 'Toronto',
+            location_raw: 'Toronto, Canada; Montreal, Canada', salary_raw: '$210,000 - $390,000',
+            pay_scope: 'Currency not stated',
+            description: 'This is a remote position based in Toronto or Montreal. Candidates must be willing to travel for work.' },
+        { ...base, id: 53, title: 'Supervising Producer', city: 'Los Angeles', state: 'CA',
+            description: 'This is a hybrid role based in Los Angeles, CA. The position may require more than four days per week in the office, as well as occasional weekend work.' });
     await page.goto('http://localhost:8080/');
     await card(43).waitFor();
     check(await card(43).locator('.pp-data-loc').textContent() === 'Remote (OR) · Los Angeles, CA' &&
@@ -888,8 +900,25 @@ async (page) => {
     check(await card(45).locator('.pp-data-loc').textContent() === 'Norwalk, CT' &&
         await card(45).locator('.pp-work-summary').textContent() === 'On-site', 'Office location or requirement missing');
     check(await card(47).locator('.pp-data-loc').textContent() === 'Also Los Gatos, CA', 'Repeated country or familiar office');
-    check(await search('remote LA') === '43' && await search('on-site') === '45' &&
-        await search('full-time') === '45,46' && await search('hybrid') === '46', 'Workplace and employment searches diverged');
+    check(await card(49).locator('.pp-work-summary').textContent() === 'On-site · Travel up to 20%' &&
+        !(await card(49).locator('.pp-data-loc').count()), 'Office and travel details were lost or the home city was repeated');
+    check((await card(51).locator('.pp-data-sal').textContent()).includes('Includes commission') &&
+        !(await card(51).locator('.pp-work-summary').count()), 'The pay qualification or optional work arrangement was misstated');
+    check(await card(52).locator('.pp-data-loc').textContent() === 'Remote · Toronto or Montreal' &&
+        (await card(52).locator('.pp-data-sal').textContent()).includes('Currency not stated'), 'Remote restrictions or currency missing');
+    await card(49).locator('.pp-card-toggle').click();
+    check((await card(49).locator('.pp-work').textContent()).includes('up to 20%') &&
+        !(await card(49).locator('.pp-work').textContent()).includes('___'), 'Travel requirement or office label was garbled');
+    await card(50).locator('.pp-card-toggle').click();
+    check((await card(50).locator('.pp-work').textContent()).includes('Nights, weekends and holidays possible.'),
+        'The possibility of weekend work was lost or presented as certain');
+    await card(53).locator('.pp-card-toggle').click();
+    const hybrid = await card(53).locator('.pp-work').textContent();
+    check(hybrid.includes('Hybrid') && hybrid.includes('more than four days') && !hybrid.includes('Los Angeles, CA'),
+        'The familiar city was repeated or the office schedule was lost');
+    check(await search('remote LA') === '43' && await search('on-site') === '45,49' &&
+        await search('full-time') === '45,46,50' && await search('remote Montreal') === '52' &&
+        await search('hybrid') === '46,53', 'Workplace and employment searches diverged');
     await card(46).locator('.pp-card-toggle').click();
     const duties = await card(46).locator('.pp-bullets').textContent();
     check(duties.includes('daily newsletter') && duties.includes('story ideas') && !/medical|benefits/i.test(duties),
