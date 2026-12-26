@@ -292,43 +292,36 @@ input {
 }
 
 .site-intro {
-    grid-column: 1 / 9;
-    padding: 3.25rem 0 2.5rem;
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(18rem, 0.62fr);
+    gap: 2rem;
+    align-items: center;
+    padding: 1.7rem 0;
     border-bottom: 1px solid var(--rule);
+}
+
+.site-intro > :not(.intro-summary) {
+    min-width: 0;
+    margin: 0;
 }
 
 .intro-brand {
     margin: 0;
     font-family: var(--font-serif);
-    font-size: 3rem;
+    font-size: clamp(2rem, 3.65vw, 2.8rem);
     font-weight: 400;
     color: var(--ink);
     line-height: 1.04;
     letter-spacing: 0;
 }
 
-.intro-rule {
-    display: block;
-    width: 2.7rem;
-    height: 2px;
-    background: var(--accent);
-    margin: 1rem 0 1.05rem;
-}
-
-.intro-tagline {
-    margin: 0 0 0.65rem;
-    font-family: var(--font-serif);
-    font-size: 1.18rem;
-    color: var(--ink-body);
-    line-height: 1.35;
-}
-
 .intro-body {
-    margin: 0;
-    max-width: 44rem;
+    margin: 0.55rem 0 0;
+    max-width: 36rem;
     font-size: 0.95rem;
-    color: var(--ink-mute);
-    line-height: 1.7;
+    color: var(--ink-body);
+    line-height: 1.5;
 }
 
 /* ── Newsletter Form ────────────────────────────────────────────────────── */
@@ -700,24 +693,52 @@ input {
 
 .featured-companies {
     grid-column: 1 / -1;
-    padding: 1.35rem 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem 1rem;
+    padding: 0.65rem 0;
     border-bottom: 1px solid var(--rule);
 }
 
 .section-label {
-    margin: 0 0 0.55rem;
+    margin: 0;
     font-family: var(--font-mono);
-    font-size: 0.58rem;
+    font-size: 0.68rem;
     text-transform: uppercase;
     letter-spacing: 0.14em;
-    color: var(--ink-faint);
+    color: var(--ink-body);
 }
 
 .company-track {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.35rem;
     font-family: var(--font-mono);
-    font-size: 0.72rem;
+    font-size: 0.78rem;
     color: var(--ink-mute);
     line-height: 1.7;
+}
+
+.company-shortcut {
+    border: 1px solid var(--rule);
+    background: var(--card);
+    color: var(--ink-body);
+    font: inherit;
+    padding: 0.25rem 0.6rem;
+    cursor: pointer;
+    border-radius: 2px;
+    text-align: left;
+    overflow-wrap: anywhere;
+    min-height: 32px;
+}
+
+.company-shortcut:hover,
+.company-shortcut:focus-visible {
+    border-color: var(--ink);
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
 }
 
 .company-placeholder {
@@ -729,22 +750,22 @@ input {
 .summary-stats {
     grid-column: 1 / -1;
     display: flex;
-    gap: 4rem;
-    padding: 1.65rem 0 1.75rem;
+    gap: 2.3rem;
+    padding: 0.85rem 0;
     border-bottom: 1px solid var(--rule);
-    margin-bottom: 2rem;
+    margin-bottom: 1.2rem;
 }
 
 .stat-item {
     display: flex;
-    flex-direction: column;
-    gap: 0;
+    align-items: baseline;
+    gap: 0.45rem;
 }
 
 .stat-value {
     display: block;
     font-family: var(--font-mono);
-    font-size: 2.4rem;
+    font-size: 1.45rem;
     font-weight: 500;
     color: var(--ink);
     line-height: 1;
@@ -755,11 +776,10 @@ input {
 .stat-label {
     display: block;
     font-family: var(--font-mono);
-    font-size: 0.58rem;
+    font-size: 0.65rem;
     text-transform: uppercase;
     letter-spacing: 0.12em;
-    color: var(--ink-faint);
-    margin-top: 0.45rem;
+    color: var(--ink-body);
 }
 
 /* ── Listings + Rail Layout ─────────────────────────────────────────────── */
@@ -2041,7 +2061,7 @@ input {
     }
 
     .summary-stats {
-        gap: 2.5rem;
+        gap: 1.45rem;
     }
 }
 

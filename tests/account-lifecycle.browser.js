@@ -230,9 +230,9 @@ async (page) => {
     await page.goto('http://localhost:8080/');
     await page.evaluate(() => localStorage.clear());
     await page.reload();
-    await expectText('.summary-stats', 'Listings Parsed');
-    await expectText('.summary-stats', 'Parsed today');
-    await expectText('.summary-stats', 'Parsed (7d)');
+    await expectText('.summary-stats', 'Jobs shown');
+    await expectText('.summary-stats', 'Pay listed');
+    await expectText('.summary-stats', 'Added in 7 days');
     await signIn('desktop@example.com');
     await expectText('#digest-preferences-copy', 'not subscribed');
 
