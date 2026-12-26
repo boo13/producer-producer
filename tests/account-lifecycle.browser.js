@@ -3,6 +3,8 @@ async (page) => {
     const users = new Map();
     const pending = new Map();
     const actions = new Map();
+    let failStatusRead = false;
+    let feedRequests = 0;
     const jobs = [
         {
             id: 1,
@@ -89,6 +91,7 @@ async (page) => {
             });
         }
         if (path === '/opportunities/feed') {
+            feedRequests++;
             const offset = Number(queryParam('offset') || 0);
             const limit = Number(queryParam('limit') || 50);
             return json(jobs.slice(offset, offset + limit));
@@ -159,6 +162,7 @@ async (page) => {
             return json(user.config);
         }
         if (path === '/users/me/opportunities/statuses' && request.method() === 'GET') {
+            if (failStatusRead) return json({ detail: 'Try again' }, 503);
             const user = requireUser(request);
             return json(Object.fromEntries(actions.get(user.email)));
         }
@@ -234,7 +238,7 @@ async (page) => {
     await expectText('.summary-stats', 'Pay listed');
     await expectText('.summary-stats', 'Added in 7 days');
     await signIn('desktop@example.com');
-    await expectText('#digest-preferences-copy', 'not subscribed');
+    await expectText('#digest-preferences-copy', 'Email alerts are off');
     await page.click('.listings-rail .city-settings');
     await page.fill('#work-city', 'Seattle, WA');
     await page.click('#city-form [type=submit]');
@@ -303,7 +307,7 @@ async (page) => {
     await page.click('#newsletter-form button[type="submit"]');
     await page.fill('#otp-input', '123456');
     await page.click('#otp-submit');
-    await expectText('#digest-preferences-copy', 'subscribed to new-listing');
+    await expectText('#digest-preferences-copy', 'New jobs scoring 60 or higher');
     const subscriber = users.get('subscriber@example.com');
     if (!subscriber.config?.digest_enabled) throw new Error('Newsletter verification did not opt in');
     await expectText('#digest-preferences-copy', 'Waiting for the next daily check');
@@ -331,12 +335,30 @@ async (page) => {
     await page.reload();
     await signIn('mobile@example.com', true);
     await expectText('#m-digest-btn', 'Digest off');
+    const mobileSubscriber = users.get('mobile@example.com');
+    const originalVersion = mobileSubscriber.config.version;
     await page.click('#m-digest-btn');
+    await page.waitForSelector('#digest[open]');
+    await expectText('#digest-preferences-toggle', 'Subscribe');
+    if (mobileSubscriber.config.version !== originalVersion) throw new Error('Opening alerts changed the subscription');
+    await page.click('#digest-preferences-toggle');
     await expectText('#m-digest-btn', 'Digest on');
-    await expectText('#m-digest-status', 'Waiting for the next daily check');
+    await expectText('#digest-preferences-copy', 'Waiting for the next daily check');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#digest[open]', { state: 'hidden' });
+    await page.setViewportSize({ width: 320, height: 360 });
+    const fits = await page.evaluate(() => {
+        const header = document.querySelector('.m-header');
+        return header.scrollWidth <= header.clientWidth;
+    });
+    if (!fits) throw new Error('Digest control overflowed the mobile header');
     await page.click('#m-digest-btn');
+    await expectText('#digest-preferences-toggle', 'Unsubscribe');
+    if (!mobileSubscriber.config.digest_enabled) throw new Error('Opening alerts unsubscribed a user');
+    await page.click('#digest-preferences-toggle');
     await expectText('#m-digest-btn', 'Digest off');
-    await page.waitForSelector('#m-digest-status', { state: 'hidden' });
+    await page.click('#digest .settings-close');
+    await page.setViewportSize({ width: 390, height: 844 });
 
     const saveCard = page.locator('[data-opportunity-id="1"] .pp-card');
     const saveBox = await saveCard.boundingBox();
@@ -367,7 +389,16 @@ async (page) => {
     if (mobileActions.get(2) !== 'ignored') throw new Error('Mobile pass did not persist');
     if (mobileActions.get(3) !== 'applied') throw new Error('Mobile applied did not persist');
 
+    failStatusRead = true;
     await page.reload();
+    await page.waitForSelector('#m-error .listing-retry');
+    await page.waitForSelector('#m-feed .pp-card-wrap');
+    const priorRequests = feedRequests;
+    failStatusRead = false;
+    await page.click('#m-error .listing-retry');
+    await page.waitForSelector('#m-error', { state: 'hidden' });
+    if (feedRequests !== priorRequests) throw new Error('Status retry reloaded the public feed');
+    await expectText('#m-status-tabs [data-status=passed]', 'Passed 1');
     await expectText('#m-status-tabs [data-status=saved]', 'Saved 1');
     await expectText('#m-status-tabs [data-status=applied]', 'Applied 1');
     await page.click('[data-mobile-status="true"][data-status="saved"]');
@@ -408,7 +439,16 @@ async (page) => {
     await page.fill('#auth-otp-input', '123456');
     await page.click('#auth-otp-submit');
     await expectText('#m-digest-btn', 'Digest on');
-    await expectText('#m-digest-status', 'Waiting for the next daily check');
+    await page.waitForFunction(() => !location.hash);
+    await page.evaluate(() => { location.hash = 'digest'; });
+    await page.waitForSelector('#digest[open]');
+    await expectText('#digest-preferences-copy', 'Waiting for the next daily check');
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await page.waitForSelector('#digest[open]');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !location.hash);
+    if (!users.get('mobile-subscriber@example.com').config.digest_enabled) throw new Error('An alert link changed consent');
     await page.click('#m-account-btn');
     await page.waitForFunction(() => !localStorage.getItem('pp_auth_token'));
     await page.waitForSelector('#m-sign-in-btn:not(.is-hidden)');

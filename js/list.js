@@ -54,6 +54,7 @@
     var activeAccount;
     var statusWrites = new Map();
     var statusRevision = 0;
+    var accountStatusFailed = false;
     var searchTimer = null;
     var overlayOpener = null;
     const descriptionCache = new WeakMap();
@@ -172,6 +173,7 @@
         if (account === activeAccount) return false;
         closeOverlay();
         activeAccount = account;
+        accountStatusFailed = false;
         state.userConfig = null;
         state.workCity = '';
         const key = cityStorageKey();
@@ -204,13 +206,15 @@
             if (revision !== statusRevision) return;
             const statuses = await window.api.getOpportunityStatuses();
             if (revision !== statusRevision || activeAccount !== accountKey()) return;
+            accountStatusFailed = false;
             statusKeys.forEach(key => state[key].clear());
             Object.entries(statuses).forEach(([id, status]) => setLocalStatus(Number(id), status));
             renderListings();
             updateMobileCounts();
         } catch (error) {
             if (revision !== statusRevision) return;
-            showError('Could not refresh your saved jobs. Please try refresh.');
+            accountStatusFailed = true;
+            updateListingError();
         }
     }
 
@@ -422,6 +426,12 @@
         applyBrowseFilters();
     }
 
+    function changeLocationScope(scope) {
+        state.locationScope = scope;
+        loadAdditionalResults();
+        applyBrowseFilters();
+    }
+
     function resetBrowseFilters() {
         state.search = '';
         state.category = 'all';
@@ -505,6 +515,17 @@
         if (minLabel) return 'From ' + minLabel;
         if (maxLabel) return 'Up to ' + maxLabel;
         return raw || 'Salary not listed';
+    }
+
+    function cardPay(opp) {
+        const raw = listedPay(opp);
+        const label = formatSalary(opp.salary_min, opp.salary_max, raw);
+        if (!postingNotes(opp).duration || !raw || nonAnnualRate.test(raw) || /\b(?:annual|yearly|per year)\b/i.test(label)) {
+            return label;
+        }
+        const annual = /\b(?:yearly|annual(?:ly)?|per year|per annum)\b|\/yr\b/i.test(raw)
+            || /\b(?:annual(?:ized)? (?:base )?(?:salary|pay|compensation)|USD annual(?:ly)?)\b/i.test(listingDescription(opp));
+        return annual ? label + '/yr' : label;
     }
 
     function normalizeDescription(rawDescription) {
@@ -619,6 +640,9 @@
     }
 
     function getLocation(opp) {
+        if (opp.is_remote && /\bremote in approved states\b/i.test(listingDescription(opp))) {
+            return opp.country === 'US' ? 'Remote · Approved US states' : 'Remote · Approved states';
+        }
         const city = String(opp.city || '').trim().replace(/^US\s*-\s*/i, '');
         let region = String(opp.state || '').trim();
         if (/^new york$/i.test(region)) region = 'NY';
@@ -641,34 +665,85 @@
 
     const employerIntro = /\b(?:our mission|equal opportunity|all qualified applicants|award-winning (?:company|shows)|global leader|benefits package|we are proud|we are committed|our company|company overview|our values|we believe|we offer|we strive|who we are|accommodations|job applicants|privacy policy|terms of use|discrimination|diversity and inclusion|whatever your role|work with talented teams|in every role|opportunity to make an impact|we are an employer|we are a team)\b/i;
     const roleVerb = /^(?:produce|plan|develop|write|edit|create|pitch|book|manage|coordinate|lead|oversee|direct|shoot|film|research|report|work with|partner with|collaborate|deliver|support|build|identify|monitor|record|design|supervise|schedule|prepare|capture|conduct|commission|review|maintain|own|guide|drive|execute|translate|shape|tell|craft|run|source|mentor|ensure)\b/i;
-    const roleContext = /\b(?:you(?:'ll|’ll| will| must| are)|responsible for|this (?:role|position)|the (?:producer|editor|director|candidate)|as (?:a|an|the) [^,]{1,60},|seeking (?:a|an)|looking for (?:a|an)|[0-9]+\+? years? of (?:relevant |professional )?experience|experience (?:in|with|producing|editing|managing))\b/i;
+    const roleContext = /\b(?:you(?:'ll|’ll| will| must| are)|responsible for|this (?:role|position)|the (?:(?:executive|senior|lead) )?(?:producer|editor|director|candidate)|as (?:a|an|the) [^,]{1,60},|seeking (?:a|an)|looking for (?:a|an)|[0-9]+\+? years? of (?:relevant |professional )?experience|experience (?:in|with|producing|editing|managing))\b/i;
 
     function postingLines(opp) {
-        return listingDescription(opp).split(/\n+|[•●▪]+|(?<=[.!?])\s+(?=[A-Z])/)
-            .map(line => line.replace(/^[\s*–-]+/, '').replace(/[\s*]+$/, '').replace(/\s+/g, ' ').trim());
+        return listingDescription(opp).split(/\n+|[•●▪]+|(?<=[.!?])\s+(?=[A-Z])(?![EPCM][DS]?T\b)/)
+            .map(line => line.replace(/^[\s*–-]+/, '').replace(/[\s*]+$/, '').replace(/\s+/g, ' ').trim())
+            .map(line => line.replace(/^Workplace Location Overview\s+/i, ''));
+    }
+
+    function workTerm(lines) {
+        const approximate = /\btemporary\s*\(~\s*(\d{1,2})\s*m\)\s*(?:position|role|assignment)\b/i;
+        const term = lines.find(line => /\b(?:fixed[- ]term|temporary|short[- ]term|estimated duration|contract position|limited[- ]term)\b/i.test(line)
+            && (/\b\d{1,2}[- ]months?\b/i.test(line) || approximate.test(line)));
+        const length = term?.match(/\b(\d{1,2})[- ]months?\b/i) || term?.match(approximate);
+        if (!length || !Number(length[1]) || /\b(?:at least|minimum|more than|extendable|consecutive|experience)\b/i.test(term)
+            || /\b\d{1,2}\s*(?:-|–|to)\s*\d{1,2}[- ]months?\b/i.test(term)) {
+            return { term, duration: '' };
+        }
+        const maximum = /\b(?:or less|up to|maximum)\b/i.test(term);
+        const prefix = maximum ? 'Up to ' : approximate.test(term) ? 'About ' : '';
+        const duration = prefix + length[1] + (length[1] === '1' ? ' month' : ' months');
+        return { term, duration };
+    }
+
+    function workShift(lines) {
+        for (const line of lines) {
+            if (!/\b(?:schedule|work|shift|hours|sunday|saturday|monday|tuesday|wednesday|thursday|friday)\b/i.test(line)
+                || /\b(?:deadline|apply|applications?|interviews?|available to watch|airs? at|broadcasts? at)\b/i.test(line)) continue;
+            const span = line.match(/\b(1[0-2]|[1-9])(?::([0-5]\d))?\s*([ap])\.?m\.?\s*(?:[-–—]|to)\s*(1[0-2]|[1-9])(?::([0-5]\d))?\s*([ap])\.?m\.?(?:\s*(E[DS]?T|P[DS]?T|C[DS]?T|M[DS]?T)\b)?/i);
+            if (!span || /\b(?:between|flexible|one of|alternating|either|or)\b/i.test(line.replace(/\bor later\b/i, ''))) continue;
+            const time = (hour, minutes, period) => hour + (minutes && minutes !== '00' ? ':' + minutes : '') + ' ' + period.toLowerCase() + 'm';
+            const start = time(span[1], span[2], span[3]);
+            const end = time(span[4], span[5], span[6]);
+            const zone = span[7] ? ' ' + span[7].toUpperCase() : '';
+            const days = /\bsunday\s*(?:[-–—]|through|to)\s*thursday\b/i.test(line) ? 'Sun–Thu ' : '';
+            const estimate = /\b(?:estimated|approximately|around)\b/i.test(line) ? 'Approx. ' : '';
+            const later = /\bor later\b/i.test(line) ? ' or later' : '';
+            return { shift: line, hours: days + estimate + start + '–' + end + zone + later };
+        }
+        return { shift: null, hours: '' };
     }
 
     function postingNotes(opp) {
         if (postingNotesCache.has(opp)) return postingNotesCache.get(opp);
         const lines = postingLines(opp).filter(line => line.length >= 15 && line.length <= 320);
         const workplace = [];
-        const addWork = (line) => {
-            if (line && workplace.length < 2 && !workplace.includes(line)) workplace.push(line);
+        const addWork = (line, essential = false) => {
+            // An explicit office schedule can coexist with a location restriction and a shift.
+            if (line && workplace.length < (essential ? 3 : 2) && !workplace.includes(line)) workplace.push(line);
         };
+        if (locationChoices(opp.location_raw || '').length) {
+            addWork(lines.find(line => /\b(?:office|working out of|based in|location)\b/i.test(line)
+                && /\b(?:only|limited to|for .{1,60} roles? exclusively)\b/i.test(line)));
+        }
+        addWork(lines.find(line => /\b(?:must be commutable|must live within commuting distance|must be within commuting distance)\b/i.test(line)));
         // Keep employers' qualifications and exceptions intact. A remote role
         // can require local contacts, travel or a specific home base.
         if (opp.is_remote) {
+            addWork(lines.find(line => /\b(?:approved states|location that .{1,45} approves|approved location within|must live in|must reside in)\b/i.test(line)));
+            addWork(lines.find(line => /\b(?:travel|in[- ]person meetings)\b.{0,75}\b(?:required|expected|mandatory)\b/i.test(line)));
             addWork(lines.find(line => /\b(?:must|should|need to|are required to) (?:be |live |reside |have |work )?(?:deeply rooted|based in|in |within |near |local to|ties to|connections to)\b/i.test(line)));
             addWork(lines.find(line => /\b(?:remote and based in|remote position based in|in-person meetings|in person meetings|must reside in|must live in)\b/i.test(line)));
             addWork(lines.find(line => /\b(?:must be eligible|must be authorized|must have authorization) to work in\b/i.test(line)));
         }
         const schedule = lines.find(line =>
             /\b(?:office|attendance|on[- ]site)\b/i.test(line) &&
-            /\b(?:[1-5]|one|two|three|four|five)\s+days?\s+(?:a|each|per)\s+week\b|\b(?:monday|tuesday|wednesday|thursday|friday) (?:through|to|and) (?:tuesday|wednesday|thursday|friday)\b|\bhybrid [1-5]x a week\b/i.test(line))
+            /\b(?:[1-5]|one|two|three|four|five)\s+(?:days?|times?)\s+(?:a|each|per)\s+week\b|\b(?:monday|tuesday|wednesday|thursday|friday) (?:through|to|and) (?:tuesday|wednesday|thursday|friday)\b|\bhybrid [1-5]x a week\b/i.test(line))
             || lines.find(line => /\b\d{1,2}\s*(?:-|–|to)\s*\d{1,2}\s+hours? (?:per|a|each) week\b/i.test(line));
-        addWork(schedule || lines.find(line =>
+        const { term, duration } = workTerm(lines);
+        const { shift, hours } = workShift(lines);
+        const days = lines.find(line => /\b(?:schedule|shift|work)\b/i.test(line)
+            && /\b(?:sun(?:day)?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?)\s*(?:[-–—]|to|through)\s*(?:sun(?:day)?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?)\b/i.test(line));
+        const weekends = lines.find(line => /\b(?:ability to|able to|flexibility to|willing to|expected to|required to|must|may include)\s+work\b/i.test(line)
+            && /\b(?:weekends?|nights?|overnights?|holidays?)\b/i.test(line));
+        addWork(shift || days || weekends, true);
+        addWork(schedule, true);
+        if (!schedule) addWork(lines.find(line =>
             /\b(?:work in[- ]office|work on[- ]site|(?:hybrid|on[- ]site|in[- ]office) (?:position|schedule)|requires in[- ]office|in[- ]office presence|in[- ]office expectations)\b/i.test(line)
             && !/\b(?:no regular|no in[- ]office|remote and based)\b/i.test(line)));
+        addWork(term);
         addWork(lines.find(line =>
             /\b(?:must|requires?|required|expected|willingness|may include|may be required)\b/i.test(line)
             && /\b(?:nights? and weekends?|weekend coverage|working weekends?|evening or weekend work|weekends? as needed|in-person meetings|travel to .{1,55}required)\b/i.test(line)));
@@ -678,7 +753,7 @@
         const deadline = lines.find(line => /\b(?:application deadline|apply by)\b/i.test(line));
         const fallback = lines.find(line => /\b(?:portfolio of (?:3d|your work)|(?:submit|provide) (?:a |your )?(?:resume|résumé|cv))\b/i.test(line));
         const apply = [...new Set([deadline, ...requested, fallback].filter(Boolean))].slice(0, 2);
-        const notes = { workplace, apply, lines, schedule };
+        const notes = { workplace, apply, lines, schedule, duration, hours, term, shift };
         postingNotesCache.set(opp, notes);
         return notes;
     }
@@ -687,12 +762,13 @@
         const { schedule } = postingNotes(opp);
         if (!schedule || !/\b(?:office|on[- ]site)\b/i.test(schedule) ||
             /\b(?:no|not|may|can|could|optional|up to|at most|less than|depending|unless|either|or)\b/i.test(schedule)) return '';
-        const matches = [...schedule.matchAll(/\b([1-5]|one|two|three|four|five)\s+days?\s+(?:a|each|per)\s+week\b/gi)];
-        if (matches.length !== 1 || /\b(?:[1-5]|one|two|three|four|five)\s*(?:[-–]|to)\s*[1-5a-z]+\s+days?\b/i.test(schedule)) return '';
+        const matches = [...schedule.matchAll(/\b([1-5]|one|two|three|four|five)\s+(days?|times?)\s+(?:a|each|per)\s+week\b/gi)];
+        if (matches.length !== 1 || /\b(?:[1-5]|one|two|three|four|five)\s*(?:[-–]|to)\s*[1-5a-z]+\s+(?:days?|times?)\b/i.test(schedule)) return '';
         const count = matches[0][1].toLowerCase();
         const days = Number(count) || ['one', 'two', 'three', 'four', 'five'].indexOf(count) + 1;
         const minimum = /\b(?:minimum|at least|no fewer than)\b/i.test(schedule) ? '+' : '';
-        return days + minimum + (days === 1 ? ' day' : ' days') + '/week in office';
+        const unit = /^time/i.test(matches[0][2]) ? 'visit' : 'day';
+        return days + minimum + ' ' + unit + (days === 1 ? '' : 's') + '/week in office';
     }
 
     function appendPostingNotes(opp, body) {
@@ -900,6 +976,8 @@
                 loadAdditionalResults();
                 renderListings();
             });
+        } else if (accountStatusFailed) {
+            showError('Could not load your tracked jobs.', refreshAccountStatuses);
         } else if (showingListingError) {
             clearError();
         }
@@ -1317,16 +1395,19 @@
         var dataGrid = document.createElement('div');
         dataGrid.className = 'pp-data-grid';
 
-        var sal = formatSalary(opp.salary_min, opp.salary_max, listedPay(opp));
+        var sal = cardPay(opp);
         appendDataCell(dataGrid, 'pp-data-sal', sal);
         const location = getLocation(opp);
         const city = location?.replace(/ · Hybrid$/, '');
         const expected = isExpectedPlace(opp, city || '');
         appendDataCell(dataGrid, 'pp-data-loc', location || 'Location not listed');
         dataGrid.lastElementChild.classList.toggle('detail-only', !location || expected);
-        if (expected) {
-            const arrangement = officeSummary(opp) || (city !== location ? 'Hybrid' : '');
-            if (arrangement) appendDataCell(dataGrid, 'pp-work-summary summary-only', arrangement);
+        const { hours, duration, workplace, shift, term } = postingNotes(opp);
+        const office = expected && !hours ? officeSummary(opp) || (city !== location ? 'Hybrid' : '') : '';
+        const arrangement = [duration, hours || office].filter(Boolean).join(' · ');
+        if (arrangement) {
+            const inDetails = (!duration || workplace.includes(term)) && (!hours || workplace.includes(shift));
+            appendDataCell(dataGrid, 'pp-work-summary' + (inDetails ? ' summary-only' : ''), arrangement);
         }
         if (!opp.salary_min && !opp.salary_max && !listedPay(opp)) dataGrid.firstElementChild.classList.add('detail-only');
         if (Array.from(dataGrid.children).every(cell => cell.classList.contains('detail-only'))) {
@@ -1556,6 +1637,10 @@
                 return { title: 'No jobs reach this score.', body: 'Show all scores to see ' + count + ' matching your other filters.' };
             }
         }
+        if (status === 'all' && state.search.trim() && state.locationScope !== 'extended') {
+            const place = state.locationScope === 'local' ? 'the NYC area' : 'remote jobs';
+            return { title: 'No matches for ' + place + '.', body: '', expandSearch: true };
+        }
         if (browsingIsFiltered()) {
             return { title: 'No jobs match these filters.', body: 'Try another search or reset the filters.' };
         }
@@ -1591,6 +1676,19 @@
     function clearMobileFeed() {
         var feed = document.getElementById('m-feed');
         if (feed) feed.innerHTML = '';
+    }
+
+    function addSearchAction(container, copy) {
+        if (!copy.expandSearch) return;
+        const button = document.createElement('button');
+        button.className = 'pp-browse-all pp-search-everywhere';
+        button.type = 'button';
+        button.textContent = 'Search all locations';
+        button.addEventListener('click', () => {
+            changeLocationScope('extended');
+            focusListing();
+        });
+        container.appendChild(button);
     }
 
     function addBrowseAllButton(container) {
@@ -1630,7 +1728,8 @@
                 emptySub.className = 'm-empty-sub';
                 emptySub.textContent = emptyCopy.body;
                 empty.appendChild(emptyTitle);
-                empty.appendChild(emptySub);
+                if (emptyCopy.body) empty.appendChild(emptySub);
+                addSearchAction(empty, emptyCopy);
                 feed.appendChild(empty);
                 updateMobileCounts();
                 return;
@@ -1651,9 +1750,10 @@
 
         if (!filtered.length) {
             var copy = getEmptyStateCopy();
-            var desktopEmpty = document.createElement('p');
+            var desktopEmpty = document.createElement('div');
             desktopEmpty.className = 'empty-state';
-            desktopEmpty.textContent = copy.title + ' ' + copy.body;
+            desktopEmpty.textContent = [copy.title, copy.body].filter(Boolean).join(' ');
+            addSearchAction(desktopEmpty, copy);
             els.companyList.appendChild(desktopEmpty);
             return;
         }
@@ -1962,7 +2062,7 @@
         const template = $id('browse-controls');
         const mobileDialog = $id('m-filter-dialog');
         const cityDialog = $id('city-dialog');
-        $id('show-alerts')?.addEventListener('click', () => $id('digest').showModal());
+        $id('show-alerts')?.addEventListener('click', openDigestDialog);
         document.querySelectorAll('.settings-dialog').forEach(dialog => {
             dialog.querySelector('.settings-close').addEventListener('click', () => dialog.close());
             dialog.addEventListener('keydown', cycleModalFocus);
@@ -2015,11 +2115,7 @@
         els.minScoreInput?.addEventListener('input', event => commitMinScore(event.target.value));
         els.thresholdForm?.addEventListener('submit', event => event.preventDefault());
         document.querySelectorAll('.location-select').forEach(select => {
-            select.addEventListener('change', () => {
-                state.locationScope = select.value;
-                loadAdditionalResults();
-                applyBrowseFilters();
-            });
+            select.addEventListener('change', () => changeLocationScope(select.value));
         });
         document.querySelectorAll('.listing-updates').forEach(button => {
             button.addEventListener('click', () => {
@@ -2078,7 +2174,23 @@
         });
 
         els.digestPreferencesToggle?.addEventListener('click', toggleDigestPreference);
-        getMobileDigestBtn()?.addEventListener('click', toggleDigestPreference);
+        getMobileDigestBtn()?.addEventListener('click', openDigestDialog);
+    }
+
+    function showGuestHistoryNote(dialog) {
+        const hasGuestJobs = activeAccount === null &&
+            (state.savedIds.size || state.appliedIds.size || state.passedIds.size);
+        dialog.querySelector('.guest-history-note')?.classList.toggle('is-hidden', !hasGuestJobs);
+    }
+
+    function openDigestDialog() {
+        const dialog = $id('digest');
+        if (!dialog || dialog.open) return;
+        showGuestHistoryNote(dialog);
+        if (isAuthenticated() && !state.userConfig && !getMobileDigestBtn()?.disabled) {
+            loadDigestPreference();
+        }
+        dialog.showModal();
     }
 
     function digestOutcome(config) {
@@ -2111,18 +2223,13 @@
         var mobileDigestBtn = getMobileDigestBtn();
         const outcome = enabled ? digestOutcome(state.userConfig) : '';
         const threshold = state.userConfig.digest_threshold ?? 60;
-        const mobileStatus = $id('m-digest-status');
-        if (mobileStatus) {
-            mobileStatus.textContent = outcome;
-            mobileStatus.classList.toggle('is-hidden', !enabled);
-        }
         els.digestPreferences?.classList.remove('is-hidden');
         mobileDigestBtn?.classList.remove('is-hidden');
 
         if (els.digestPreferencesCopy) {
             els.digestPreferencesCopy.textContent = enabled
-                ? 'You’re subscribed to new-listing emails. Minimum score ' + threshold + '. ' + outcome
-                : 'You’re signed in, but not subscribed to email updates.';
+                ? 'New jobs scoring ' + threshold + ' or higher. ' + outcome
+                : 'Email alerts are off.';
         }
         if (els.digestPreferencesToggle) {
             els.digestPreferencesToggle.textContent = enabled ? 'Unsubscribe' : 'Subscribe';
@@ -2130,14 +2237,13 @@
         }
         if (mobileDigestBtn) {
             mobileDigestBtn.textContent = enabled ? 'Digest on' : 'Digest off';
-            mobileDigestBtn.setAttribute('aria-label', enabled ? 'Unsubscribe from daily email' : 'Subscribe to daily email');
+            mobileDigestBtn.setAttribute('aria-label', 'Open email alerts. Digest ' + (enabled ? 'on' : 'off'));
             mobileDigestBtn.disabled = false;
         }
     }
 
     async function loadDigestPreference() {
         var mobileDigestBtn = getMobileDigestBtn();
-        $id('m-digest-status')?.classList.add('is-hidden');
         if (!isAuthenticated()) {
             state.userConfig = null;
             els.digestPreferences?.classList.add('is-hidden');
@@ -2170,13 +2276,15 @@
             }
             if (mobileDigestBtn) {
                 mobileDigestBtn.textContent = 'Digest';
+                mobileDigestBtn.setAttribute('aria-label', 'Open email alerts');
+                mobileDigestBtn.disabled = false;
             }
         }
     }
 
     async function toggleDigestPreference() {
         const account = activeAccount;
-        const control = state.isMobile ? getMobileDigestBtn() : els.digestPreferencesToggle;
+        const control = els.digestPreferencesToggle;
         if (!state.userConfig) {
             await loadDigestPreference();
             if (!state.userConfig || activeAccount !== account) return;
@@ -2209,7 +2317,7 @@
             }
             await loadDigestPreference();
         } finally {
-            if (activeAccount === account && document.activeElement === document.body) {
+            if (activeAccount === account && $id('digest')?.open && document.activeElement === document.body) {
                 control?.focus({ preventScroll: true });
             }
         }
@@ -2262,7 +2370,6 @@
             state.userConfig = null;
             els.digestPreferences?.classList.add('is-hidden');
             getMobileDigestBtn()?.classList.add('is-hidden');
-            $id('m-digest-status')?.classList.add('is-hidden');
             if (els.digestPreferencesStatus) {
                 els.digestPreferencesStatus.textContent = '';
                 els.digestPreferencesStatus.classList.add('is-hidden');
@@ -2290,6 +2397,7 @@
     function openAuthDialog() {
         var dialog = document.getElementById('auth-dialog');
         if (!dialog || dialog.open) return;
+        showGuestHistoryNote(dialog);
         $id('auth-digest-opt-in').checked = false;
         dialog.classList.remove('is-hidden');
         dialog.showModal();
@@ -2549,7 +2657,7 @@
         if (!overlay || !flipper || !content || overlay.open) return;
         overlayOpener = opener;
 
-        const sal = formatSalary(opp.salary_min, opp.salary_max, listedPay(opp));
+        const sal = cardPay(opp);
         const loc = getLocation(opp);
 
         content.innerHTML = '';
@@ -2657,17 +2765,12 @@
 
     function showDigestSettings() {
         if (location.hash !== '#digest') return;
-        if (state.isMobile) {
-            if (!isAuthenticated()) {
-                digestDialogFromHash = $id('auth-dialog');
-                openAuthDialog();
-            } else {
-                getMobileDigestBtn()?.focus();
-                clearDigestAnchor();
-            }
+        if (state.isMobile && !isAuthenticated()) {
+            digestDialogFromHash = $id('auth-dialog');
+            openAuthDialog();
         } else {
             digestDialogFromHash = $id('digest');
-            if (digestDialogFromHash && !digestDialogFromHash.open) digestDialogFromHash.showModal();
+            openDigestDialog();
         }
     }
 
@@ -2733,8 +2836,6 @@
         if (!state.isMobile) {
             closeOverlay();
             $id('m-filter-dialog')?.close();
-        } else {
-            $id('digest')?.close();
         }
         renderListings();
     });

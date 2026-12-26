@@ -17,15 +17,21 @@ async (page) => {
                 '&lt;p&gt;Please submit a resume, cover letter and six work samples.&lt;/p&gt;',
             ].join('') },
         { ...base, id: 2, title: 'Video Editor', score: 62, salary_raw: '$16.50 per hour',
+            description: 'Ability to work nights, weekends, and holidays. Edit recorded video.',
             salary_min: 34320, first_seen: ago(1), city: 'Trenton', state: 'NJ', is_remote: true },
         { ...base, id: 3, title: 'Crash Producer, TODAY', score: 92, first_seen: ago(18),
             location_raw: 'Washington DC or New York',
             source_updated_at: '2025-12-25', match_reasons: ['The title points to production work.'],
             salary_max: 155000, posted_date: '2025-12-25',
-            description: 'This role requires three days a week in the office. ' + 'Produce breaking news. '.repeat(350) },
+            description: 'This role requires three days a week in the office. ' +
+                'Our Washington office is open to the News role only. ' +
+                'Work Sunday through Thursday, 12:00 p.m. to 9:00 p.m. ET. ' +
+                'This is a short term position with an estimated duration of 6 months or less. ' +
+                'Produce breaking news. '.repeat(350) },
         { ...base, id: 4, title: 'Social Producer', score: 50, salary_min: 95000, url: 'javascript:void(0)',
             location_raw: 'Culver City, California, United States; New York, New York, United States; Washington, District of Columbia, United States',
-            description: 'Our mission is to create award-winning shows for the next generation of viewers.' },
+            description: 'Our mission is to create award-winning shows for the next generation of viewers. ' +
+                'Application deadline is Friday from 1pm to 4pm. Manage temporary staff with 6 months of experience.' },
         { ...base, id: 5, title: 'Senior Story Editor, 60 Minutes', score: null, salary_raw: '$105,000 CAD',
             description: null, company_name: 'CBS', city: 'New York', state: 'NEW YORK' },
         { ...base, id: 6, title: 'Podcast Producer', score: 87, media_category: 'podcast',
@@ -44,8 +50,11 @@ async (page) => {
             location_raw: 'New York, NY · Hybrid',
             description: 'The hourly rate of base pay for this role is: $62.61 - $93.41 USD. Up to three days a week in the office.' },
         { ...base, id: 12, title: 'Remote Editor, Newsletters', filter_status: 'exception', score: 68, first_seen: ago(52),
-            salary_max: 120000, description: 'This part-time position is based in Arkansas. Candidates must live in Bentonville.',
-            city: null, state: null, location_raw: 'Remote', is_remote: true, posted_date: ago(52), source_updated_at: ago(6) },
+            salary_max: 120000, salary_raw: '$120,000 USD Annual',
+            description: 'Location: Remote in approved states. This is a temporary (~12M) position. ' +
+                'Candidates must live in Bentonville. Occasional travel may be required.',
+            city: 'Ventura', state: 'CA', country: 'US', location_raw: 'Ventura, CA, US', is_remote: true,
+            posted_date: ago(52), source_updated_at: ago(6) },
     ];
     const check = (ok, message) => { if (!ok) throw new Error(message); };
     const errors = [];
@@ -143,8 +152,14 @@ async (page) => {
     check(await card(1).locator('.pp-score').isHidden(), 'Default view showed an unlabelled score');
     check(await card(5).locator('.pp-data-loc').isHidden(), 'A local location crowded the card');
     check(await card(1).locator('.pp-work-summary').textContent() === '4 days/week in office', 'Office days missing');
+    check(await card(3).locator('.pp-work-summary').textContent() === 'Up to 6 months · Sun–Thu 12 pm–9 pm ET',
+        'Contract limit, Sunday shift or time zone lost');
+    check(!(await card(4).locator('.pp-work-summary').count()), 'Application hours or experience treated as a shift');
     check(await card(1).locator('.pp-data-loc').isHidden(), 'The office requirement repeated the city');
     check(await card(2).locator('.pp-data-loc').isVisible(), 'Remote eligibility hidden');
+    await card(2).locator('.pp-card-toggle').click();
+    check((await card(2).locator('.pp-work').textContent()).includes('nights, weekends, and holidays'), 'Weekend requirements missing');
+    await card(2).locator('.pp-card-toggle').click();
     check(await card(3).locator('.pp-data-loc').isVisible(), 'A second office was hidden');
     check(await card(6).locator('.pp-data-loc').isVisible(), 'A different city was hidden');
     await card(5).locator('.pp-card-toggle').click();
@@ -245,9 +260,19 @@ async (page) => {
     await page.keyboard.press('End');
     await page.keyboard.press('ArrowLeft');
     check(!(await ids('#company-list')).length, 'Score threshold did not apply');
+    check(!(await page.locator('.pp-search-everywhere').count()), 'Widening locations suggested for a score-only restriction');
     await page.click('#desktop-browse .listing-reset');
     check(feedRequests === requestsBeforeFilters, 'Local filters made a repeat API request');
     check(moreRequests === 0, 'Additional locations loaded without a user request');
+    await page.click('#category-chips [data-category="news"]');
+    check(await search('local reporting') === '', 'Local search included another location');
+    await page.click('.pp-search-everywhere');
+    await card(7).waitFor();
+    check((await ids('#company-list')).join() === '7', 'Expanding a search did not reveal the matching job');
+    check(await urlParam('q') === 'local reporting' && await urlParam('category') === 'news',
+        'Expanding a search cleared the query or category');
+    check(await page.locator('#listing-location').inputValue() === 'extended', 'Location filter did not update');
+    await page.click('#desktop-browse .listing-reset');
     await page.focus('#listing-location');
     await page.keyboard.press('End');
     await card(7).waitFor();
@@ -274,6 +299,12 @@ async (page) => {
     check((await ids('#company-list')).join() === '1,2,3,4,5,6,7,11,12', 'Older posts did not follow the regular feed');
     check(await urlParam('older') === '1', 'Earlier posts preference is missing from the URL');
     check((await card(11).textContent()).includes('Updated'), 'Older job lacks its employer update date');
+    check(await card(12).locator('.pp-data-loc').textContent() === 'Remote · Approved US states', 'HQ shown as the remote location');
+    check(await card(12).locator('.pp-work-summary').textContent() === 'About 12 months', 'Approximate term missing');
+    check(await card(12).locator('.pp-data-sal').textContent() === 'Up to $120k/yr', 'Annual rate mistaken for contract pay');
+    await card(12).locator('.pp-card-toggle').click();
+    check((await card(12).locator('.pp-work').textContent()).includes('Occasional travel'), 'Remote travel requirement lost');
+    check(await card(12).locator('.pp-work-summary').isVisible(), 'Duration hidden without a replacement');
     await page.selectOption('#listing-location', 'local');
     check((await ids('#company-list')).join() === '1,2,3,4,5,6,11', 'Local filter admitted an older exception');
     check(await card(11).locator('.pp-data-loc').isHidden(), 'Hybrid location repeated the default city');
@@ -303,6 +334,17 @@ async (page) => {
     check((await ids('#m-feed')).length === 7, 'Additional locations missing on mobile');
     await page.selectOption('.m-location-select', 'remote');
     check((await ids('#m-feed')).join() === '2,7', 'Remote filter failed on mobile');
+    await page.click('#m-filter-dialog .settings-done');
+    await page.fill('#mobile-browse .listing-search', 'Sony Studio');
+    await page.press('#mobile-browse .listing-search', 'Enter');
+    await page.click('.pp-search-everywhere');
+    check((await ids('#m-feed')).join() === '1', 'Mobile search lost matching local job');
+    check(await urlParam('q') === 'Sony Studio' && await urlParam('locations') === 'extended', 'Mobile search lost filters');
+    check(moreRequests === 1, 'Expanding a mobile search did not reuse cached jobs');
+    await page.fill('#mobile-browse .listing-search', '');
+    await page.press('#mobile-browse .listing-search', 'Enter');
+    await page.click('#show-filters');
+    await page.selectOption('.m-location-select', 'remote');
     await page.click('.m-filter-views .listing-updates');
     check((await ids('#m-feed')).join() === '2,7,12', 'Earlier remote results were missing on mobile');
     check(await page.locator('.m-filter-views .listing-updates').getAttribute('aria-pressed') === 'true',
@@ -321,6 +363,7 @@ async (page) => {
     const link = await page.locator('.m-overlay-apply').boundingBox();
     check(link && link.y < 460, 'Original posting link was buried below the description');
     check((await page.textContent('dialog[open] .pp-work')).includes('three days a week'), 'Mobile schedule missing');
+    check((await page.textContent('dialog[open] .pp-work')).includes('News role only'), 'Office restriction missing');
     await page.click('dialog[open] .pp-match summary');
     check(await page.textContent('dialog[open] .pp-match li') === jobs[2].match_reasons[0], 'Mobile explanation missing');
     await page.keyboard.press('Escape');
@@ -369,6 +412,12 @@ async (page) => {
     await card(7).locator('.pp-action-save').click();
     await page.click('#status-filter-group [data-status="saved"]');
     check((await ids('#company-list')).join() === '7', 'Guest saved job from another location disappeared');
+    await page.click('#sign-in-btn');
+    check(await page.locator('#auth-dialog .guest-history-note').isVisible(), 'Guest history was not explained before sign-in');
+    await page.keyboard.press('Escape');
+    await page.click('#show-alerts');
+    check(await page.locator('#digest .guest-history-note').isVisible(), 'Guest history was not explained before subscription');
+    await page.keyboard.press('Escape');
     check(await page.locator('#listing-location').isDisabled(), 'Location filter was active for saved jobs');
     failExtras = true;
     await page.goto('http://localhost:8080/?locations=remote');

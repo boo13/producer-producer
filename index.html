@@ -27,7 +27,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=JetBrains+Mono:wght@400;500;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/list.css?v=20261226-8">
+    <link rel="stylesheet" href="css/list.css?v=20261226-9">
 </head>
 
 <body>
@@ -73,37 +73,6 @@
                 <button type="button" class="btn-refresh" id="refresh-btn" aria-label="Refresh listings">↻</button>
             </div>
         </section>
-
-        <dialog id="digest" class="settings-dialog" aria-labelledby="digest-title">
-            <div class="settings-heading">
-                <h2 id="digest-title">Email alerts</h2>
-                <button type="button" class="settings-close" aria-label="Close email alerts">×</button>
-            </div>
-            <form class="newsletter-form" id="newsletter-form" novalidate>
-                <p class="newsletter-label">Get new listings by email</p>
-                <div class="newsletter-fields">
-                    <input type="email" class="newsletter-email" id="newsletter-email" placeholder="your@email.com" autocomplete="email" required>
-                    <button type="submit" class="newsletter-submit">Subscribe</button>
-                </div>
-                <p class="newsletter-status is-hidden" id="newsletter-status"></p>
-            </form>
-
-            <div class="otp-section is-hidden" id="otp-section">
-                <p class="newsletter-label">Enter the 6-digit code from your email</p>
-                <div class="newsletter-fields">
-                    <input type="text" class="newsletter-email" id="otp-input" placeholder="000000" maxlength="6" autocomplete="one-time-code" inputmode="numeric">
-                    <button type="button" class="newsletter-submit" id="otp-submit">Verify →</button>
-                </div>
-                <p class="newsletter-status is-hidden" id="otp-status"></p>
-            </div>
-
-            <div class="digest-preferences is-hidden" id="digest-preferences">
-                <p class="newsletter-label">Daily digest</p>
-                <p class="digest-preferences-copy" id="digest-preferences-copy" aria-live="polite">Loading your email preference…</p>
-                <button type="button" class="digest-preferences-toggle" id="digest-preferences-toggle" disabled>Update preference</button>
-                <p class="newsletter-status is-hidden" id="digest-preferences-status"></p>
-            </div>
-        </dialog>
 
         <div class="listings-content-area">
             <div class="listings-main">
@@ -207,13 +176,45 @@
         </div>
     </footer>
 
+    <dialog id="digest" class="settings-dialog" aria-labelledby="digest-title">
+        <div class="settings-heading">
+            <h2 id="digest-title">Email alerts</h2>
+            <button type="button" class="settings-close" aria-label="Close email alerts">×</button>
+        </div>
+        <form class="newsletter-form" id="newsletter-form" novalidate>
+            <p class="newsletter-label">Get new listings by email</p>
+            <p class="guest-history-note is-hidden">Guest jobs stay on this device. Sign out to see them.</p>
+            <div class="newsletter-fields">
+                <input type="email" class="newsletter-email" id="newsletter-email" aria-label="Email address" placeholder="your@email.com" autocomplete="email" required>
+                <button type="submit" class="newsletter-submit">Subscribe</button>
+            </div>
+            <p class="newsletter-status is-hidden" id="newsletter-status"></p>
+        </form>
+
+        <div class="otp-section is-hidden" id="otp-section">
+            <p class="newsletter-label">Enter the 6-digit code from your email</p>
+            <div class="newsletter-fields">
+                <input type="text" class="newsletter-email" id="otp-input" aria-label="6-digit code" placeholder="000000" maxlength="6" autocomplete="one-time-code" inputmode="numeric">
+                <button type="button" class="newsletter-submit" id="otp-submit">Verify →</button>
+            </div>
+            <p class="newsletter-status is-hidden" id="otp-status"></p>
+        </div>
+
+        <div class="digest-preferences is-hidden" id="digest-preferences">
+            <p class="newsletter-label">Daily digest</p>
+            <p class="digest-preferences-copy" id="digest-preferences-copy" aria-live="polite">Loading your email preference…</p>
+            <button type="button" class="digest-preferences-toggle" id="digest-preferences-toggle" disabled>Update preference</button>
+            <p class="newsletter-status is-hidden" id="digest-preferences-status" role="status"></p>
+        </div>
+    </dialog>
+
     <dialog class="auth-dialog is-hidden" id="auth-dialog" aria-labelledby="auth-dialog-title">
         <button type="button" class="auth-dialog-backdrop" id="auth-dialog-backdrop" aria-label="Close sign in"></button>
         <section class="auth-dialog-panel">
             <button type="button" class="auth-dialog-close" id="auth-dialog-close" aria-label="Close sign in">×</button>
-            <p class="auth-dialog-kicker">Account access</p>
-            <h2 class="auth-dialog-title" id="auth-dialog-title">Sign in to save and track jobs.</h2>
-            <p class="auth-dialog-copy">We’ll email a 6-digit code for account access.</p>
+            <h2 class="auth-dialog-title" id="auth-dialog-title">Sign in</h2>
+            <p class="auth-dialog-copy">We’ll email you a 6-digit code.</p>
+            <p class="guest-history-note is-hidden">Guest jobs stay on this device. Sign out to see them.</p>
 
             <form class="auth-form" id="auth-form" novalidate>
                 <label class="auth-label" for="auth-email">Email address</label>
@@ -231,7 +232,7 @@
             <div class="auth-otp-section is-hidden" id="auth-otp-section">
                 <label class="auth-label" for="auth-otp-input">6-digit code</label>
                 <div class="newsletter-fields auth-fields">
-                    <input type="text" class="newsletter-email" id="auth-otp-input" placeholder="000000" maxlength="6" autocomplete="one-time-code" inputmode="numeric">
+                    <input type="text" class="newsletter-email" id="auth-otp-input" aria-label="6-digit code" placeholder="000000" maxlength="6" autocomplete="one-time-code" inputmode="numeric">
                     <button type="button" class="newsletter-submit" id="auth-otp-submit">Verify</button>
                 </div>
                 <p class="newsletter-status is-hidden" id="auth-otp-status"></p>
@@ -241,7 +242,7 @@
 
     <script src="js/api.js?v=20261226-5"></script>
     <script src="js/auth.js?v=20260408"></script>
-    <script src="js/list.js?v=20261226-8"></script>
+    <script src="js/list.js?v=20261226-9"></script>
     <script>
         (function () {
             document.addEventListener('keydown', function (e) {
@@ -260,11 +261,10 @@
         <div class="m-wordmark">producer<span class="m-wordmark-dot">·</span>producer</div>
         <div class="m-account-controls">
           <button type="button" class="m-sign-in-btn" id="m-sign-in-btn">Sign in</button>
-          <button type="button" class="m-digest-btn is-hidden" id="m-digest-btn" disabled>Digest</button>
+          <button type="button" class="m-digest-btn is-hidden" id="m-digest-btn" aria-haspopup="dialog" disabled>Digest</button>
           <button type="button" class="m-avatar paper-dark is-hidden" id="m-account-btn" aria-label="Sign out"></button>
         </div>
       </div>
-      <p class="m-digest-status paper-bg is-hidden" id="m-digest-status" role="status"></p>
       <div class="paper-bg" id="mobile-browse"></div>
       <div class="m-callsheet-row paper-bg">
         <div id="m-status-tabs" class="status-chips"></div>
