@@ -4,7 +4,9 @@ async (page) => {
     const pending = new Map();
     const actions = new Map();
     let failStatusRead = false;
+    let failConfigRead = false;
     let feedRequests = 0;
+    const preferenceChanges = [];
     const jobs = [
         {
             id: 1,
@@ -136,6 +138,7 @@ async (page) => {
 
         if (path === '/users/me/config' && request.method() === 'GET') {
             const user = requireUser(request);
+            if (failConfigRead) return json({ detail: 'Temporarily unavailable' }, 503);
             if (!user.config) {
                 user.config = {
                     id: users.size,
@@ -152,9 +155,11 @@ async (page) => {
         if (path === '/users/me/config' && request.method() === 'PUT') {
             const user = requireUser(request);
             const body = request.postDataJSON();
+            if (body.version !== user.config.version) return json({ detail: 'Changed elsewhere' }, 409);
+            preferenceChanges.push(body);
             user.config = {
                 ...user.config,
-                digest_enabled: body.digest_enabled,
+                ...body,
                 version: user.config.version + 1,
                 updated_at: new Date().toISOString(),
                 unsubscribe_token: user.config.unsubscribe_token || `unsubscribe-${user.email}`,
@@ -307,7 +312,7 @@ async (page) => {
     await page.click('#newsletter-form button[type="submit"]');
     await page.fill('#otp-input', '123456');
     await page.click('#otp-submit');
-    await expectText('#digest-preferences-copy', 'New jobs scoring 60 or higher');
+    await page.waitForFunction(() => document.querySelector('#digest-score').value === '60');
     const subscriber = users.get('subscriber@example.com');
     if (!subscriber.config?.digest_enabled) throw new Error('Newsletter verification did not opt in');
     await expectText('#digest-preferences-copy', 'Waiting for the next daily check');
@@ -340,10 +345,15 @@ async (page) => {
     await page.click('#m-digest-btn');
     await page.waitForSelector('#digest[open]');
     await expectText('#digest-preferences-toggle', 'Subscribe');
+    await page.selectOption('#digest-score', '75');
     if (mobileSubscriber.config.version !== originalVersion) throw new Error('Opening alerts changed the subscription');
+    if (await page.isVisible('#digest-score-save')) throw new Error('An unsubscribed user could save a score as consent');
     await page.click('#digest-preferences-toggle');
     await expectText('#m-digest-btn', 'Digest on');
+    if (mobileSubscriber.config.digest_threshold !== 75) throw new Error('The chosen score was not applied on subscription');
     await expectText('#digest-preferences-copy', 'Waiting for the next daily check');
+    await page.selectOption('#digest-score', '90');
+    await page.waitForSelector('#digest-score-save');
     await page.keyboard.press('Escape');
     await page.waitForSelector('#digest[open]', { state: 'hidden' });
     await page.setViewportSize({ width: 320, height: 360 });
@@ -355,8 +365,30 @@ async (page) => {
     await page.click('#m-digest-btn');
     await expectText('#digest-preferences-toggle', 'Unsubscribe');
     if (!mobileSubscriber.config.digest_enabled) throw new Error('Opening alerts unsubscribed a user');
+    if (await page.inputValue('#digest-score') !== '75') throw new Error('Closing alerts saved an unconfirmed edit');
+    await page.selectOption('#digest-score', '0');
+    await page.click('#digest-score-save');
+    await expectText('#digest-preferences-status', 'Minimum score saved');
+    if (mobileSubscriber.config.digest_threshold !== 0 || !mobileSubscriber.config.digest_enabled) {
+        throw new Error('Saving all scores changed consent or lost the zero threshold');
+    }
+    if ('digest_enabled' in preferenceChanges.at(-1)) throw new Error('Score update included a consent change');
+    mobileSubscriber.config.version++;
+    mobileSubscriber.config.digest_threshold = 72.5;
+    await page.selectOption('#digest-score', '80');
+    failConfigRead = true;
+    await page.click('#digest-score-save');
+    await expectText('#digest-preferences-status', 'settings changed elsewhere');
+    await expectText('#digest-preferences-toggle', 'Retry');
+    const requestsBeforeRetry = preferenceChanges.length;
+    failConfigRead = false;
+    await page.click('#digest-preferences-toggle');
+    await page.waitForFunction(() => document.querySelector('#digest-score').value === '72.5');
+    if (requestsBeforeRetry !== preferenceChanges.length) throw new Error('Retry changed the subscription');
+    await page.selectOption('#digest-score', '90');
     await page.click('#digest-preferences-toggle');
     await expectText('#m-digest-btn', 'Digest off');
+    if (mobileSubscriber.config.digest_threshold !== 72.5) throw new Error('Unsubscribe saved an unconfirmed threshold');
     await page.click('#digest .settings-close');
     await page.setViewportSize({ width: 390, height: 844 });
 

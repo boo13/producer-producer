@@ -54,6 +54,7 @@
     var activeAccount;
     var statusWrites = new Map();
     var statusRevision = 0;
+    let digestLoadRevision = 0;
     var accountStatusFailed = false;
     var searchTimer = null;
     var overlayOpener = null;
@@ -102,6 +103,9 @@
         digestPreferencesCopy: $id('digest-preferences-copy'),
         digestPreferencesToggle: $id('digest-preferences-toggle'),
         digestPreferencesStatus: $id('digest-preferences-status'),
+        digestScoreForm: $id('digest-score-form'),
+        digestScore: $id('digest-score'),
+        digestScoreSave: $id('digest-score-save'),
     };
 
     function isAuthenticated() {
@@ -2262,6 +2266,19 @@
         });
 
         els.digestPreferencesToggle?.addEventListener('click', toggleDigestPreference);
+        els.digestScore?.addEventListener('change', () => {
+            if (!state.userConfig) return;
+            const changed = Number(els.digestScore.value) !== (state.userConfig.digest_threshold ?? 60);
+            const canSave = state.userConfig.digest_enabled && changed;
+            els.digestScoreSave.classList.toggle('is-hidden', !canSave);
+            els.digestScoreSave.disabled = !canSave;
+            els.digestPreferencesStatus?.classList.add('is-hidden');
+        });
+        els.digestScoreForm?.addEventListener('submit', event => {
+            event.preventDefault();
+            if (!state.userConfig?.digest_enabled || els.digestScoreSave.disabled) return;
+            updateDigestSetting({ digest_threshold: Number(els.digestScore.value) });
+        });
         getMobileDigestBtn()?.addEventListener('click', openDigestDialog);
     }
 
@@ -2275,6 +2292,10 @@
         const dialog = $id('digest');
         if (!dialog || dialog.open) return;
         showGuestHistoryNote(dialog);
+        if (state.userConfig && !els.digestPreferencesToggle.disabled) {
+            renderDigestPreference();
+            els.digestPreferencesStatus?.classList.add('is-hidden');
+        }
         if (isAuthenticated() && !state.userConfig && !getMobileDigestBtn()?.disabled) {
             loadDigestPreference();
         }
@@ -2315,9 +2336,21 @@
         mobileDigestBtn?.classList.remove('is-hidden');
 
         if (els.digestPreferencesCopy) {
-            els.digestPreferencesCopy.textContent = enabled
-                ? 'New jobs scoring ' + threshold + ' or higher. ' + outcome
-                : 'Email alerts are off.';
+            els.digestPreferencesCopy.textContent = enabled ? outcome : 'Email alerts are off.';
+        }
+        if (els.digestScore) {
+            const select = els.digestScore;
+            select.querySelector('[data-custom]')?.remove();
+            if (![...select.options].some(option => Number(option.value) === threshold)) {
+                const option = new Option(threshold + '+', String(threshold));
+                option.dataset.custom = 'true';
+                select.appendChild(option);
+            }
+            select.value = String(threshold);
+            select.disabled = false;
+            els.digestScoreSave.disabled = true;
+            els.digestScoreSave.classList.add('is-hidden');
+            els.digestScoreForm.classList.remove('is-hidden');
         }
         if (els.digestPreferencesToggle) {
             els.digestPreferencesToggle.textContent = enabled ? 'Unsubscribe' : 'Subscribe';
@@ -2331,8 +2364,11 @@
     }
 
     async function loadDigestPreference() {
+        const revision = ++digestLoadRevision;
+        const account = accountKey();
         var mobileDigestBtn = getMobileDigestBtn();
-        if (!isAuthenticated()) {
+        els.digestScoreForm?.classList.add('is-hidden');
+        if (account === null) {
             state.userConfig = null;
             els.digestPreferences?.classList.add('is-hidden');
             mobileDigestBtn?.classList.add('is-hidden');
@@ -2344,7 +2380,10 @@
         if (els.digestPreferencesCopy) {
             els.digestPreferencesCopy.textContent = 'Loading your email preference…';
         }
-        if (els.digestPreferencesToggle) els.digestPreferencesToggle.disabled = true;
+        if (els.digestPreferencesToggle) {
+            els.digestPreferencesToggle.textContent = 'Loading';
+            els.digestPreferencesToggle.disabled = true;
+        }
         if (mobileDigestBtn) {
             mobileDigestBtn.textContent = 'Digest…';
             mobileDigestBtn.disabled = true;
@@ -2352,13 +2391,21 @@
 
         try {
             const config = await window.api.getUserConfig();
-            if (!isAuthenticated() || config.user_id !== window.api.getCurrentUser()?.id) return;
+            if (revision !== digestLoadRevision || account !== accountKey()) return;
+            if (config.user_id !== window.api.getCurrentUser()?.id) throw new Error('Account mismatch');
             const oldCities = preferredCities().join('|');
             state.userConfig = config;
             syncCityButtons();
             if (oldCities !== preferredCities().join('|')) renderListings();
             renderDigestPreference();
         } catch {
+            if (revision !== digestLoadRevision || account !== accountKey()) return;
+            state.userConfig = null;
+            syncCityButtons();
+            if (els.digestPreferencesToggle) {
+                els.digestPreferencesToggle.textContent = 'Retry';
+                els.digestPreferencesToggle.disabled = false;
+            }
             if (els.digestPreferencesCopy) {
                 els.digestPreferencesCopy.textContent = 'Email preferences are temporarily unavailable.';
             }
@@ -2370,39 +2417,48 @@
         }
     }
 
-    async function toggleDigestPreference() {
-        const account = activeAccount;
-        const control = els.digestPreferencesToggle;
+    function toggleDigestPreference() {
         if (!state.userConfig) {
-            await loadDigestPreference();
-            if (!state.userConfig || activeAccount !== account) return;
+            els.digestPreferencesStatus?.classList.add('is-hidden');
+            loadDigestPreference();
+            return;
         }
+        const digest_enabled = !state.userConfig.digest_enabled;
+        const changes = { digest_enabled };
+        if (digest_enabled && Number(els.digestScore.value) !== (state.userConfig.digest_threshold ?? 60)) {
+            changes.digest_threshold = Number(els.digestScore.value);
+        }
+        updateDigestSetting(changes);
+    }
 
-        var nextEnabled = !state.userConfig.digest_enabled;
-        var mobileDigestBtn = getMobileDigestBtn();
-        if (els.digestPreferencesToggle) els.digestPreferencesToggle.disabled = true;
+    async function updateDigestSetting(changes) {
+        const account = activeAccount;
+        if (!state.userConfig || account === null || els.digestPreferencesToggle.disabled) return;
+        const control = 'digest_enabled' in changes ? els.digestPreferencesToggle : els.digestScore;
+        const mobileDigestBtn = getMobileDigestBtn();
+        els.digestPreferencesToggle.disabled = true;
+        els.digestScore.disabled = true;
+        els.digestScoreSave.disabled = true;
         if (mobileDigestBtn) mobileDigestBtn.disabled = true;
 
         try {
             const updated = await window.api.updateUserConfig({
                 version: state.userConfig.version,
-                digest_enabled: nextEnabled,
+                ...changes,
             });
-            if (activeAccount !== account) return;
+            if (activeAccount !== account || account !== accountKey()) return;
+            if (updated.user_id !== window.api.getCurrentUser()?.id) throw new Error('Account mismatch');
             state.userConfig = updated;
             renderDigestPreference();
-            if (els.digestPreferencesStatus) {
-                els.digestPreferencesStatus.textContent = nextEnabled
-                    ? 'Daily digest subscribed.'
-                    : 'Daily digest unsubscribed.';
-                els.digestPreferencesStatus.className = 'newsletter-status newsletter-status--success';
-            }
-        } catch {
-            if (activeAccount !== account) return;
-            if (els.digestPreferencesStatus) {
-                els.digestPreferencesStatus.textContent = 'Could not update your email preference.';
-                els.digestPreferencesStatus.className = 'newsletter-status newsletter-status--error';
-            }
+            const message = 'digest_enabled' in changes
+                ? (changes.digest_enabled ? 'Daily digest subscribed.' : 'Daily digest unsubscribed.')
+                : 'Minimum score saved.';
+            setInlineStatus(els.digestPreferencesStatus, message, 'success');
+        } catch (error) {
+            if (activeAccount !== account || account !== accountKey()) return;
+            setInlineStatus(els.digestPreferencesStatus, error.status === 409
+                ? 'Your settings changed elsewhere. Review them and try again.'
+                : 'Could not save your email settings. Try again.', 'error');
             await loadDigestPreference();
         } finally {
             if (activeAccount === account && $id('digest')?.open && document.activeElement === document.body) {
