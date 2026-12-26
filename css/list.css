@@ -563,17 +563,11 @@ input {
     cursor: pointer;
 }
 
-.auth-dialog-kicker,
 .auth-label {
     font-family: var(--font-mono);
     font-size: 0.62rem;
     letter-spacing: 0.12em;
     text-transform: uppercase;
-}
-
-.auth-dialog-kicker {
-    margin: 0 0 0.7rem;
-    color: var(--accent);
 }
 
 .auth-dialog-title {
@@ -585,7 +579,8 @@ input {
     color: var(--ink);
 }
 
-.auth-dialog-copy {
+.auth-dialog-copy,
+.guest-history-note {
     margin: 0.8rem 0 0;
     color: var(--ink-mute);
     font-size: 0.86rem;
@@ -1138,6 +1133,10 @@ input {
 .m-empty-sub {
     font-size: 0.82rem;
     color: var(--ink-mute);
+}
+
+.pp-search-everywhere {
+    margin-top: 0.6rem;
 }
 
 /* ── Unified Listing Card ───────────────────────────────────────────────── */
@@ -1821,19 +1820,11 @@ input {
   color: var(--ink-mute);
   padding: 7px 2px;
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   cursor: pointer;
-}
-
-.m-digest-status {
-  margin: 0;
-  padding: 0 16px 8px;
-  color: var(--ink-mute);
-  font-size: 12px;
-  line-height: 1.4;
 }
 
 .m-digest-btn:disabled {
