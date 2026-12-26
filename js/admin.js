@@ -473,27 +473,27 @@
         const legend = $id('pipeline-legend');
         if (!bar || !counts) return;
 
-        const total = (counts.passed || 0) + (counts.failed || 0) + (counts.pending || 0);
+        const groups = [
+            ['pass', 'Matches', counts.passed],
+            ['exception', 'More', counts.exceptions],
+            ['fail', 'Filtered', counts.failed],
+            ['pending', 'Pending', counts.pending],
+        ].map(([key, label, value]) => ({ key, label, count: Math.max(0, Number(value) || 0) }));
+        const total = groups.reduce((sum, group) => sum + group.count, 0);
         if (total === 0) {
             bar.innerHTML = '';
             if (legend) legend.innerHTML = '<span>No data</span>';
             return;
         }
 
-        const pctPass = ((counts.passed / total) * 100).toFixed(1);
-        const pctFail = ((counts.failed / total) * 100).toFixed(1);
-        const pctPend = ((counts.pending / total) * 100).toFixed(1);
-
-        bar.innerHTML =
-            `<div class="pipeline-segment pass" style="width:${pctPass}%">${fmt(counts.passed)}</div>` +
-            `<div class="pipeline-segment fail" style="width:${pctFail}%">${fmt(counts.failed)}</div>` +
-            `<div class="pipeline-segment pending" style="width:${pctPend}%">${fmt(counts.pending)}</div>`;
-
+        const share = count => count * 100 / total;
+        bar.innerHTML = groups.filter(group => group.count).map(({ key, count }) =>
+            `<div class="pipeline-segment ${key}" style="width:${share(count)}%">${fmt(count)}</div>`
+        ).join('');
         if (legend) {
-            legend.innerHTML =
-                `<span>✓ Pass ${fmt(counts.passed)} (${pctPass}%)</span>` +
-                `<span>✗ Fail ${fmt(counts.failed)} (${pctFail}%)</span>` +
-                `<span>⏳ Pending ${fmt(counts.pending)} (${pctPend}%)</span>`;
+            legend.innerHTML = groups.map(({ label, count }) =>
+                `<span>${label} ${fmt(count)} (${share(count).toFixed(1)}%)</span>`
+            ).join('');
         }
     }
 
