@@ -122,7 +122,7 @@ async (page) => {
             return json({ active_opportunities: 54731, active_companies: 240, opportunities_added_24h: 44 });
         }
         if (path === '/opportunities/feed') {
-            if (url.searchParams.get('window') === 'updated') {
+            if (url.searchParams.get('window') === 'older') {
                 olderRequests++;
                 check(url.searchParams.get('filter_status') === 'eligible', 'Update search included unqualified jobs');
                 if (failOlder) return route.fulfill({ status: 503, body: 'Please try again' });
