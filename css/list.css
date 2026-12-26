@@ -489,6 +489,28 @@ input {
     line-height: 1.5;
 }
 
+.digest-score-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0 0 0.8rem;
+    font-size: 0.9rem;
+}
+
+.digest-score-form label {
+    flex: 1 1 9rem;
+}
+
+.digest-score-form select {
+    background: var(--paper);
+    border: 1px solid var(--rule);
+    color: var(--ink);
+    padding: 0.45rem 0.6rem;
+    font: inherit;
+    cursor: pointer;
+}
+
 .digest-preferences-toggle {
     border: 1px solid var(--ink-mute);
     background: transparent;
