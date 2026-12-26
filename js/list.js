@@ -35,8 +35,10 @@
         isMobile: window.matchMedia('(max-width: 767px)').matches,
     };
 
-    var localStatusSynced = false;
-    var localSetsLoaded = false;
+    const statusKeys = ['savedIds', 'passedIds', 'appliedIds'];
+    var activeAccount;
+    var statusWrites = new Map();
+    var statusRevision = 0;
     var scoreLoadTimer = null;
     var listingLoadGeneration = 0;
     var undoTimer = null;
@@ -81,26 +83,63 @@
         return document.getElementById('m-digest-btn');
     }
 
-    function loadLocalSets() {
-        ['savedIds', 'passedIds', 'appliedIds'].forEach(function(key) {
+    function accountKey() {
+        if (!isAuthenticated()) return null;
+        const user = window.api.getCurrentUser();
+        return String(user.id || user.email);
+    }
+
+    function changeAccount() {
+        const account = accountKey();
+        if (account === activeAccount) return false;
+        activeAccount = account;
+        statusRevision++;
+        statusWrites.clear();
+        hideUndoToast();
+        statusKeys.forEach(function(key) {
+            state[key].clear();
+            if (account !== null) return;
             try {
-                var raw = localStorage.getItem('pp_' + key);
+                var raw = localStorage.getItem('pp_guest_' + key);
                 if (raw) JSON.parse(raw).forEach(function(id) { state[key].add(id); });
             } catch(e) {}
         });
-        localSetsLoaded = true;
+        return true;
     }
 
-    function saveLocalSet(key) {
+    async function refreshAccountStatuses() {
+        if (activeAccount === null) return;
+        const revision = ++statusRevision;
         try {
-            localStorage.setItem('pp_' + key, JSON.stringify(Array.from(state[key])));
-        } catch(e) {}
+            await Promise.all(statusWrites.values());
+            if (revision !== statusRevision) return;
+            const statuses = await window.api.getOpportunityStatuses();
+            if (revision !== statusRevision || activeAccount !== accountKey()) return;
+            statusKeys.forEach(key => state[key].clear());
+            Object.entries(statuses).forEach(([id, status]) => setLocalStatus(Number(id), status));
+            renderListings();
+            updateMobileCounts();
+        } catch (error) {
+            if (revision !== statusRevision) return;
+            showError('Could not refresh your saved jobs. Please try refresh.');
+        }
     }
 
     function saveStatusSets() {
-        saveLocalSet('savedIds');
-        saveLocalSet('appliedIds');
-        saveLocalSet('passedIds');
+        if (activeAccount !== null) return;
+        statusKeys.forEach(function(key) {
+            try {
+                localStorage.setItem('pp_guest_' + key, JSON.stringify(Array.from(state[key])));
+            } catch(e) {}
+        });
+    }
+
+    function setLocalStatus(id, status) {
+        restoreStatusSnapshot(id, {
+            saved: status === 'todo',
+            passed: status === 'ignored',
+            applied: status === 'applied',
+        });
     }
 
     function statusSnapshot(id) {
@@ -141,13 +180,14 @@
         }
     }
 
-    function showUndoToast(opp, status, prev, statusSync) {
+    function showUndoToast(opp, status, prev) {
         var toast = document.getElementById('undo-toast');
         var text = document.getElementById('undo-toast-text');
         if (!toast || !text) return;
 
-        pendingUndo = { opp: opp, prev: prev, statusSync: statusSync || Promise.resolve() };
-        text.textContent = statusLabel(status) + ' — ' + (opp.title || 'Untitled role');
+        pendingUndo = { opp: opp, prev: prev };
+        text.textContent = statusLabel(status) + (activeAccount === null ? ' on this device' : '') +
+            ' — ' + (opp.title || 'Untitled role');
         toast.classList.remove('is-hidden');
 
         if (undoTimer) clearTimeout(undoTimer);
@@ -168,35 +208,27 @@
         updateMobileCounts();
         hideUndoToast();
 
-        if (priorStatus && isAuthenticated() && window.api.updateOpportunityStatus) {
-            undo.statusSync.finally(function() {
-                return window.api.updateOpportunityStatus(undo.opp.id, priorStatus, { score: undo.opp.score });
-            }).catch(console.error);
-        }
+        persistStatus(undo.opp, priorStatus);
     }
 
-    function syncLocalStatusToServer() {
-        if (!localSetsLoaded || localStatusSynced || !isAuthenticated() || !window.api.updateOpportunityStatus) return;
-        localStatusSynced = true;
-
-        var calls = [];
-        state.savedIds.forEach(function(id) {
-            calls.push(window.api.updateOpportunityStatus(id, 'todo').catch(function(err) {
-                console.error('Failed to sync saved status:', err);
-            }));
+    function persistStatus(opp, status) {
+        const account = activeAccount;
+        if (account === null) return;
+        statusRevision++;
+        const prior = statusWrites.get(opp.id) || Promise.resolve();
+        const write = prior.then(function() {
+            if (account !== activeAccount || account !== accountKey()) return;
+            if (status === null) return window.api.clearOpportunityStatus(opp.id);
+            return window.api.updateOpportunityStatus(opp.id, status);
+        }).catch(function() {
+            if (account !== activeAccount || statusWrites.get(opp.id) !== write) return;
+            hideUndoToast();
+            showError('Your change could not be saved. Please try again.');
+            refreshAccountStatuses();
+        }).finally(function() {
+            if (statusWrites.get(opp.id) === write) statusWrites.delete(opp.id);
         });
-        state.appliedIds.forEach(function(id) {
-            calls.push(window.api.updateOpportunityStatus(id, 'applied').catch(function(err) {
-                console.error('Failed to sync applied status:', err);
-            }));
-        });
-        state.passedIds.forEach(function(id) {
-            calls.push(window.api.updateOpportunityStatus(id, 'ignored').catch(function(err) {
-                console.error('Failed to sync passed status:', err);
-            }));
-        });
-
-        return Promise.all(calls);
+        statusWrites.set(opp.id, write);
     }
 
     function clampScore(value) {
@@ -619,6 +651,11 @@
 
     async function fetchAllListings(minScore) {
         if (state.statusFilter !== 'all' && isAuthenticated()) {
+            const account = activeAccount;
+            const statusFilter = state.statusFilter;
+            await Promise.all(statusWrites.values());
+            if (account !== activeAccount || statusFilter !== state.statusFilter) return [];
+            const revision = statusRevision;
             var statusMap = { saved: 'todo', applied: 'applied' };
             var params = {
                 status_filter: statusMap[state.statusFilter],
@@ -636,12 +673,10 @@
             }
             var normalized = results.map(normalizeUserOpportunity).filter(Boolean);
 
-            normalized.forEach(function(opp) {
-                if (opp.user_status === 'todo') state.savedIds.add(opp.id);
-                if (opp.user_status === 'applied') state.appliedIds.add(opp.id);
-            });
-            saveLocalSet('savedIds');
-            saveLocalSet('appliedIds');
+            if (account === activeAccount && statusFilter === state.statusFilter && revision === statusRevision) {
+                state[statusFilter === 'saved' ? 'savedIds' : 'appliedIds'].clear();
+                normalized.forEach(opp => setLocalStatus(opp.id, opp.user_status));
+            }
 
             return dedupeListings(normalized);
         }
@@ -787,35 +822,20 @@
     }
 
     function recordStatus(opp, status, btn) {
+        if (activeAccount !== accountKey()) return;
         var prev = statusSnapshot(opp.id);
-
-        if (status === 'todo') {
-            state.savedIds.add(opp.id);
-            state.passedIds.delete(opp.id);
-            state.appliedIds.delete(opp.id);
-        }
-        if (status === 'applied') {
-            state.appliedIds.add(opp.id);
-            state.savedIds.delete(opp.id);
-            state.passedIds.delete(opp.id);
-        }
-        if (status === 'ignored') {
-            state.passedIds.add(opp.id);
-            state.savedIds.delete(opp.id);
-            state.appliedIds.delete(opp.id);
-        }
-
+        if (statusFromSnapshot(prev) === status) return;
+        setLocalStatus(opp.id, status);
         saveStatusSets();
-        if (btn) btn.classList.add('is-active');
-        updateMobileCounts();
-
-        var statusSync = Promise.resolve();
-        if (isAuthenticated() && window.api.updateOpportunityStatus) {
-            statusSync = window.api.updateOpportunityStatus(opp.id, status, { score: opp.score }).catch(function(err) {
-                console.error(err);
+        if (btn) {
+            btn.parentElement.querySelectorAll('.pp-action-btn').forEach(function(action) {
+                action.classList.toggle('is-active', action === btn);
             });
+            if (state.statusFilter !== 'all' || status === 'ignored') renderListings();
         }
-        showUndoToast(opp, status, prev, statusSync);
+        updateMobileCounts();
+        persistStatus(opp, status);
+        showUndoToast(opp, status, prev);
     }
 
     function createListingCard(opp, mode) {
@@ -962,15 +982,10 @@
     }
 
     function getFilteredListings() {
-        var authed = isAuthenticated();
-
         return state.listings.filter(function(opp) {
             if (state.statusFilter === 'all' && state.passedIds.has(opp.id)) return false;
-
-            if (!authed) {
-                if (state.statusFilter === 'saved' && !state.savedIds.has(opp.id)) return false;
-                if (state.statusFilter === 'applied' && !state.appliedIds.has(opp.id)) return false;
-            }
+            if (state.statusFilter === 'saved' && !state.savedIds.has(opp.id)) return false;
+            if (state.statusFilter === 'applied' && !state.appliedIds.has(opp.id)) return false;
 
             return matchesCategory(opp, state.category);
         });
@@ -1483,8 +1498,15 @@
         updateStatusVisibility();
         updateMobileCounts();
 
-        if (isAuth) {
-            syncLocalStatusToServer();
+        if (changeAccount()) {
+            if (state.statusFilter !== 'all') {
+                state.statusFilter = 'all';
+                state.listings = [];
+                syncFilterControls();
+                loadListings();
+            }
+            if (isAuth) refreshAccountStatuses();
+            updateMobileCounts();
         }
 
         renderListings();
@@ -1868,7 +1890,7 @@
 
     window.addEventListener('hashchange', showDigestSettings);
     document.addEventListener('DOMContentLoaded', function() {
-        loadLocalSets();
+        changeAccount();
         renderMobileFilters();
         updateMobileCounts();
         bindDomReadyEvents();
@@ -1884,7 +1906,7 @@
         }
         showDigestSettings();
         if (isAuthenticated()) {
-            syncLocalStatusToServer();
+            refreshAccountStatuses();
         }
         loadListings();
         fetchPublicCounters();
