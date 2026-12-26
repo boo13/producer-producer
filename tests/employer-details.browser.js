@@ -158,6 +158,61 @@ async page => {
             'A familiar office stayed visible for a single result');
         jobs.pop();
         jobs.pop();
+        const start = jobs.length;
+        const editor = { ...jobs[3], company_name: 'The Weekly', title: 'Senior Editor', salary_raw: '$115,000' };
+        const duties = 'Work with colleagues across the newsroom on daily and enterprise stories. '.repeat(6);
+        jobs.push(
+            { ...editor, id: 11, url: 'https://example.org/jobs/11',
+                description: 'Join the audience engagement team and edit stories for publication. ' +
+                    duties + 'Qualifications of the ideal candidate include: 7+ years of editing experience Attention to detail' },
+            { ...editor, id: 12, url: 'https://example.org/jobs/12', title: 'Senior Producer, Marketing',
+                description: 'Produce video campaigns. Source external vendors, from editors to animators.' },
+            { ...editor, id: 13, url: 'https://example.org/jobs/13', company_name: 'Studio',
+                title: 'Hybrid Senior/Line Producer', description: 'Produce a weekly news show and write scripts.' },
+            { ...editor, id: 14, url: 'https://example.org/jobs/14', company_name: 'Studio',
+                title: 'Managing Editor', description: 'Direct the newsroom and edit articles for publication.\n' +
+                    '8+ years in digital news, editorial operations and audience development.\n' +
+                    '2+ years managing people, providing day-to-day direction and supporting professional development.' },
+            { ...editor, id: 15, url: 'https://example.org/jobs/15', company_name: 'Studio',
+                title: 'Senior Staff Editor', description: 'Edit videos to maximize audience engagement. ' +
+                    duties + 'Qualifications of a successful candidate include: 5+ years of experience preferred.' },
+            { ...editor, id: 16, url: 'https://example.org/jobs/16', company_name: 'Studio',
+                title: 'Producer, Audio/Video', description: 'We are seeking a skilled video producer/editor for a daily show.' },
+            { ...editor, id: 17, url: 'https://example.org/jobs/17', company_name: 'Studio',
+                title: 'Senior Producer, Video News', description: 'Hybrid position. Produce news stories. In line with company policy.' },
+        );
+        await page.goto(root + '?locations=extended');
+        await page.waitForFunction(([s, n]) => document.querySelectorAll(s + ' .pp-card-wrap').length === n, [feed, jobs.length]);
+        for (const [query, ids] of [
+            ['The Weekly senior editor', '11'], ['Senior editor audience engagement', '11,15'],
+            ['senior editor engagement audience', ''], ['Studio Hybrid Senior/Line Producer', '13'],
+            ['hybrid', '17,6'], ['Hybrid Senior/Line Producer', '13'], ['line producer', '13'],
+            ['remote New York editor', ''], ['remote Los Angeles editor', '2'],
+            ['managing editor editorial operations', '14'],
+            ['producer and editor', '16'], ['editor producer', '16'], ['video editor', '15,16'],
+        ]) {
+            await search.fill(query);
+            await page.waitForFunction(([s, q, count]) => new URL(location.href).searchParams.get('q') === q &&
+                document.querySelectorAll(s + ' .pp-card-wrap').length === count, [feed, query, ids ? ids.split(',').length : 0]);
+            check(await visible() === ids, query + ' returned ' + await visible());
+            if (query === 'Senior editor audience engagement') {
+                check(await page.locator(feed + ' .pp-card-wrap').first().getAttribute('data-opportunity-id') === '11',
+                    'An incidental mention outranked the team name');
+                check((await card(11).locator('.pp-search-excerpt').innerText()).includes('audience engagement team'),
+                    'The reason for the match was missing');
+            }
+        }
+        await search.fill('');
+        await page.waitForFunction(([s, n]) => document.querySelectorAll(s + ' .pp-card-wrap').length === n, [feed, jobs.length]);
+        for (const id of [11, 14, 15]) await card(id).locator('.pp-card-toggle').click();
+        check((await card(11).locator('.pp-bullets').innerText()).includes('Ideally, 7+ years of editing experience'),
+            'The employer’s preference was lost or stated as a requirement');
+        const experience = await card(14).locator('.pp-bullets').innerText();
+        check(experience.includes('8+ years in digital news') && experience.includes('2+ years managing people'),
+            'Editorial or management experience disappeared');
+        check(!(await card(15).locator('.pp-bullets').innerText()).includes('5+ years'),
+            'Preferred experience was presented as required');
+        jobs.length = start;
         jobs[1] = original;
         results.push(width);
     }
