@@ -461,7 +461,7 @@ class APIClient {
             queryParams.append('min_score', params.min_score);
         }
         if (params.filter_status) queryParams.append('filter_status', params.filter_status);
-        if (params.window === 'updated') queryParams.append('window', 'updated');
+        if (['updated', 'older'].includes(params.window)) queryParams.append('window', params.window);
         if (params.limit) queryParams.append('limit', params.limit);
         if (params.offset) queryParams.append('offset', params.offset);
         if (params.company_id) queryParams.append('company_id', params.company_id);

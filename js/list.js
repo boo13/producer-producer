@@ -1448,7 +1448,7 @@
     function loadAdditionalResults() {
         if (loadingListings || listingLoadFailed) return;
         loadExtraJobs('extraJobs', 'exception');
-        loadExtraJobs('olderJobs', 'eligible', 'updated');
+        loadExtraJobs('olderJobs', 'eligible', 'older');
     }
 
     function sortListings(listings) {
@@ -1687,7 +1687,10 @@
                 coRow.lastElementChild.classList.add('detail-only');
             }
         }
-        if (opp.posted_date && opp.first_seen && fmtDate(opp.first_seen) !== fmtDate(opp.posted_date)) {
+        const checked = listingTimestamp(opp.employer_verified_at);
+        if (!updated && Number.isFinite(checked) && checked <= Date.now() && opp.is_active !== false) {
+            appendDataCell(coRow, 'pp-co-tag detail-only', 'Checked ' + fmtDate(opp.employer_verified_at));
+        } else if (listingTimestamp(opp.first_seen) - listingTimestamp(opp.posted_date) >= 86400000) {
             appendDataCell(coRow, 'pp-co-tag detail-only', 'Added ' + fmtDate(opp.first_seen));
         }
         coRow.querySelectorAll('.pp-co-tag:not(.detail-only)').forEach(tag => {
@@ -2328,7 +2331,7 @@
             state.extraJobs?.length === 0 ? ' · No additional matches today' : ' · All locations';
         const older = status !== 'all' || !state.includeOlder || !state.olderJobs ? '' :
             state.olderJobs?.some(job => state.locationScope === 'local' ? job.filter_status === 'pass' :
-                state.locationScope !== 'remote' || job.is_remote === true) ? ' · Includes older posts' : ' · No older updates';
+                state.locationScope !== 'remote' || job.is_remote === true) ? ' · Includes older posts' : ' · No older posts';
         if (els.resultsCaption) {
             els.resultsCaption.textContent = loadingListings ? 'Loading jobs…' : loadingGuestHistory ? 'Loading tracked jobs…' :
                 countText + score +
@@ -2590,7 +2593,7 @@
         older.type = 'button';
         older.className = 'm-filter-pill listing-updates';
         older.textContent = 'Older posts';
-        older.setAttribute('aria-label', 'Include older posts updated by employers in the last 21 days');
+        older.setAttribute('aria-label', 'Include older posts recently checked or updated by employers');
         views.appendChild(older);
         el.appendChild(views);
     }
