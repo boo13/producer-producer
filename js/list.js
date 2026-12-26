@@ -1236,7 +1236,22 @@
         if (text.length > 175 || /\b(?:years old|years of age|years in business|no experience|experience is not required)\b/i.test(text)) return;
         const years = /^(?:(?:a )?minimum(?: of)? |at least |(?:you |candidates )?must have )?(?:\d{1,2}(?:\s*[-–]\s*\d{1,2})?\s*\+?|(?:one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen)(?: \(\d{1,2}\+?\))?)\s*(?:years?|yrs)\b/i;
         if (!years.test(text)) return;
-        if (/\bexperience\b|\b(?:years|yrs) (?:producing|editing|reporting|writing|shooting|as (?:a|an))\b/i.test(text)) return text;
+        if (/\bexperience\b|\b(?:years|yrs) (?:producing|editing|reporting|writing|shooting|managing|as (?:a|an))\b/i.test(text)) return text;
+        if (/\b(?:years|yrs) in (?:digital news|editorial|journalism|newsrooms?|broadcast|video|creative\/brand strategy|operating social media)\b/i.test(text)) return text;
+    }
+
+    function candidateExperience(opp) {
+        // A flattened list can put qualifications after a long set of duties.
+        // Use just the first complete item and retain an employer's preference.
+        const text = listingDescription(opp).replace(/\s+/g, ' ');
+        const match = text.match(/\bqualifications of (?:a|the) (ideal|successful) candidate(?: include)?:\s*(\d{1,2}\+? years? .{1,175})/i);
+        if (!match) return;
+        // A new capitalized item follows the first experience statement in
+        // these flattened lists. Lowercase words can still be part of it.
+        const first = match[2].split(/\s+(?:A |An |Attention |Mastery |Previous |Prior |Strong )|[.;]\s/)[0].trim();
+        if (first.length >= 175 || optionalQualification.test(first)) return;
+        const item = experienceRequirement(first);
+        if (item) return match[1].toLowerCase() === 'ideal' ? 'Ideally, ' + item : item;
     }
 
     function keyQualification(opp) {
@@ -1250,7 +1265,13 @@
             const portfolio = /\b(?:must (?:have|submit|provide|include|share) (?:a |an |your )?(?:\w+ ){0,2}portfolio|strong portfolio demonstrating)\b/i.test(line);
             return license || portfolio;
         });
-        return essential || candidates.map(experienceRequirement).find(Boolean);
+        if (essential) return essential;
+        const experience = candidates.map(experienceRequirement).filter(Boolean);
+        if (experience.length > 1 && /\byears managing people\b/i.test(experience[1])) {
+            const combined = experience.slice(0, 2).join(' ');
+            if (combined.length <= 175) return combined;
+        }
+        return experience[0] || candidateExperience(opp);
     }
 
     function cardHighlights(opp) {
@@ -2161,7 +2182,12 @@
         if (pay) conditions.push(pay);
         const metadata = [title, company, employerAlias, location, searchText(opp.department), ...conditions].join(' ');
         const body = searchText([opp.requirements, listingDescription(opp)].join(' '));
-        const fields = { title, company, metadata, body, cities, areas, conditions };
+        // A remote option restricted to one state need not apply to every
+        // office listed in the same posting.
+        const offices = locationChoices(opp.location_raw || '');
+        const region = splitPlaces(opp.location_raw || '').map(place => place.match(/^Remote \(([A-Z]{2})\)$/)?.[1]).find(Boolean);
+        const remoteCities = region && new Set(offices.filter(place => place.endsWith(', ' + region)).map(cityKey));
+        const fields = { title, company, metadata, body, cities, areas, conditions, remoteCities };
         searchCache.set(opp, fields);
         return fields;
     }
@@ -2193,7 +2219,7 @@
 
     function videoEditingRank(opp) {
         const lines = postingNotes(opp).lines.filter(line => !employerIntro.test(line));
-        const applicant = lines.find(line => /\b(?:candidate|you(?:'ll|’ll| will| are)|seeking|looking for|as (?:a|an))\b.{0,55}\bvideo editors?\b/i.test(line));
+        const applicant = lines.find(line => /\b(?:candidate|you(?:'ll|’ll| will| are)|seeking|looking for|as (?:a|an))\b.{0,55}\bvideo (?:producer\/)?editors?\b/i.test(line));
         const skill = lines.find(line => /\b(?:video[- ]editing|(?:edit(?:ing|s)?|cut)\s+(?:[a-z-]+\s+){0,2}videos?|edit and (?:publish|produce|deliver) (?:[a-z-]+\s+){0,2}videos?)\b/i.test(line));
         const mention = lines.find(line => /\bvideo editors?\b/i.test(line));
         const line = applicant || skill || mention;
@@ -2205,7 +2231,8 @@
     function searchIntent(value) {
         // Resolve employer names before looking for a city. A query for the
         // New York Post should never match a job that says "post a video".
-        let text = searchText(value);
+        const literal = searchText(value);
+        let text = literal;
         const publisher = text.match(/\b(?:the )?(?:(?:new york|ny) (?:post|times)|washington post|cbs news)\b(?! production\b)/);
         let company = '';
         if (publisher) {
@@ -2225,20 +2252,25 @@
             conditions.push('remote');
         }
         const hasQualifier = city || company || conditions.length;
-        const rest = words.filter(term => !conditions.includes(term)
+        const multipleRoles = words.filter(word => roleNames.includes(word)).length > 1;
+        const rest = words.filter(term => !conditions.includes(term) && !(multipleRoles && term === 'and')
             && !(hasQualifier && ['in', 'at', 'for', 'and'].includes(term)));
-        return { company, city: city?.[0], conditions, query: rest.join(' '), terms: [...new Set(rest)] };
+        return { literal, company, city: city?.[0], conditions, query: rest.join(' '), terms: [...new Set(rest)] };
     }
 
     function searchRank(opp, intent) {
         const { query, terms } = intent;
         if (!query && !intent.city && !intent.company && !intent.conditions.length) return 1;
-        const { title, company, metadata, body, cities, conditions } = searchFields(opp);
+        const { title, company, metadata, body, cities, conditions, remoteCities } = searchFields(opp);
         const contains = (text, word) => (' ' + text + ' ').includes(' ' + word + ' ');
         if (intent.city && !cities.has(intent.city)) return 0;
         const cbsNews = intent.company === 'cbs news' && company === 'cbs'
             && (contains(title, 'cbs news') || contains(body, 'cbs news'));
         if (intent.company && !contains(company, intent.company) && !cbsNews) return 0;
+        if (intent.city && intent.conditions.includes('remote') && remoteCities && !remoteCities.has(intent.city)) return 0;
+        // A word such as "hybrid" can be part of the actual job title.
+        // A search for the entire title should still find that posting.
+        if (query && (intent.literal === title || intent.literal === company + ' ' + title)) return 6;
         if (intent.conditions.some(term => !conditions.includes(term))) return 0;
         if (!query) return 1;
         // Interviewing someone remotely does not make the opening remote.
@@ -2257,23 +2289,34 @@
         if (terms.every(term => contains(title, term))) return 4;
         // Searching for a role should find the person being hired. "Work
         // with producers" is useful context, but isn't a producer opening.
-        if (terms.length === 1 && roleNames.includes(query)) {
-            const wanted = new RegExp('\\b(?:seeking|hiring|looking for|serve as|as (?:a|an|the)|role for)\\b' +
-                '(?: [a-z]+){0,5} ' + query + '\\b');
-            const line = postingNotes(opp).lines.find(item => !employerIntro.test(item) && wanted.test(searchText(item)));
-            if (!line) return 0;
-            searchExcerpts.set(opp, shortExcerpt(line, query));
-            return 2;
-        }
         const missing = terms.filter(term => !contains(metadata, term));
-        if (!missing.length) return 3;
+        const roles = terms.filter(term => roleNames.includes(term));
+        const roleInBody = roles.find(term => !contains(title, term));
+        // "In line with company policy" is not evidence of a line producer.
+        if (contains(query, 'line producer') && !contains(title, 'line producer') && !contains(body, 'line producer')) {
+            return 0;
+        }
         // A producer who edits video is relevant even without "editor" in
-        // the title. A mention of a colleague is weaker, and a separate mention
-        // of the video team does not establish an editing responsibility.
-        if (terms.includes('video') && terms.includes('editor')
+        // the title. Keep the existing distinction between work and a colleague.
+        if (terms.includes('video') && terms.includes('editor') && roles.length === 1 && missing.length
             && missing.every(term => term === 'video' || term === 'editor')) {
             return videoEditingRank(opp);
         }
+        if (roleInBody) {
+            // Some employers explicitly advertise a dual role in the body
+            // while the job title contains only one part of it.
+            if (roles.length > 2) return 0;
+            const target = roles.length === 2
+                ? '(?:' + roles.join(' (?:and )?') + '|' + [...roles].reverse().join(' (?:and )?') + ')'
+                : roleInBody;
+            const wanted = new RegExp('\\b(?:seeking|hiring|looking for|serve as|as (?:a|an|the)|role for)\\b' +
+                '(?: [a-z]+){0,5} ' + target + '\\b');
+            const line = postingNotes(opp).lines.find(item => !employerIntro.test(item) && wanted.test(searchText(item)));
+            if (!line || missing.some(term => !contains(searchText(line), term))) return 0;
+            searchExcerpts.set(opp, shortExcerpt(line, roleInBody));
+            return 2;
+        }
+        if (!missing.length) return 3;
         if (contains(body, query)) {
             const excerpt = matchingExcerpt(opp, query, false);
             if (excerpt) searchExcerpts.set(opp, excerpt);
@@ -2281,7 +2324,20 @@
         }
         // Combine a skill with a company, role or location. Avoid matching
         // unrelated words scattered through a long employer description.
-        if (missing.length !== 1 || !contains(body, missing[0])) return 0;
+        if (missing.length > 1) {
+            // A named team or subject can appear only in the posting. Keep
+            // its words together and require the role in the actual title.
+            const phrase = missing.join(' ');
+            if (!roles.length || !contains(query, phrase) || !contains(body, phrase)) return 0;
+            const excerpt = matchingExcerpt(opp, phrase, false);
+            if (!excerpt) return 0;
+            searchExcerpts.set(opp, excerpt);
+            // A team name is stronger evidence than a passing mention of
+            // the subject elsewhere in the employer's description.
+            const context = searchText(excerpt);
+            return ['team', 'desk', 'department'].some(label => contains(context, phrase + ' ' + label)) ? 3 : 1;
+        }
+        if (!contains(body, missing[0])) return 0;
         const requireDuty = terms.length > 1 && ['video', 'audio', 'photo'].includes(missing[0])
             && terms.some(term => ['editor', 'producer', 'director', 'journalist'].includes(term) && contains(title, term));
         const excerpt = matchingExcerpt(opp, missing[0], requireDuty);
