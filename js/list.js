@@ -2258,8 +2258,10 @@
         var dataGrid = document.createElement('div');
         dataGrid.className = 'pp-data-grid';
 
-        var sal = cardPay(opp);
-        appendDataCell(dataGrid, 'pp-data-sal', sal);
+        const sal = cardPay(opp);
+        const missingPay = /^(?:pay|salary) not listed\.?$/i.test(sal);
+        const payClass = missingPay ? 'pp-data-sal pp-pay-unlisted' + (state.sort === 'pay' ? '' : ' detail-only') : 'pp-data-sal';
+        appendDataCell(dataGrid, payClass, missingPay ? 'Pay not listed' : sal);
         const { place, familiar, fullPlace } = cardLocation(opp, showOffice);
         if (fullPlace) toggle.setAttribute('aria-description', fullPlace);
         if (!familiar) {
@@ -2297,7 +2299,6 @@
                 && (!remoteTravel || workplace.includes(remoteTravel)) && (!travelLimit || workplace.includes(travelLimit));
             appendDataCell(dataGrid, 'pp-work-summary' + (inDetails ? ' summary-only' : ''), arrangement);
         }
-        if (!opp.salary_min && !opp.salary_max && !listedPay(opp)) dataGrid.firstElementChild.classList.add('detail-only');
         if (Array.from(dataGrid.children).every(cell => cell.classList.contains('detail-only'))) {
             dataGrid.classList.add('detail-only');
         }
