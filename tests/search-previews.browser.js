@@ -63,7 +63,10 @@ async page => {
     });
     await page.addInitScript(() => {
         window.copied = [];
-        Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+        window.sent = [];
+        const native = window.innerWidth === 320 ? async data => window.sent.push(data) : undefined;
+        Object.defineProperty(navigator, 'share', { configurable: true, value: native });
+        Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true });
         Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: url => window.copied.push(url) } });
     });
     let checks = 0;
@@ -116,7 +119,13 @@ async page => {
             const original = await readBoard();
             check(await share.getAttribute('href') === preview, 'Share target ' + slug);
             await share.click();
-            check(await page.evaluate(() => window.copied[0]) === preview, 'Copied URL ' + slug);
+            if (width === 320) {
+                const sent = await page.evaluate(() => window.sent[0]);
+                check(sent.url === preview && sent.title === title + ' · Producer-Producer', 'Shared preview ' + slug);
+                check(!sent.text.includes('private'), 'Private filters shared on ' + slug);
+            } else {
+                check(await page.evaluate(() => window.copied[0]) === preview, 'Copied URL ' + slug);
+            }
             blockScript = true;
             const response = await page.goto(preview);
             check(response.status() === 200 && await page.title() === title + ' · Producer-Producer', 'Title ' + slug);

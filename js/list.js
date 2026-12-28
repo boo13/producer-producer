@@ -671,7 +671,25 @@
         if (date.getUTCMonth() !== index || date.getUTCDate() !== Number(day) ||
             calendar[date.getUTCDay()].toLowerCase() !== weekday.toLowerCase() ||
             date.getTime() < postedDay || date.getTime() > postedDay + 90 * 86400000) return '';
-        return 'Closes ' + dates.format(date) + ' at ' + hour + ':' + minute + ' ' + period.toUpperCase() + ' ET';
+        const hours = Number(hour) % 12 + (period.toLowerCase() === 'pm' ? 12 : 0);
+        return {
+            text: dates.format(date) + ' at ' + hour + ':' + minute + ' ' + period.toUpperCase() + ' ET',
+            wallTime: Date.UTC(year, index, Number(day), hours, Number(minute)),
+        };
+    }
+
+    let easternClock;
+    function statedDeadlineLabel(deadline) {
+        if (!deadline) return '';
+        // Compare local calendar minutes. This is a label only, so changes
+        // to the employer's application window never disable the original link.
+        easternClock ||= new Intl.DateTimeFormat('en-US', {
+            timeZone: 'America/New_York', year: 'numeric', month: 'numeric', day: 'numeric',
+            hour: 'numeric', minute: 'numeric', hourCycle: 'h23',
+        });
+        const local = Object.fromEntries(easternClock.formatToParts(Date.now()).map(part => [part.type, part.value]));
+        const now = Date.UTC(local.year, local.month - 1, local.day, local.hour, local.minute);
+        return (now > deadline.wallTime ? 'Deadline was ' : 'Closes ') + deadline.text;
     }
 
     function closingLabel(opp, compact = false) {
@@ -680,7 +698,7 @@
         const value = timed ? opp.closing_at : opp.closing_date;
         // A posting can state a deadline even before the API has a timestamp.
         // Only use the display text when both structured fields are absent.
-        if (opp.closing_at == null && opp.closing_date == null) return postingNotes(opp).sourceClosing || '';
+        if (opp.closing_at == null && opp.closing_date == null) return statedDeadlineLabel(postingNotes(opp).sourceClosing);
         if (!value || (!timed && !/^\d{4}-\d{2}-\d{2}$/.test(value))) return '';
         const stamp = listingTimestamp(value);
         if (!Number.isFinite(stamp) || (!timed && new Date(stamp).toISOString().slice(0, 10) !== value)) return '';
@@ -1665,6 +1683,10 @@
         const sourceClosing = opp.closing_at == null && opp.closing_date == null && opp.is_active === true ?
             employerDeadline(opp, allLines) : '';
         const apply = applicationDetails(lines, allLines, sourceClosing || (opp.closing_at && closingLabel(opp)));
+        if (opp.closing_at == null && opp.closing_date == null && !sourceClosing &&
+            /\bThe application window is 30 days from the date job is posted, unless the number of applicants requires it to close sooner or later\./i.test(listingDescription(opp))) {
+            apply.push('Usually open for 30 days after posting. It may close earlier or later.');
+        }
         // An eligibility requirement belongs in the application section only.
         const eligibility = workplace.findIndex(line => apply.includes(line));
         if (eligibility !== -1) workplace.splice(eligibility, 1);
@@ -3020,6 +3042,16 @@
         if (notes.mode) option = newsroomOption(opp, notes.mode, true) || option;
         const details = [title, gameWork(opp), office, option, travel];
         if (includeTerms) {
+            const assignment = assignmentLabel(opp);
+            if (assignment && !details.some(value => containsTerm(searchText(value), searchText(assignment)))) {
+                const employer = listingEmployer(opp);
+                // Keep a named team together when the employer already ends the heading.
+                if (title.endsWith(' at ' + employer) && assignment.startsWith(employer + ' ')) {
+                    details[0] += assignment.slice(employer.length);
+                } else {
+                    details.splice(1, 0, assignment);
+                }
+            }
             const add = text => {
                 if (text && !details.some(value => value && value.toLowerCase().includes(text.toLowerCase()))) details.push(text);
             };
@@ -3621,7 +3653,7 @@
             .replace(/[’']/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
             .replace(/\b(part|full) time\b/g, '$1time').replace(/\bon site\b/g, 'onsite')
             .replace(/\b(fixed|short|limited) term\b/g, '$1term')
-            .replace(/\b(producer|editor|director|journalist|videographer|photographer|podcast|sample|weekend|night|overnight|evening)s\b/g, '$1')
+            .replace(/\b(producer|editor|director|journalist|videographer|photographer|podcast|sample|weekend|night|overnight|evening|control room)s\b/g, '$1')
             .replace(/\bsr (?=(?:[a-z]+ ){0,2}(?:producer|editor|director|journalist)\b)/g, 'senior ')
             .replace(/\bexec (?=producer\b)/g, 'executive ')
             .replace(/\bpostproduction\b/g, 'post production')
@@ -4194,6 +4226,32 @@
         return false;
     }
 
+    // Match hands-on production work by the employer's verbs. Keep the requested
+    // role and seniority in the title, and quote the work the applicant will do.
+    function productionDutyRank(opp, title, query) {
+        const role = query.match(/\b(?:(?:senior|assistant|associate|executive|field|supervising) )?(?:video )?producer\b/)?.[0];
+        const duty = query.replace(role || '', '').trim().replace(/^who /, '');
+        const guests = /^(?:book(?:s|ing)? guests?|guest booking)$/.test(duty);
+        const camera = role && /^(?:shooter|shoots?)$/.test(duty);
+        if (!guests && !camera) return;
+        if (role && !role.split(' ').every(word => containsTerm(title, word))) return 0;
+        if (camera && containsTerm(title, 'shooter')) return 4;
+        const evidence = guests
+            ? /\b(?:guest booking|guests (?:we|you) book|book(?:s|ing)? (?:interview |on[- ]air |high[- ]profile )?guests?|book(?:s|ing)? [^.!?;]{0,36}\b(?:interviews?|talent|hosts?)\b[^.!?;]{0,16} and guests)\b/i
+            : /\b(?:(?:as|be|seeking|hiring|looking for) (?:a )?(?:[a-z]+ ){0,3}shooter|shoot(?:s|ing)?, (?:and )?(?:edit(?:s|ing)?|writes?|produce)|shoots? and edits?|shoot(?:s|ing)? (?:videos?|interviews?|footage|content)|film(?:s|ing)? (?:with talent|and help produce)|filming, and editing|(?:field producing|directing) and shooting|(?:operate|being) (?:a )?b-camera|shooting (?:pilots?|and non-linear editing experience is a must))\b/i;
+        for (const line of postingLines(opp)) {
+            const match = evidence.exec(line);
+            if (!match) continue;
+            // Some boards flatten duties, preferences and boilerplate onto one line.
+            const context = line.slice(Math.max(0, match.index - 60), match.index + match[0].length + 60);
+            if (employerIntro.test(context) || categoryIntro.test(context) ||
+                /\b(?:preferred|preferable|a plus|nice to have|not required|optional|no need to|do not|won't|will not|hire (?:a |an )?(?:camera operator|videographer|shooter) to)\b/i.test(context)) continue;
+            searchExcerpts.set(opp, shortExcerpt(line, match[0].match(/book|shoot|film|camera/i)[0]));
+            return /\b(?:experience|skills?)\b/i.test(context) ? 2 : 3;
+        }
+        return 0;
+    }
+
     // A publisher's channel catalogue, a source list and a colleague's
     // title should not stand in for a production assignment.
     function producerAssignmentRank(opp, title, terms) {
@@ -4386,6 +4444,8 @@
                 return 3;
             }
         }
+        const duty = productionDutyRank(opp, title, query);
+        if (duty !== undefined) return duty;
         const assignment = producerAssignmentRank(opp, title, terms);
         if (assignment !== undefined) return assignment;
         // A publisher called "Post" and a production department aren't evidence
@@ -4666,26 +4726,26 @@
     }
 
     const searchPreviews = new Map([
-        ['?category=producer', 'nyc-producers'],
-        ['?category=news', 'nyc-news'],
-        ['?category=podcast', 'nyc-podcasts'],
-        ['?category=video', 'nyc-video'],
-        ['?category=social', 'nyc-social'],
-        ['?locations=remote', 'remote'],
-        ['?category=producer&locations=extended', 'producers'],
-        ['?category=producer&locations=remote', 'remote-producers'],
-        ['?category=podcast&locations=extended', 'podcasts'],
-        ['?locations=extended', 'all-locations'],
-        ['?q=sports+producer&locations=extended', 'sports-producers'],
-        ['?q=broadcast+news+producer&locations=extended', 'broadcast-producers'],
-        ['?q=radio+producer&locations=extended', 'radio-producers'],
-        ['?q=video+producer&locations=extended', 'video-producers'],
-        ['?q=live+events+producer&locations=extended', 'event-producers'],
-        ['?q=senior+producer&locations=extended', 'senior-producers'],
-        ['?q=executive+producer&locations=extended', 'executive-producers'],
-        ['?q=union+producer&locations=extended', 'union-producers'],
-        ['?q=fixed+term+producer&locations=extended', 'fixed-term-producers'],
-        ['?q=producer+%24120k&locations=extended', 'producers-120k'],
+        ['?category=producer', { path: 'nyc-producers', title: 'Producer jobs in the NYC area' }],
+        ['?category=news', { path: 'nyc-news', title: 'News jobs in the NYC area' }],
+        ['?category=podcast', { path: 'nyc-podcasts', title: 'Podcast jobs in the NYC area' }],
+        ['?category=video', { path: 'nyc-video', title: 'Video jobs in the NYC area' }],
+        ['?category=social', { path: 'nyc-social', title: 'Social media jobs in the NYC area' }],
+        ['?locations=remote', { path: 'remote', title: 'Remote media jobs' }],
+        ['?category=producer&locations=extended', { path: 'producers', title: 'Producer jobs across all locations' }],
+        ['?category=producer&locations=remote', { path: 'remote-producers', title: 'Remote producer jobs' }],
+        ['?category=podcast&locations=extended', { path: 'podcasts', title: 'Podcast jobs across all locations' }],
+        ['?locations=extended', { path: 'all-locations', title: 'Media jobs across all locations' }],
+        ['?q=sports+producer&locations=extended', { path: 'sports-producers', title: 'Sports producer jobs' }],
+        ['?q=broadcast+news+producer&locations=extended', { path: 'broadcast-producers', title: 'Broadcast news producer jobs' }],
+        ['?q=radio+producer&locations=extended', { path: 'radio-producers', title: 'Radio producer jobs' }],
+        ['?q=video+producer&locations=extended', { path: 'video-producers', title: 'Video producer jobs' }],
+        ['?q=live+events+producer&locations=extended', { path: 'event-producers', title: 'Live event producer jobs' }],
+        ['?q=senior+producer&locations=extended', { path: 'senior-producers', title: 'Senior producer jobs' }],
+        ['?q=executive+producer&locations=extended', { path: 'executive-producers', title: 'Executive producer jobs' }],
+        ['?q=union+producer&locations=extended', { path: 'union-producers', title: 'Union producer jobs' }],
+        ['?q=fixed+term+producer&locations=extended', { path: 'fixed-term-producers', title: 'Fixed-term producer jobs' }],
+        ['?q=producer+%24120k&locations=extended', { path: 'producers-120k', title: 'Producer jobs starting at $120,000 a year' }],
     ]);
 
     function hasPublicPreview(opp) {
@@ -4776,14 +4836,14 @@
             }
             const single = event.currentTarget === one;
             const data = { title: selected.size + ' jobs · Producer-Producer' };
+            const summaries = selectedRows.map(row => shareContext(row.job, true));
             if (single) {
                 data.url = location.origin + '/jobs/shortlist/#jobs=' + selectedRows.map(row => row.job.id).join(',');
-                data.text = selectedRows.map(row => row.text.textContent).join('\n');
+                data.text = summaries.join('\n');
             } else {
-                data.text = selectedRows.map(row => {
-                    const summary = shareContext(row.job, true);
-                    return summary + '\n' + publicJobUrl(row.job).href;
-                }).join('\n\n');
+                data.text = selectedRows.map((row, index) =>
+                    summaries[index] + '\n' + publicJobUrl(row.job).href
+                ).join('\n\n');
             }
             const text = data.url || data.text;
             busy = true;
@@ -4880,10 +4940,8 @@
         setBrowseParams(url);
         // Use a dedicated preview only when it reproduces every public filter.
         // Typed searches and custom combinations keep their original query.
-        if (url.origin === 'https://producer-producer.com') {
-            const preview = searchPreviews.get(url.search);
-            if (preview) url.href = url.origin + '/jobs/' + preview + '/';
-        }
+        const preview = url.origin === 'https://producer-producer.com' && searchPreviews.get(url.search);
+        if (preview) url.href = url.origin + '/jobs/' + preview.path + '/';
         const scope = { local: 'NYC area jobs', remote: 'Remote jobs', extended: 'Jobs in all locations' };
         const query = (pay?.query ?? state.search).trim();
         const category = state.category !== 'all' ? CATEGORY_LABELS[state.category] : '';
@@ -4895,7 +4953,7 @@
             state.minScore && state.minScore + '+ match score',
             state.includeOlder && 'Includes older posts',
         ].filter(Boolean).join(' · ');
-        const searchTitle = [category, scope[state.locationScope]].filter(Boolean).join(' · ');
+        const searchTitle = preview?.title || [category, scope[state.locationScope]].filter(Boolean).join(' · ');
         const share = shareLink(url, 'search', text, '', searchTitle);
         if (wantsRemoteScope()) addSearchAction(options, { expandRemote: true });
         if (options.childElementCount) {
@@ -4950,7 +5008,7 @@
         }
         const preview = searchPreviews.get(url.search);
         search.href = location.origin === 'https://producer-producer.com' && preview
-            ? '/jobs/' + preview + '/' : url.href;
+            ? '/jobs/' + preview.path + '/' : url.href;
         search.className = 'pp-related-jobs';
         search.textContent = label;
         const nav = document.createElement('nav');
