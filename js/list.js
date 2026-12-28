@@ -224,6 +224,7 @@
     function changeAccount() {
         const account = accountKey();
         if (account === activeAccount) return false;
+        if ($id('share-jobs')?.open) $id('share-jobs').close();
         closeOverlay();
         pendingExtraPages.clear();
         activeAccount = account;
@@ -2540,17 +2541,19 @@
         return [title, gameWork(opp), office, travel, rate, reference, closingLabel(opp)].filter(Boolean).join(' · ');
     }
 
-    function jobLink(opp) {
+    function publicJobUrl(opp) {
         const url = new URL('/', window.location.origin);
         url.searchParams.set('job', opp.id);
         // Only the public board shares a preview. Do not copy a runtime API
         // override, private filters, or a local preview into a recipient's URL.
-        if (window.location.origin === 'https://producer-producer.com' &&
-            Number.isSafeInteger(opp.id) && opp.id > 0 && opp.id <= 2147483647 &&
-            opp.is_active === true && ['pass', 'exception'].includes(opp.filter_status)) {
+        if (window.location.origin === 'https://producer-producer.com' && hasPublicPreview(opp)) {
             url.href = 'https://api2.producer-producer.com/jobs/' + opp.id;
         }
-        return shareLink(url, 'job', shareContext(opp), opp.title?.trim() || 'this role', sharedJobLabel(opp));
+        return url;
+    }
+
+    function jobLink(opp) {
+        return shareLink(publicJobUrl(opp), 'job', shareContext(opp), opp.title?.trim() || 'this role', sharedJobLabel(opp));
     }
 
     function shareLink(url, kind, description, title, shareTitle) {
@@ -3883,16 +3886,177 @@
         ['?category=producer&locations=remote', 'remote-producers'],
         ['?category=podcast&locations=extended', 'podcasts'],
         ['?locations=extended', 'all-locations'],
+        ['?q=sports+producer&locations=extended', 'sports-producers'],
+        ['?q=broadcast+news+producer&locations=extended', 'broadcast-producers'],
+        ['?q=radio+producer&locations=extended', 'radio-producers'],
+        ['?q=video+producer&locations=extended', 'video-producers'],
+        ['?q=live+events+producer&locations=extended', 'event-producers'],
+        ['?q=senior+producer&locations=extended', 'senior-producers'],
+        ['?q=executive+producer&locations=extended', 'executive-producers'],
     ]);
 
-    function updateSearchLink(count) {
+    function hasPublicPreview(opp) {
+        return Number.isSafeInteger(opp.id) && opp.id > 0 && opp.id <= 2147483647 &&
+            opp.is_active === true && ['pass', 'exception'].includes(opp.filter_status);
+    }
+
+    function shareableJob(opp) {
+        const now = Date.now();
+        return hasPublicPreview(opp) &&
+            (!opp.closing_at || listingTimestamp(opp.closing_at) > now) &&
+            (!opp.closing_date || opp.closing_date >= new Date(now).toISOString().slice(0, 10));
+    }
+
+    function shareSavedJobs(jobs) {
+        if (jobs.length < 2) return;
+        const dialog = $id('share-jobs');
+        const choices = $id('share-choices');
+        const status = $id('share-count');
+        const send = $id('share-submit');
+        const fallback = $id('share-copy');
+        const account = activeAccount;
+        const selected = new Set();
+        const labels = jobs.map(sharedJobLabel);
+        const seen = new Set();
+        const repeated = new Set();
+        for (const label of labels) {
+            if (seen.has(label)) repeated.add(label);
+            seen.add(label);
+        }
+        const rows = jobs.map((job, i) => {
+            const label = document.createElement('label');
+            const input = document.createElement('input');
+            input.type = 'checkbox';
+            const text = document.createElement('span');
+            const details = [];
+            if (repeated.has(labels[i])) {
+                const pay = cardPay(job);
+                details.push(cardLocation(job, true).place, publicWorkdayReference(job));
+                if (!/^(?:pay|salary) not listed\.?$/i.test(pay)) details.push(pay);
+            }
+            text.textContent = [labels[i], ...details].filter(Boolean).join(' · ');
+            label.appendChild(input);
+            label.appendChild(text);
+            input.addEventListener('change', () => {
+                if (input.checked) selected.add(i);
+                else selected.delete(i);
+                update();
+            });
+            return { label, input, job, text };
+        });
+        let busy = false;
+        function update() {
+            for (const { input } of rows) input.disabled = selected.size === 5 && !input.checked;
+            send.disabled = selected.size < 2 || busy;
+            status.textContent = selected.size + ' selected';
+            fallback.hidden = true;
+            fallback.value = '';
+        }
+        choices.replaceChildren(...rows.map(row => row.label));
+        send.textContent = navigator.share ? 'Share jobs' : 'Copy links';
+        update();
+        const close = () => {
+            choices.replaceChildren();
+            selected.clear();
+            fallback.value = '';
+            send.onclick = null;
+        };
+        dialog.addEventListener('close', close, { once: true });
+        const share = async () => {
+            if (busy || selected.size < 2 || selected.size > 5 || !dialog.open) return;
+            if (account !== activeAccount || state.statusFilter !== 'saved') return dialog.close();
+            const selectedRows = [...selected].map(i => rows[i]);
+            if (selectedRows.some(row => !state.savedIds.has(row.job.id) || !shareableJob(row.job))) {
+                status.textContent = 'Refresh your list and try again.';
+                return;
+            }
+            const text = selectedRows.map(row => row.text.textContent + '\n' + publicJobUrl(row.job).href).join('\n\n');
+            const data = { title: selected.size + ' jobs · Producer-Producer', text };
+            busy = true;
+            send.disabled = true;
+            try {
+                if (navigator.share && navigator.canShare?.(data) !== false) {
+                    try {
+                        await navigator.share(data);
+                        if (send.onclick === share && dialog.open) dialog.close();
+                        return;
+                    } catch (error) {
+                        if (error.name === 'AbortError') return;
+                    }
+                }
+                if (send.onclick !== share || !dialog.open || account !== activeAccount) return;
+                try {
+                    await navigator.clipboard.writeText(text);
+                    if (send.onclick === share) status.textContent = 'Links copied';
+                } catch {
+                    if (send.onclick !== share) return;
+                    fallback.hidden = false;
+                    fallback.value = text;
+                    fallback.focus();
+                    fallback.select();
+                }
+            } finally {
+                busy = false;
+                if (send.onclick === share) send.disabled = selected.size < 2;
+            }
+        };
+        send.onclick = share;
+        dialog.showModal();
+        rows[0].input.focus();
+    }
+
+    function addMobileCriteria(row) {
+        const add = (label, action) => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'pp-active-filter';
+            button.textContent = label + ' ×';
+            button.setAttribute('aria-label', 'Remove filter: ' + label);
+            button.addEventListener('click', () => {
+                action();
+                $id('show-filters')?.focus({ preventScroll: true });
+            });
+            row.appendChild(button);
+        };
+        if (state.category !== 'all') add(CATEGORY_LABELS[state.category], () => setCategory('all'));
+        if (state.minScore) add('Score ' + state.minScore + '+', () => commitMinScore(0));
+        if (state.includeOlder) add('Older posts', toggleOlderPosts);
+    }
+
+    function updateSearchLink(filtered) {
+        const count = filtered.length;
         const container = state.isMobile ? $id('m-feed') : $id('status-filter-group');
         document.querySelector('.pp-search-link + .pp-manual-share')?.remove();
         document.querySelector('.pp-search-link')?.remove();
         document.querySelector('.pp-search-options')?.remove();
-        if (!container || !count || state.sharedId || state.statusFilter !== 'all' ||
+        document.querySelector('.pp-share-saved')?.remove();
+        if (container && !state.sharedId && state.statusFilter === 'saved' &&
+            !loadingListings && !loadingGuestHistory && !listingLoadFailed && !guestHistoryIncomplete) {
+            let eligible = 0;
+            for (const job of filtered) {
+                if (!shareableJob(job) || ++eligible < 2) continue;
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'pp-browse-all pp-share-saved';
+                button.setAttribute('aria-haspopup', 'dialog');
+                button.textContent = 'Share jobs';
+                button.addEventListener('click', () => shareSavedJobs(filtered.filter(shareableJob)));
+                container.appendChild(button);
+                break;
+            }
+            return;
+        }
+        if (!container || state.sharedId || state.statusFilter !== 'all' ||
             loadingListings || loadingMoreJobs() || listingLoadFailed || failedAdditionalResults().length) return;
         if (!browsingIsFiltered() && state.locationScope === 'local' && state.sort === 'recommended') return;
+
+        const options = document.createElement('div');
+        options.className = 'pp-search-options';
+        if (state.isMobile) addMobileCriteria(options);
+        if (!count) {
+            if (options.childElementCount) container.appendChild(options);
+            return;
+        }
 
         const url = new URL('/', window.location.origin);
         setBrowseParams(url);
@@ -3914,10 +4078,8 @@
         ].filter(Boolean).join(' · ');
         const searchTitle = [category, scope[state.locationScope]].filter(Boolean).join(' · ');
         const share = shareLink(url, 'search', text, '', searchTitle);
-        if (wantsRemoteScope()) {
-            const options = document.createElement('div');
-            options.className = 'pp-search-options';
-            addSearchAction(options, { expandRemote: true });
+        if (wantsRemoteScope()) addSearchAction(options, { expandRemote: true });
+        if (options.childElementCount) {
             options.appendChild(share);
             container.appendChild(options);
         } else {
@@ -3956,7 +4118,7 @@
             ? new Set(filtered.map(opp => opp.id)) : distinguishReferences(filtered);
         updateResultsCaption(filtered.length);
         if (!state.isMobile) {
-            updateSearchLink(filtered.length);
+            updateSearchLink(filtered);
             renderVisibleCounts(filtered);
         }
 
@@ -3966,7 +4128,7 @@
             if (!feed) return;
             feed.innerHTML = '';
             addBrowseAllButton(feed);
-            updateSearchLink(filtered.length);
+            updateSearchLink(filtered);
 
             if (!filtered.length) {
                 var emptyCopy = getEmptyStateCopy();
@@ -4392,6 +4554,13 @@
         });
         els.minScoreInput?.addEventListener('input', event => commitMinScore(event.target.value));
         els.thresholdForm?.addEventListener('submit', event => event.preventDefault());
+        $id('share-copy')?.addEventListener('keydown', event => {
+            if (event.key !== 'Escape') return;
+            event.preventDefault();
+            event.stopPropagation();
+            event.currentTarget.hidden = true;
+            $id('share-submit').focus();
+        });
         $id('skip-to-filters')?.addEventListener('click', () => $id('listing-location')?.focus());
         document.querySelectorAll('.location-select').forEach(select => {
             select.addEventListener('change', () => changeLocationScope(select.value));
@@ -4718,7 +4887,7 @@
 
     function cycleModalFocus(event) {
         if (event.key !== 'Tab') return;
-        const controls = [...event.currentTarget.querySelectorAll('button, a[href], input, select')]
+        const controls = [...event.currentTarget.querySelectorAll('button, a[href], input, select, textarea')]
             .filter(element => !element.disabled && element.tabIndex >= 0 && element.getClientRects().length);
         const first = controls[0];
         const last = controls[controls.length - 1];
