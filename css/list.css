@@ -1462,6 +1462,11 @@ input {
     text-wrap: balance;
 }
 
+.pp-pay-unlisted {
+    color: var(--ink-body);
+    font-weight: 400;
+}
+
 .pp-data-loc,
 .pp-work-summary {
     color: var(--ink-body);

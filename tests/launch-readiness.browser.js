@@ -97,6 +97,15 @@ async (page) => {
     await page.setViewportSize({ width: 1180, height: 900 });
     await page.goto('http://localhost:8080/?min_score=82&category=podcast');
     await page.waitForSelector('.pp-card-wrap');
+    const salary = page.locator('#company-list [data-opportunity-id="1"] .pp-data-sal');
+    assert(await salary.isHidden(), 'Missing pay took space in the default view');
+    await page.locator('#company-list [data-opportunity-id="1"] .pp-card-toggle').click();
+    assert(await salary.isVisible() && await salary.textContent() === 'Pay not listed', 'Unlisted pay missing in details');
+    await page.locator('#company-list [data-opportunity-id="1"] .pp-card-toggle').click();
+    await page.selectOption('#desktop-browse .listing-sort', 'pay');
+    assert(await salary.isVisible() && await salary.textContent() === 'Pay not listed', 'Missing pay hidden in pay order');
+    await page.selectOption('#desktop-browse .listing-sort', 'recommended');
+    assert(await salary.isHidden(), 'Missing pay stayed visible after leaving pay order');
 
     const meta = await page.evaluate(() => ({
         description: document.querySelector('meta[name="description"]')?.content || '',
