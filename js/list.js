@@ -601,9 +601,11 @@
             const amount = '$' + first + (Number(first) === Number(last) ? '' : '–$' + last);
             return amount + (currency || '') + ' · Pay period not stated';
         }
-        if (postingNotes(opp).duration && raw && !nonAnnualRate.test(raw) && !/\b(?:annual|yearly|per year)\b/i.test(label)) {
+        const { duration, project } = postingNotes(opp);
+        if ((duration || project) && raw && !nonAnnualRate.test(raw) && !/\b(?:annual|yearly|per year)\b/i.test(label)) {
             const annual = /\b(?:yearly|annual(?:ly)?|per year|per annum)\b|\/yr\b/i.test(raw)
-                || /\b(?:annual(?:ized)? (?:base )?(?:salary|pay|compensation)|USD annual(?:ly)?)\b/i.test(listingDescription(opp));
+                || /\b(?:annual(?:ized)? (?:base )?(?:salary|pay|compensation)|USD annual(?:ly)?)\b/i.test(listingDescription(opp))
+                || /\b(?:hiring|salary|pay) range\b[^.!?]{0,115}\$\d[\d,]+\s+per year\b/i.test(listingDescription(opp));
             if (annual) label += '/yr';
         }
         // The employer can qualify an advertised rate by location, currency or commission.
@@ -670,6 +672,9 @@
     }
 
     function getRoleSummaryBullets(opp) {
+        // An employer refresh can replace a posting without refreshing the
+        // old summary. Prefer the current requirements and duties.
+        if (opp.employer_verified_at && listingDescription(opp)) return [];
         var summary = splitDetailLines(opp.ai_summary);
         if (summary.length) return summary.slice(0, 4);
 
@@ -876,7 +881,46 @@
 
     const workDays = /\b(?:sun(?:day)?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?)\s*(?:[-–—]|to|through)\s*(?:sun(?:day)?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?)\b/i;
 
+    const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    const shiftHeading = /^(?:you will be offered the following shift|the (?:standard|weekly|regular) work schedule is|your shifts? (?:will be|are))\s*:\s*$/i;
+
+    function shiftTable(lines, start) {
+        // Only combine complete rows from one advertised schedule. A single
+        // day's hours can be misleading when the rest of the week differs.
+        const seen = new Set();
+        const groups = [];
+        let zone = '';
+        const time = (hour, min, half) => hour + (min && min !== '00' ? ':' + min : '') + ' ' + half.toLowerCase();
+        for (const row of lines.slice(start + 1, start + 9)) {
+            if (!/^(?:sun|mon|tues|wednes|thurs|fri|satur)day\b/i.test(row)) break;
+            const text = row.replace(/\b([EPCM])\s+T\b/g, '$1T');
+            const parts = text.match(/^(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday)\s*[-–—:]\s*(1[0-2]|[1-9])(?::([0-5]\d))?\s*([ap]m)\s*,?\s*(ET|PT|CT|MT)\s*[-–—]\s*(1[0-2]|[1-9])(?::([0-5]\d))?\s*([ap]m)\s*,?\s*(ET|PT|CT|MT)\.?$/i);
+            if (!parts) return '';
+            const [, day, hour, min, half, fromZone, end, endMin, endHalf, toZone] = parts;
+            if (fromZone.toUpperCase() !== toZone.toUpperCase() || (zone && fromZone.toUpperCase() !== zone)) return '';
+            zone = fromZone.toUpperCase();
+            const index = weekdays.findIndex(d => d.toLowerCase() === day.toLowerCase());
+            if (seen.has(index)) return '';
+            seen.add(index);
+            const span = time(hour, min, half) + '–' + time(end, endMin, endHalf);
+            const last = groups.at(-1);
+            if (last && last.span === span && (last.end + 1) % 7 === index) last.end = index;
+            else groups.push({ start: index, end: index, span });
+        }
+        if (seen.size < 2) return '';
+        return groups.map(({ start, end, span }) =>
+            weekdays[start].slice(0, 3) + (start === end ? '' : '–' + weekdays[end].slice(0, 3)) + ' ' + span
+        ).join(' · ') + ' ' + zone;
+    }
+
     function workShift(lines) {
+        const start = lines.findIndex(line => shiftHeading.test(line));
+        if (start >= 0) {
+            const hours = shiftTable(lines, start);
+            return { shift: hours ? lines[start] : null, hours };
+        }
+        const rotating = lines.find(line => /^This is a Sunday[-–]Thursday schedule role, this shift will include a regular cadence of early mornings\b.{0,105}\brotate between editors on the team\.?$/i.test(line));
+        if (rotating) return { shift: rotating, hours: 'Sun–Thu · Rotating early mornings' };
         for (const line of lines) {
             // A single meridiem can apply to the whole shift. Only use it
             // on an explicit schedule with two increasing clock times.
@@ -906,7 +950,15 @@
     }
 
     const officeOption = /^work option:\s*in[- ]office(?:\s*_{3,}.*|\.?)$/i;
+    const requiredOnSite = /^Required on-site:\s*This position is required to be performed full[- ]time from (?:an?|the) (?:[\w.]+-)?designated worksite\.?$/i;
+    const studioNights = /^Willingness and ability to work in person at ([A-Za-z0-9 ]{1,36}) (one|two|three|four|five|[1-5]) nights? (?:a|per|each) week\.?$/i;
+    const weeklyHours = /^(minimum|standard schedule averages)\s+([1-9]\d?)\s+hours?(?: per| each| a) week\.?$/i;
+    const officeDays = /\brequires in[- ]office presence (Monday|Tuesday|Wednesday|Thursday|Friday) (?:through|to) (Monday|Tuesday|Wednesday|Thursday|Friday)\b/i;
+    const temporaryProject = /^This is a temporary project hire(?: with no guarantee of permanent placement)?\.?$/i;
+    const contractEngagement = /^This role compensates at \$[0-9.]+ (?:to|[-–]) \$[0-9.]+ per hour for this (?:long[- ]term,? )?(?:benefited )?contract engagement\.?$/i;
+
     function onSiteRequirement(line) {
+        if (requiredOnSite.test(line) || studioNights.test(line)) return true;
         if (/\b(?:if|unless|depending on|subject to)\b/i.test(line)) return false;
         if (officeOption.test(line)) return true;
         if (/^on[- ]?site\s*:/i.test(line) && !/\b(?:optional|may|flexible|hybrid|occasionally)\b/i.test(line)) return true;
@@ -931,6 +983,7 @@
     const excludedHybrid = /\bnon[- ]hybrid\b|\b(?:no|not (?:a )?|not eligible for )\s*(?:remote (?:or|and) )?hybrid\b|\bhybrid\b.{0,38}\b(?:not offered|not available|not permitted|not an option)\b/i;
 
     function workMode(line) {
+        if (requiredOnSite.test(line)) return 'On-site';
         if (workHeaders.has(line)) return workHeaders.get(line);
         if ((hybridSchedule.test(line) || hybridOffice.test(line) || /^this is a hybrid role based in\b/i.test(line)) && !excludedHybrid.test(line)) return 'Hybrid';
         if ((/^on[- ]?site\s*:/i.test(line) || officeOption.test(line)) && onSiteRequirement(line)) return 'On-site';
@@ -955,29 +1008,57 @@
         return known ? 'Office option' : office.city + ' hub available';
     }
 
+    function applicantInstructions(lines) {
+        const instructions = [];
+        // Keep conditions on the applicant separate from sponsorships
+        // handled on the job and from a company's portfolio of brands.
+        const authorization = lines.find(line =>
+            /^(?:applicants?|candidates?) must have the right to work in the (?:U\.S\.|United States) without (?:immigration )?sponsorship\.?$/i.test(line)
+            || /^Must have unrestricted work authorization to work in the United States\.?$/i.test(line));
+        if (authorization) instructions.push(authorization);
+        const portfolio = lines.find(line =>
+            /^a current portfolio of work is required for each applicant\.(?:\s*\*?please include your password if you have one\.?)?$/i.test(line));
+        if (portfolio) {
+            instructions.push('Current portfolio required.' +
+                (/password/i.test(portfolio) ? ' Include the portfolio password if applicable.' : ''));
+        }
+        if (lines.some(line =>
+            /^(?:important note:\s*)?submission of a professional portfolio or wor?k samples required for consideration\.?$/i.test(line))) {
+            instructions.push('Submit a professional portfolio or work samples.');
+        }
+        return instructions;
+    }
+
     function applicationDetails(lines, allLines) {
         // Prefer submission instructions for this opening over a general
         // list of file types accepted by the employer's application portal.
         const submission = lines.find(line =>
             /^Interested candidates should upload a r[eé]sum[eé] and (?:a )?cover letter to (?:our|the) jobs portal\.?$/i.test(line));
         const addressee = lines.find(line => /^The cover letter should be addressed to [^.!?]{2,175}\.?$/i.test(line));
+        const instructions = applicantInstructions(lines);
         if (submission && addressee) {
             const rolling = lines.find(line => /^Applications will be reviewed on a rolling basis until the position is filled\b/i.test(line));
-            return ['Upload a résumé and cover letter.', addressee.replace(/^The cover letter should be addressed to /i, 'Address the letter to '),
-                rolling].filter(Boolean);
+            const field = lines.find(line =>
+                /^All of your application materials, .{0,145}must be uploaded to the field labeled Resume\/Cover Letter\/Work Samples to be considered for the position\.?$/i.test(line));
+            const history = lines.find(line =>
+                /^(?:Application Instructions\s*:?\s*)?Please list all professional experience and explain any gaps in employment history\.?$/i.test(line));
+            const upload = field ? 'Upload your résumé, cover letter and any samples in the Resume/Cover Letter/Work Samples field.'
+                : 'Upload a résumé and cover letter.';
+            return [upload, addressee.replace(/^The cover letter should be addressed to /i, 'Address the letter to '),
+                history?.replace(/^Application Instructions\s*:?\s*/i, ''), rolling, ...instructions].filter(Boolean);
         }
         const materials = /\b(?:cover letters?|work samples?|demo reels?|writing samples?|portfolio of your work|links to (?:a |your )?portfolio)\b/i;
         const requested = lines.filter(line => materials.test(line)
-            && /\b(?:submit|provide|include|attach|send|applicants?|applications?|please|your)\b/i.test(line));
+            && /\b(?:submit(?:ted|ting)?|provide|include|attach|send|applicants?|applications?|please|your)\b/i.test(line));
         const deadline = lines.find(line => /\b(?:application deadline|apply by)\b/i.test(line));
         const required = lines.find(line => /^writing sample (?:is )?required\.?$/i.test(line) ||
-            /\bapplications? without\b.{0,95}\b(?:portfolios?|work samples?|reels?|links?)\b.{0,40}\b(?:will not be considered|will not be reviewed)\b/i.test(line));
+            /\bapplications? without\b.{0,95}\b(?:portfolios?|work samples?|reels?|links?)\b.{0,135}\b(?:will not be considered|will not be reviewed)\b/i.test(line));
         const fallback = lines.find(line => /\b(?:portfolio of (?:3d|your work)|(?:submit|provide) (?:a |your )?(?:resume|résumé|cv))\b/i.test(line));
         // Prefer a mandatory submission rule over a description of a good portfolio.
         const letter = required && requested.find(line => /\bcover letter\b/i.test(line));
         const selected = [...new Set([deadline, required, letter, ...requested, fallback].filter(Boolean))]
             .slice(0, deadline && required && letter ? 3 : 2);
-        const details = new Set();
+        const details = new Set(instructions);
         for (const line of selected) {
             details.add(line);
             if (!/\bcover letter\b/i.test(line)) continue;
@@ -1004,7 +1085,7 @@
     function postingNotes(opp) {
         if (postingNotesCache.has(opp)) return postingNotesCache.get(opp);
         const allLines = postingLines(opp);
-        const lines = allLines.filter(line => line.length >= 15 && line.length <= 320);
+        const lines = allLines.filter(line => (line.length >= 15 || /^valid passport\.?$/i.test(line)) && line.length <= 320);
         const alternative = remoteOffice(opp, lines);
         const remoteTravel = opp.is_remote ? lines.find(line =>
             /^remote (?:ok|allowed|permitted) with regular travel to [a-z .'-]{2,40}\.?$/i.test(line)) : undefined;
@@ -1047,6 +1128,8 @@
             addWork(lines.find(line => /\b(?:must|should|need to|are required to) (?:be |live |reside |have |work )?(?:deeply rooted|based in|in |within |near |local to|ties to|connections to)\b/i.test(line)));
             addWork(lines.find(line => /\b(?:remote and based in|remote position based in|in-person meetings|in person meetings|must reside in|must live in)\b/i.test(line)));
             addWork(lines.find(line => /\b(?:must be eligible|must be authorized|must have authorization) to work in\b/i.test(line)));
+            addWork(lines.find(line =>
+                /^the role may include occasional work at an? (?:[\w.]+ )?office or attendance at offsites, as agreed to with your manager\.?$/i.test(line)), true);
         }
         const schedule = lines.find(line =>
             /\b(?:office|attendance|on[- ]site)\b/i.test(line) &&
@@ -1089,21 +1172,50 @@
         addWork(variable, true);
         const travelLimit = lines.find(line =>
             /^(?:ability|willingness) to travel up to (?:[1-9]\d?|100)%(?: of the time)?\.?$/i.test(line));
-        addWork(travelLimit || lines.find(line =>
+        const travel = lines.find(line =>
+            /^(?:monthly travel will be required for candidates based outside of [a-z .-]{2,50}|travel \(domestic and international\) for production is required as needed|(?:availability|ability|willingness|flexibility) to travel (?:domestically and internationally|for field shoots)(?:, [^.!?]{10,120})?|available to work flexible hours and travel out of town on an as-needed basis)\.?$/i.test(line)
+            || /^candidates must be willing to work flexible hours and frequently travel domestically and internationally as needed\.?$/i.test(line)
+            || /^ability to support key events, including occasional travel, evenings,? and weekends\.?$/i.test(line));
+        const project = lines.find(line => temporaryProject.test(line));
+        const contract = lines.some(line => contractEngagement.test(line));
+        const time = lines.find(line => weeklyHours.test(line));
+        const nights = lines.find(line => studioNights.test(line));
+        // A temporary contract or explicit hour requirement should never
+        // disappear just because there are also office and travel rules.
+        if (project && !workplace.includes(project)) workplace.push(project);
+        if (time || contract) workplace.push(time || 'Contract engagement.');
+        addWork(travelLimit || travel || lines.find(line =>
             /\b(?:travel frequently|frequent travel|travel on short notice|travel regularly|make periodic visits (?:to|there))\b/i.test(line)
             && !/\b(?:no|not|without|optional|rarely)\b/i.test(line)), true);
+        addWork(nights, true);
+        if (project && travel && !workplace.includes(travel)) workplace.push(travel);
         addWork(term);
         addWork(lines.find(line =>
             /\b(?:must|requires?|required|expected|willingness|may include|may be required)\b/i.test(line)
             && /\b(?:nights? and weekends?|weekend coverage|working weekends?|evening or weekend work|weekends? as needed|in-person meetings|travel to .{1,55}required)\b/i.test(line)));
         const apply = applicationDetails(lines, allLines);
-        const notes = { workplace, apply, lines, schedule, duration, hours, term, shift, onsite, mode, partTime, remoteDay, weekly, alternative, remoteTravel, travelLimit, offices, possibleRemote, early, occasional };
+        const notes = { workplace, apply, lines, schedule, duration, hours, term, shift, onsite, mode, partTime, remoteDay, weekly,
+            alternative, remoteTravel, travelLimit, offices, possibleRemote, early, occasional, project, contract, time, nights };
         postingNotesCache.set(opp, notes);
         return notes;
     }
 
     function officeSummary(opp) {
-        const { schedule } = postingNotes(opp);
+        const { schedule, nights, workplace, mode } = postingNotes(opp);
+        if (nights) {
+            const [, studio, value] = nights.match(studioNights);
+            const count = Number(value) || ['one', 'two', 'three', 'four', 'five'].indexOf(value.toLowerCase()) + 1;
+            return count + (count === 1 ? ' night' : ' nights') + '/week at ' + studio;
+        }
+        const remoteAllowance = schedule?.match(/^Hybrid [1-5]x a week[- ]+\([^)]{1,50}\) In-office Expectations: This position is hybrid in-office, with the ability to work remotely for up to ([1-3]) days? per week\.?$/i);
+        if (remoteAllowance) {
+            const count = remoteAllowance[1];
+            return 'Hybrid · Up to ' + count + (count === '1' ? ' remote day' : ' remote days') + '/week';
+        }
+        if (workMode(mode || '') === 'Hybrid' && workplace.some(line =>
+            /^Due to the nature of video production, the position may require more than four days per week in the office, as well as occasional weekend work\.?$/i.test(line))) {
+            return 'Hybrid · May exceed 4 office days/week';
+        }
         if (!schedule || !/\b(?:office|on[- ]site)\b/i.test(schedule)) return '';
         // “Office A or B” is a choice of workplace. “Two or three days”
         // is an uncertain attendance requirement and should stay verbatim.
@@ -1111,6 +1223,10 @@
         if (/\b(?:no|not|may|can|could|optional|up to|at most|less than|depending|unless|either|or)\b/i.test(policy)) return '';
         const localOnly = /^if you (?:are|live) within commuting distance of (?:our|the) [^,]{1,65} office,/i.test(policy);
         if (!localOnly && /\b(?:if|when|subject to|depending on|provided that)\b/i.test(policy)) return '';
+        const range = policy.match(officeDays);
+        if (range && !/\b(?:usually|minimum|at least|also|except|but|some|rotating)\b/i.test(policy)) {
+            return range[1].slice(0, 3) + '–' + range[2].slice(0, 3) + ' in office';
+        }
         const matches = [...schedule.matchAll(/\b([1-5]|one|two|three|four|five)\s+(days?|times?)\s+(?:a|each|per)\s+week\b/gi)];
         if (matches.length !== 1 || /\b(?:[1-5]|one|two|three|four|five)\s*(?:[-–]|to)\s*[1-5a-z]+\s+(?:days?|times?)\b/i.test(schedule)) return '';
         const count = matches[0][1].toLowerCase();
@@ -1123,9 +1239,42 @@
         return days + minimum + ' ' + unit + (days === 1 ? '' : 's') + '/week' + where;
     }
 
+    function weeklyHoursLabel(line) {
+        const [, type, count] = line.match(weeklyHours);
+        return (/^minimum/i.test(type) ? 'At least ' : 'Average ') + count + ' hours/week';
+    }
+
+    function localSchedule(opp, line) {
+        // Hide only the familiar city. Never remove a choice of offices,
+        // a commute condition or a limit on who can use an arrangement.
+        if (state.sharedId || !cardLocation(opp).familiar) return '';
+        const local = line.match(/^(?:(?:This is (?:an in-office|a hybrid|a temporary(?: \([^()]{2,14}\))?(?: in-office)?) position|These are in-office positions),? based in|This (?:role|position) is based in|Hybrid work schedule based in|Ability to work in person in our) ([a-z ]{2,40}?(?:, [A-Z]{2})?)(?: office)?,? ((?:and |with |[1-5]|one |two |three |four |five ).+)$/i);
+        if (!local) return '';
+        const [, city, rule] = local;
+        const home = cityKey(getLocation(opp).replace(/ · Hybrid$/, ''));
+        if (cityKey(city) !== home) return '';
+        if (/^and (?:follows|operates on) a hybrid (?:work )?schedule\.?$/i.test(rule)) return 'Hybrid.';
+        const count = officeSummary(opp);
+        if (!count) return '';
+        const attendance = /^(?:(?:and )?(?:includes?|with) regular attendance (?:in the office )?|and requires (?:working in the office )?|and (?:follows|operates on) a hybrid (?:work )?schedule,? with |with an expectation of working in the office |and will require )?(?:[1-5]|one|two|three|four|five) days? (?:a|each|per) week(?: in the office| of attendance in our [a-z ]{1,36} office)?\.?$/i;
+        if (!attendance.test(rule)) return '';
+        const other = rule.match(/attendance in our (.*?) office/i);
+        if (other && cityKey(other[1]) !== home) return '';
+        const duration = postingNotes(opp).duration || (/\btemporary\b/i.test(line) ? 'Temporary' : '');
+        return [duration, /\bhybrid\b/i.test(line) ? 'Hybrid' : '', count].filter(Boolean).join(' · ') + '.';
+    }
+
     function workNote(opp, line) {
         if (workHeaders.has(line)) return workHeaders.get(line);
         if (officeOption.test(line)) return 'On-site';
+        if (requiredOnSite.test(line)) return 'Full-time on-site.';
+        if (weeklyHours.test(line)) {
+            return (postingNotes(opp).contract ? 'Contract engagement. ' : '') + weeklyHoursLabel(line) + '.';
+        }
+        const nights = line.match(studioNights);
+        if (nights) return 'In person at ' + nights[1] + ' ' + nights[2].toLowerCase() + (/\b(?:1|one) night\b/i.test(line) ? ' night a week.' : ' nights a week.');
+        const local = localSchedule(opp, line);
+        if (local) return local;
         if (/^this position is full-time and could include some nights, weekend and holiday work\.?$/i.test(line)) {
             return 'Full-time. Nights, weekends and holidays possible.';
         }
@@ -1140,7 +1289,7 @@
             ? 'Some nights, early mornings and weekends.' : 'Nights or weekends as needed.';
         if (hybridOffice.test(line)) return 'Hybrid.';
         if (alternative?.line === line) return remoteOfficeLabel(alternative) + '.';
-        if (line === shift && /^(?:The standard work schedule for this opportunity is|The shift for this position will start out on|The (?:anticipated )?weekly work schedule is)\b/i.test(line)) {
+        if (line === shift && (shiftHeading.test(line) || /^(?:The standard work schedule for this opportunity is|The shift for this position will start out on|The (?:anticipated )?weekly work schedule is)\b/i.test(line))) {
             return hours + '.';
         }
         if (/^WORK OPTION:\s*/i.test(line)) {
@@ -1210,13 +1359,23 @@
         const { workplace, apply, lines } = postingNotes(opp);
         const highlights = [];
         const duties = [];
+        const supplemental = [];
+        const directDuty = /^(?:this person|they|the (?:creative director|selected editor|[^.]{1,50} managing editor)) will (?:research|oversee|produce|create|manage|write|edit|guide|play a (?:central|key|critical|integral) role|also work|lead|coordinate|design)\b/i;
+        const flatHeading = /^(?:(?:key )?responsibilities(?:(?: will)? include)?|(?:newsletter|content|copy) editing)\s*:\s*/i;
         for (const original of lines) {
             const line = original.replace(roleHeading, '');
             if (line.length < 24 || line.length > 245 || employerIntro.test(line)) continue;
             if (/\b(?:vaccinat(?:ed|ion)|reference checks?|background checks?)\b/i.test(line)) continue;
             if (/\b(?:years?|yrs)\b/i.test(line) && optionalQualification.test(line)) continue;
             if (apply.includes(original) || workplace.includes(original) || genericIntro.test(line)) continue;
-            if (/\$\s*\d|\b(?:salary range|pay range|base pay|compensation package)\b/i.test(line)) continue;
+            if (/\$\s*\d|\b(?:salary range|pay range|base pay|compensation package|estimate of what we expect to pay)\b/i.test(line)) continue;
+            if (/^(?:(?:this|the) (?:role|position|job)|it) (?:is|will be) based in [^!?]{1,110}\.?$/i.test(line)) continue;
+            if (/\b(?:we encourage you to apply|we are accepting applications|if you[’']re excited about this (?:role|position))\b/i.test(line)) continue;
+            const cleanDuty = line.replace(flatHeading, '').replace(flatHeading, '');
+            if (directDuty.test(line) || /^our (?:senior )?(?:producers|editors|directors) are equally comfortable presenting\b/i.test(line)
+                || (cleanDuty !== line && roleVerb.test(cleanDuty))) {
+                supplemental.push(cleanDuty);
+            }
             if (!roleVerb.test(line) && !roleContext.test(line)
                 && !/\b(?:seeks? (?:a|an) |this (?:producer|editor|reporter) (?:will|must|is) )/i.test(line)) continue;
             if (roleVerb.test(line) && !duties.includes(line)) duties.push(line);
@@ -1224,14 +1383,23 @@
             if (duties.length === 3) break;
         }
         // Prefer the employer's task list when it follows a long introduction.
-        return duties.length >= 2 ? [...new Set([...duties, ...highlights])].slice(0, 3) : highlights;
+        if (duties.length >= 2) return [...new Set([...duties, ...highlights])].slice(0, 3);
+        if (highlights.length < 3) {
+            for (const raw of postingLines(opp)) {
+                if (raw.length <= 320) continue;
+                const first = raw.match(/^This position requires [^;]{20,165};/i)?.[0];
+                if (first) supplemental.push(first.replace(/;$/, '.'));
+            }
+        }
+        if (highlights.length < 3 && supplemental.length >= 2) return [...new Set([...supplemental, ...highlights])].slice(0, 3);
+        return [...new Set([...highlights, ...supplemental])].slice(0, 3);
     }
 
     function getBullets(opp) {
         const roleSummary = getRoleSummaryBullets(opp).filter(line => !employerIntro.test(line));
         if (roleSummary.length) return roleSummary;
 
-        const cls = opp.sentence_classifications;
+        const cls = opp.employer_verified_at && listingDescription(opp) ? null : opp.sentence_classifications;
         if (cls && cls.length) {
             const highlights = cls
                 .filter(function(item) { return item.tier === 'highlight' && item.text; })
@@ -1248,7 +1416,7 @@
         // Keep the employer's wording, including any alternatives or specialties.
         const text = line.replace(/^(?:(?:the skills and experience you bring|qualifications(?: & experience)?|you have|(?:[\w&/]+ ){1,4}experience:)\s*[:…-]?\s+)+/i, '');
         if (text.length > 175 || /\b(?:years old|years of age|years in business|no experience|experience is not required)\b/i.test(text)) return;
-        const years = /^(?:(?:a )?minimum(?: of)? |at least |(?:you |candidates )?must have )?(?:\d{1,2}(?:\s*[-–]\s*\d{1,2})?\s*\+?|(?:one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen)(?: \(\d{1,2}\+?\))?)\s*(?:years?|yrs)\b/i;
+        const years = /^(?:(?:a )?minimum(?: of)? |at least |(?:you |candidates )?must have )?(?:\d{1,2}(?:\s*[-–]\s*\d{1,2})?\s*\+?|(?:one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen)(?: \(\d{1,2}\+?\))?)\s*(?:or more )?(?:years?|yrs)\b/i;
         if (!years.test(text)) return;
         if (/\bexperience\b|\b(?:years|yrs) (?:producing|editing|reporting|writing|shooting|managing|as (?:a|an))\b/i.test(text)) return text;
         if (/\b(?:years|yrs) in (?:digital news|editorial|journalism|newsrooms?|broadcast|video|creative\/brand strategy|operating social media)\b/i.test(text)) return text;
@@ -1274,13 +1442,26 @@
             && !optionalQualification.test(line));
         const essential = candidates.find(line => {
             if (line.length > 175) return false;
+            if (/^valid passport\.?$/i.test(line) || /^must be skilled in [a-z0-9 ,&/+.\-]{2,100}$/i.test(line)) return true;
             const license = /\bdriver['’]?s licen[cs]e\b/i.test(line)
                 && /\b(?:valid|must|require[ds]?|mandatory)\b/i.test(line);
             const portfolio = /\b(?:must (?:have|submit|provide|include|share) (?:a |an |your )?(?:\w+ ){0,2}portfolio|strong portfolio demonstrating)\b/i.test(line);
             return license || portfolio;
         });
-        if (essential) return essential;
         const experience = candidates.map(experienceRequirement).filter(Boolean);
+        if (essential) {
+            const evidence = experience[0];
+            if (evidence && !evidence.includes(essential) && !essential.includes(evidence)) {
+                const combined = evidence.replace(/\.?$/, '.') + ' ' + essential;
+                if (combined.length <= 220) return combined;
+            }
+            return essential;
+        }
+        if (experience.length && /^\d+ or more years of relevant experience\b/i.test(experience[0])) {
+            const lead = candidates.find(line => /^\d{1,2}\+ years of experience leading, coaching, and developing creative teams and complex, high-visibility projects\b/i.test(line));
+            if (lead) return experience[0].replace(/ or more years/i, '+ years').replace(/\.?$/, '.') + ' ' +
+                lead.replace(/, with a track record.*/i, '').replace(/\.?$/, '.');
+        }
         if (experience.length > 1 && /\byears managing people\b/i.test(experience[1])) {
             const combined = experience.slice(0, 2).join(' ');
             if (combined.length <= 175) return combined;
@@ -1292,8 +1473,8 @@
         const bullets = getBullets(opp);
         const requirement = keyQualification(opp);
         if (!requirement || bullets.some(line => line.includes(requirement) || requirement.includes(line))) return bullets;
-        // Use the last existing highlight for a qualification a reader could otherwise miss.
-        return [...bullets.slice(0, Math.max(1, bullets.length - 1)), requirement];
+        // Keep two concrete duties when a qualification also matters.
+        return [...bullets.slice(0, Math.max(2, bullets.length - 1)), requirement];
     }
 
     function normalizeMediaCategory(value) {
@@ -1348,7 +1529,7 @@
     }
 
     function renderDescription(opportunity, container) {
-        var classifications = opportunity.sentence_classifications;
+        var classifications = opportunity.employer_verified_at && listingDescription(opportunity) ? null : opportunity.sentence_classifications;
 
         if (!classifications || !classifications.length) {
             var p = document.createElement('p');
@@ -1929,7 +2110,7 @@
             const area = city && !familiarCities().has(city) && searchFields(opp).areas.get(city);
             if (area) appendDataCell(dataGrid, 'pp-data-loc summary-only', area);
         }
-        const { hours, duration, workplace, shift, term, onsite, mode: policyLine, partTime, remoteDay, weekly,
+        const { hours, duration, workplace, shift, term, onsite, mode: policyLine, partTime, remoteDay, weekly, project, contract, time,
             alternative, schedule, remoteTravel, travelLimit, possibleRemote, early } = postingNotes(opp);
         const attendance = officeSummary(opp);
         const office = attendance || (familiar && !hours ? place || (weekly ? 'Weekly office attendance' : onsite ? 'On-site' : '') : '');
@@ -1938,11 +2119,14 @@
         const secondary = alternative ? remoteOfficeLabel(alternative) :
             remoteTravel?.replace(/^remote (?:ok|allowed|permitted) with regular travel to /i, 'Regular travel to ').replace(/\.$/, '');
         const travel = travelLimit && 'Travel up to ' + travelLimit.match(/\d+%/)[0];
-        const arrangement = [duration, hours || (early ? 'Early schedule' : ''),
+        const appointment = project ? 'Temporary project' : contract ? 'Contract' : duration;
+        const arrangement = [appointment, time && weeklyHoursLabel(time), hours || (early ? 'Early schedule' : ''),
             office || policy || (remoteDay ? 'Hybrid' : ''), possibleRemote && 'Remote considered',
             secondary, part, travel].filter(Boolean).join(' · ');
         if (arrangement) {
             const inDetails = (!duration || workplace.includes(term)) && (!hours || workplace.includes(shift))
+                && (!project || workplace.includes(project)) && (!time || workplace.includes(time))
+                && (!contract || time || workplace.includes('Contract engagement.'))
                 && (!policy || workplace.includes(policyLine)) && (!part || workplace.includes(partTime))
                 && (!remoteDay || workplace.includes(remoteDay)) && (!weekly || workplace.includes(weekly))
                 && (!alternative || workplace.includes(alternative.line)) && (!attendance || workplace.includes(schedule))
@@ -2121,18 +2305,20 @@
     function shiftConditions(opp, title) {
         // A reference to weekend news, a nighttime broadcast or a list of
         // benefits doesn't establish the applicant's working hours.
-        const lines = postingNotes(opp).lines.filter(line =>
+        const notes = postingNotes(opp);
+        const lines = notes.lines.filter(line =>
             /\b(?:shifts?|schedul(?:e|ing)|hours?|work(?:ing)?|availability|flexibility|willing(?:ness)?|on[- ]site)\b/i.test(line)
+            || /^ability to support key events, including occasional travel, evenings,? and weekends\.?$/i.test(line)
             || /\b(?:coverage|role|position)\b/i.test(line) && (workDays.test(line)
                 || /\b(?:must|may include|expected|required|responsib(?:le|ility)|regularly|willing(?:ness)?)\b/i.test(line)));
         const schedules = lines.filter(line => !/\b(?:no|not required|optional|benefits?|paid holidays?|time off|deadline|interviews?|broadcasts? at|airs? at)\b/i.test(line));
         const text = [title, ...schedules].join(' ')
             .replace(/\b(?:weekend|night|evening) (?:broadcast|newscast|show|program|news)\b/gi, '');
         const conditions = [];
-        if (/\b(?:weekends?|saturdays?|sundays?)\b/i.test(text)
+        if (/\b(?:weekends?|saturdays?|sundays?)\b/i.test(text) || /\b(?:Sat|Sun)\b/.test(notes.hours)
             || schedules.some(line => /\b(?:sat|sun)\b/i.test(line.match(workDays)?.[0] || ''))) conditions.push('weekend');
-        if (/\b(?:nights?|overnights?)\b/i.test(text)) conditions.push('night');
-        if (/\bevenings?\b/i.test(text) || /\b(?:[6-9]|1[01])(?::\d{2})? pm\b/i.test(postingNotes(opp).hours)) conditions.push('evening');
+        if (/\b(?:nights?|overnights?)\b/i.test(text) || /\bpm–\d{1,2}(?::\d{2})? am\b/i.test(notes.hours)) conditions.push('night');
+        if (/\bevenings?\b/i.test(text) || /\b(?:[6-9]|1[01])(?::\d{2})? pm\b/i.test(notes.hours)) conditions.push('evening');
         return conditions;
     }
 
@@ -2142,7 +2328,7 @@
         const label = type.replace('term', '[- ]term');
         return [type, new RegExp(
             '\\b(?:employment type|job type|position type|contract type)\\s*[:–-]\\s*' + label +
-            '\\b|\\b' + label + '(?:\\s*\\([^)]{1,30}\\))?(?: (?:in-office|hybrid|remote|paid|full-time|part-time|contract|freelance))* ' +
+            '\\b|\\b' + label + '(?:\\s*\\([^)]{1,30}\\))?(?:,? (?:in-office|hybrid|remote|paid|full-time|part-time|contract|freelance))* ' +
             '(?:position|role|job|opening|appointment|assignment|opportunity)\\b', 'i'
         )];
     });
@@ -2168,10 +2354,12 @@
         // A job managing freelancers or negotiating contracts is not itself
         // a freelance or contract opening. Check the advertised appointment.
         const notes = postingNotes(opp);
+        if (!conditions.includes('fulltime') && !opp.is_remote && notes.lines.some(line => requiredOnSite.test(line))) conditions.push('fulltime');
         const advertised = notes.lines.filter(line => !employerIntro.test(line) &&
             !/\b(?:not|no|without|benefits?|work with|manage|oversee|hire|recruit|support)\b/i.test(line));
         for (const [type, pattern] of appointmentPatterns) {
-            if (titleWords.includes(type) || advertised.some(line => pattern.test(line))) conditions.push(type);
+            if (titleWords.includes(type) || advertised.some(line => pattern.test(line))
+                || (type === 'temporary' && notes.project) || (type === 'contract' && notes.contract)) conditions.push(type);
         }
         if (!conditions.includes('temporary') && conditions.some(type => type.endsWith('term'))) conditions.push('temporary');
         const hybrid = /\bhybrid(?:[- ]permitted| (?:position|schedule|work model|work arrangement|workplace)| \d\s*(?:x|days?))\b|#li-hybrid\b/i;
