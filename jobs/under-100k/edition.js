@@ -42,7 +42,7 @@
         status.textContent = '';
         try {
             if (navigator.share) {
-                await navigator.share({ title: 'Producer jobs under $100k', url });
+                await navigator.share({ title: document.querySelector('h1').textContent.trim(), url });
             } else {
                 await navigator.clipboard.writeText(url);
                 status.textContent = 'Link copied';
