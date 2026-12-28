@@ -596,10 +596,42 @@
         return '';
     }
 
+    function employerDeadline(opp, lines) {
+        // Only an explicit employer cutoff qualifies. A reminder, an interview
+        // time or competing deadlines should stay in the original posting.
+        const posted = listingTimestamp(opp.posted_date);
+        if (!Number.isFinite(posted) || !/^\d{4}-\d{2}-\d{2}(?:T|$)/.test(opp.posted_date) ||
+            new Date(posted).toISOString().slice(0, 10) !== opp.posted_date.slice(0, 10)) return '';
+        const found = lines.filter(line => /\b(?:application deadline|apply by)\b/i.test(line));
+        if (found.length !== 1) return '';
+        const match = found[0].match(/^Application deadline:\s*(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday),?\s+(January|February|March|April|May|June|July|August|September|October|November|December) ([1-9]|[12]\d|3[01])(st|nd|rd|th)? at (1[0-2]|[1-9]):([0-5]\d)\s*(am|pm) ET\.?$/i);
+        if (!match) return '';
+        const [, weekday, month, day, suffix, hour, minute, period] = match;
+        const ordinal = day.length === 2 && day.startsWith('1') ? 'th' : ['th', 'st', 'nd', 'rd'][day % 10] || 'th';
+        if (suffix && suffix.toLowerCase() !== ordinal) return '';
+        // Infer the year only for the next matching calendar day within
+        // 90 days of publication. This calculation never controls eligibility.
+        const months = ['January', 'February', 'March', 'April', 'May', 'June',
+            'July', 'August', 'September', 'October', 'November', 'December'];
+        const index = months.findIndex(name => name.toLowerCase() === month.toLowerCase());
+        const from = new Date(posted);
+        const postedDay = Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate());
+        const year = from.getUTCFullYear() + Number(index < from.getUTCMonth());
+        const date = new Date(Date.UTC(year, index, Number(day)));
+        const calendar = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+        if (date.getUTCMonth() !== index || date.getUTCDate() !== Number(day) ||
+            calendar[date.getUTCDay()].toLowerCase() !== weekday.toLowerCase() ||
+            date.getTime() < postedDay || date.getTime() > postedDay + 90 * 86400000) return '';
+        return 'Closes ' + dates.format(date) + ' at ' + hour + ':' + minute + ' ' + period.toUpperCase() + ' ET';
+    }
+
     function closingLabel(opp, compact = false) {
         if (opp.is_active === false) return '';
         const timed = Boolean(opp.closing_at);
         const value = timed ? opp.closing_at : opp.closing_date;
+        // A posting can state a deadline even before the API has a timestamp.
+        // Only use the display text when both structured fields are absent.
+        if (opp.closing_at == null && opp.closing_date == null) return postingNotes(opp).sourceClosing || '';
         if (!value || (!timed && !/^\d{4}-\d{2}-\d{2}$/.test(value))) return '';
         const stamp = listingTimestamp(value);
         if (!Number.isFinite(stamp) || (!timed && new Date(stamp).toISOString().slice(0, 10) !== value)) return '';
@@ -1568,14 +1600,16 @@
         if (payNotes(opp).hourBasis) workplace.push('Weekly hours may vary with business needs.');
         const noBenefits = lines.find(line => /^This is a non-staff, fixed term position without benefits based in [a-z ,.'-]{2,54}\.?$/i.test(line));
         if (noBenefits) workplace.push(noBenefits);
-        const apply = applicationDetails(lines, allLines, opp.closing_at && closingLabel(opp));
+        const sourceClosing = opp.closing_at == null && opp.closing_date == null && opp.is_active === true ?
+            employerDeadline(opp, allLines) : '';
+        const apply = applicationDetails(lines, allLines, sourceClosing || (opp.closing_at && closingLabel(opp)));
         // An eligibility requirement belongs in the application section only.
         const eligibility = workplace.findIndex(line => apply.includes(line));
         if (eligibility !== -1) workplace.splice(eligibility, 1);
         if (lines.includes('Valid driver’s license, proof of insurance and a clean driving record required.')) {
             apply.push('Valid driver’s license, proof of insurance and a clean driving record required.');
         }
-        const notes = { representation: roleRepresentation(lines), workplace, apply, lines, schedule, duration, hours, term, shift, onsite, mode, partTime, remoteDay, weekly,
+        const notes = { sourceClosing, representation: roleRepresentation(lines), workplace, apply, lines, schedule, duration, hours, term, shift, onsite, mode, partTime, remoteDay, weekly,
             alternative, remoteTravel, travelLimit, offices, possibleRemote, early, occasional, project, contract, time, nights, noBenefits };
         postingNotesCache.set(opp, notes);
         return notes;
@@ -4191,7 +4225,7 @@
                 details.push(cardLocation(job, true).place, publicWorkdayReference(job));
                 if (!/^(?:pay|salary) not listed\.?$/i.test(pay)) details.push(pay);
             }
-            text.textContent = [labels[i], ...details].filter(Boolean).join(' · ');
+            text.textContent = [labels[i], ...details, closingLabel(job)].filter(Boolean).join(' · ');
             label.appendChild(input);
             label.appendChild(text);
             input.addEventListener('change', () => {
