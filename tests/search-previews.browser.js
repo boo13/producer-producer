@@ -42,6 +42,7 @@ async page => {
     page.on('pageerror', error => errors.push(error.message));
     page.setDefaultTimeout(7000);
     let blockScript = false;
+    const requests = [];
     await page.route('**/*', async route => {
         const url = new URL(route.request().url());
         if (url.origin === published) {
@@ -55,6 +56,7 @@ async page => {
         if (url.pathname.endsWith('/health')) return json({ status: 'ok' });
         if (url.pathname.endsWith('/opportunities/feed')) {
             const status = url.searchParams.get('filter_status') || 'pass';
+            requests.push(status);
             return json(url.searchParams.get('window') === 'older' ? [] : jobs.filter(j => j.filter_status === status));
         }
         return route.abort();
@@ -75,6 +77,38 @@ async page => {
             check(ids.length && await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Board ' + page.url());
             return ids.join();
         };
+        const mobile = width < 768;
+        const controls = page.locator((mobile ? '#m-filters' : '.listings-rail') + ' .producer-searches');
+        const category = page.locator((mobile ? '#m-filters' : '#category-chips') + ' [data-category="producer"]');
+        requests.length = 0;
+        await page.goto(published + '/');
+        await page.locator(feed + ' .pp-card-wrap').first().waitFor();
+        if (mobile) await page.locator('#show-filters').click();
+        check(!await controls.isVisible() && requests.join() === 'pass', 'Default board made extra calls');
+        for (const [i, slug] of ['broadcast-producers', 'video-producers', 'fixed-term-producers', 'producers-120k'].entries()) {
+            if (i) {
+                if (mobile) await page.locator('#show-filters').click();
+                await page.locator('.listing-reset:visible').click();
+            }
+            await category.click();
+            await controls.waitFor();
+            check((await controls.innerText()).includes('Across all locations'), 'Missing shortcut scope');
+            const button = controls.locator('button').nth(i);
+            if (i === 0) {
+                await button.focus();
+                await page.keyboard.press('Enter');
+            } else await button.click();
+            const target = routes.find(r => r[0] === slug)[2];
+            const expected = published + '/jobs/' + slug + '/';
+            await page.locator('.pp-search-link[href="' + expected + '"]:visible').waitFor();
+            const ids = await readBoard();
+            check(!await controls.isVisible() && new URL(page.url()).searchParams.get('locations') === 'extended',
+                'Shortcut did not open the correct scope for ' + target);
+            check(ids.split(',').includes(['9', '11', '8', '7'][i]), 'Missing regional job for ' + slug);
+            check(!mobile || !await page.locator('#m-filter-dialog').isVisible(), 'Dialog remained open');
+            check(requests.join() === 'pass,exception', 'Unexpected additional requests for ' + slug);
+            checks++;
+        }
         for (const [slug, query, title] of routes) {
             const preview = published + '/jobs/' + slug + '/';
             const target = published + '/?' + query;
