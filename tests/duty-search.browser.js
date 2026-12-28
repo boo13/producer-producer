@@ -26,6 +26,26 @@ async page => {
         ['Producer', 'Experience shooting interviews is a plus.'],
         ['Senior Producer', 'Guide teams during shoots, coordinate talent, and edit interviews.'],
         ['Producer', 'Hire a camera operator to shoot interviews.'],
+        ['Producer', 'Write and edit scripts, headlines and show intros.'],
+        ['Producer', 'Edit video and audio for our daily program.'],
+        ['Producer', 'Edit scripts and produce or mix audio.'],
+        ['Producer', 'Write edit scripts for other editors.'],
+        ['Producer', 'Book talent for a weekly interview series.'],
+        ['Producer', 'Work with the talent booking manager.'],
+        ['Producer', 'Operate DSLR and full-frame camera systems on location.'],
+        ['Producer', 'Appear on camera and direct a camera operator.'],
+        ['Producer', 'Coach reporters on how to edit video clips.'],
+        ['Producer', 'Oversee a team of editors who edit video content.'],
+        ['Producer', 'Proficiency in editing software is a plus.'],
+        ['Presenter', 'Produce live cut-ins, special segments and guest interviews.'],
+        ['Senior Producer', 'Write and edit video copy as needed.'],
+        ['Producer', 'Review and copy edit news scripts before publication.'],
+        ['Producer', 'Edit original and repurposed video content.'],
+        ['Producer', 'We need a shooter to film our guests.'],
+        ['Producer', 'Work with production teams who are responsible for editing video.'],
+        ['Producer', 'Create, edit, and produce material for digital channels.'],
+        ['Producer', 'Produce segments for the weekend show.'],
+        ['Producer', 'Preferred experience editing video clips.'],
     ];
     const jobs = rows.map(([title, description], index) => ({
         title, description, is_remote: false, company_name: 'Studio', id: index + 1, first_seen: new Date().toISOString(),
@@ -49,6 +69,15 @@ async page => {
         ['guest booking producer', '9,10,11'], ['senior producer book guests', '9'],
         ['executive producer who books guests', '10'],
         ['producer control rooms', '15'], ['producer control room', '15'],
+        ['producer who edits', '3,19,21,22,23,33,34,35,38'],
+        ['producer who edits video', '3,22,35'], ['producer who edits videos', '3,22,35'],
+        ['producer who cuts video', '3,22,35'], ['producer who edits audio', '22'],
+        ['producer who edits video and audio', '22'], ['producer who edits scripts', '21,23,34'],
+        ['producer who writes', '4,21,24,33'], ['producer who writes scripts', '21,24'],
+        ['producer that shoots', '1,2,3,4,16'], ['producer who shoots and edits', '3'],
+        ['producer that shoots and edits video', '3'], ['producer who edits audio New York', '22'],
+        ['producer with camera experience', '27'], ['producer who books talent', '25'],
+        ['book talent', '25'], ['producer booking talent', '25'], ['produce segments', '32,39'],
     ];
     let checks = 0;
     for (const width of [390, 1360]) {
@@ -75,6 +104,10 @@ async page => {
         await page.goto(root + '/?q=producer+who+shoots&locations=extended');
         await cards.first().waitFor();
         check(await ids() === '1,2,3,4,16', 'A shared search lost the requested camera work');
+        checks++;
+        await page.goto(root + '/?q=producer+who+edits+audio&locations=extended');
+        await cards.first().waitFor();
+        check(await ids() === '22', 'A shared search lost the type of editing');
         checks++;
     }
     check(!errors.length, errors.join(' / '));
