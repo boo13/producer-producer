@@ -5,6 +5,7 @@
     const preview = 'https://api2.producer-producer.com/jobs/';
     // The primary host is still the canonical URL on older preview pages.
     const previous = 'https://api.producer-producer.com/jobs/';
+    const details = 'https://api2.producer-producer.com/v1/opportunities/';
     const dates = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
     let active;
 
@@ -24,10 +25,56 @@
 
     class PreviewUnavailable extends Error {}
 
-    async function read(id, signal) {
-        const response = await fetch(preview + id, {
-            credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', signal,
+    function readPublic(url, signal) {
+        return fetch(url, {
+            credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', cache: 'no-store', signal,
         });
+    }
+
+    function timestamp(value) {
+        if (typeof value !== 'string') return NaN;
+        // The detail API stores UTC, including older timestamps without a zone.
+        const noZone = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(value);
+        return Date.parse(noZone ? value + 'Z' : value);
+    }
+
+    // A valid preview can say that a job has left search results without
+    // being withdrawn. Recover just its name from the public detail route.
+    // Use the same timeout and worker slot as the preview.
+    async function outsideResult(id, signal) {
+        const response = await readPublic(details + id, signal);
+        if (response.status === 404) return null;
+        if ([500, 502, 503, 504].includes(response.status)) throw new PreviewUnavailable();
+        if (!response.ok || !response.headers.get('content-type')?.startsWith('application/json')) throw Error();
+        const job = await response.json();
+        if (job?.id !== Number(id) || typeof job.is_active !== 'boolean' || typeof job.filter_status !== 'string') throw Error();
+        if (!job.is_active || !['pass', 'exception'].includes(job.filter_status)) return null;
+        if (id === '55480' && job.url === 'https://job-boards.greenhouse.io/nflcareers/jobs/5503765008' &&
+            ![job.source_updated_at, job.posted_date, job.employer_verified_at].some(
+                value => timestamp(value) > Date.parse('2026-12-28T20:34:23.832Z'))) return null;
+        if (job.closing_at) {
+            const end = timestamp(job.closing_at);
+            if (!Number.isFinite(end)) throw Error();
+            if (end <= Date.now()) return null;
+        }
+        if (job.closing_date) {
+            const end = Date.parse(job.closing_date);
+            if (!Number.isFinite(end) || new Date(end).toISOString().slice(0, 10) !== job.closing_date) throw Error();
+            if (end + 86400000 <= Date.now()) return null;
+        }
+        const clean = value => typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
+        const title = clean(job.title);
+        const company = clean(job.company_name);
+        if (!title || !clean(job.url)) throw Error();
+        const place = job.is_remote === true ? 'Remote' : [clean(job.city), clean(job.state)].filter(Boolean).join(', ');
+        return {
+            title: company ? title + ' at ' + company : title,
+            description: [place, 'Outside search results', 'Check availability'].filter(Boolean).join(' · '),
+        };
+    }
+
+    async function read(id, signal) {
+        const response = await readPublic(preview + id, signal);
         if ([500, 502, 503, 504].includes(response.status)) throw new PreviewUnavailable();
         if ((!response.ok && response.status !== 404) ||
             !response.headers.get('content-type')?.startsWith('text/html')) throw Error();
@@ -40,6 +87,9 @@
         if ((canonical !== preview + id && canonical !== previous + id) ||
             meta('site_name') !== 'Producer-Producer' || !title) throw Error();
         if (response.status === 404) return null;
+        if (title === 'This job is outside the current feed.' && meta('description') === 'Check the listing for availability.') {
+            return outsideResult(id, signal);
+        }
         const posted = page.content.querySelector('meta[name="producer-producer:posted-date"]')?.content;
         // The preview can lag the confirmed NFL withdrawal. See checkedAvailability in list.js.
         if (id === '55480' && title === 'Cinematographer at National Football League' &&

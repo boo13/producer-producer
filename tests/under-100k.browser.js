@@ -6,7 +6,8 @@ async page => {
     const checked = Date.parse('2026-12-28T21:01:45Z');
     const end = checked + 48 * 60 * 60 * 1000;
     const targets = ['nationalpublicradioinc/jobs/4755595005', 'hearst/jobs/4466272009', 'hearst/jobs/4477491009',
-        'hearst/jobs/4470834009', 'thenewyorktimes/jobs/4747650005', 'hearst/jobs/4466227009']
+        'hearst/jobs/4476645009', 'hearst/jobs/4466365009', 'hearst/jobs/4470834009', 'hearst/jobs/4466512009',
+        'thenewyorktimes/jobs/4747650005', 'hearst/jobs/4466317009', 'hearst/jobs/4466227009']
         .map(key => 'https://job-boards.greenhouse.io/' + key);
     const assert = (ok, message) => { if (!ok) throw Error(message); };
     const errors = [], reached = [];
@@ -48,8 +49,13 @@ async page => {
         assert(record.links.join() === targets.join() && !record.stored && !reached.length, 'Changed employer or private data');
         assert(record.pay[0].includes('$88,125–$94,350') && !record.pay[0].includes('$117,500') &&
             record.pay[1].includes('$88,000–$95,000') && record.pay[2].includes('$71,400–$89,000') &&
-            record.pay[3].includes('$71,400–$75,000') && record.pay[4].includes('$70,000–$80,000') &&
-            record.pay[5].includes('$56,000–$66,000') && record.notice.includes('Dec 28, 2026'), 'Wrong pay or date');
+            record.pay[3].includes('$71,400–$89,000') && record.pay[4].includes('$71,400–$80,000') &&
+            record.pay[5].includes('$71,400–$75,000') && record.pay[6] === '$71,400 · 4 office days a week' &&
+            record.pay[7].includes('$70,000–$80,000') && record.pay[8].includes('$56,000–$66,000 · 3 office days') &&
+            record.pay[9].includes('$56,000–$66,000') && record.notice.includes('Dec 28, 2026'), 'Wrong pay or date');
+        const notes = await page.locator('article .note').allTextContents();
+        assert(notes[3].includes('food video') && notes[4].includes('WGA East') && notes[6].includes('WGA East') &&
+            notes[8].includes('nights and weekends'), 'Lost a production requirement');
         await page.locator('summary').click();
         assert((await page.locator('.schedule').textContent()).includes('4:30 a.m.'), 'Missing schedule');
         const issues = await page.evaluate(() => {
@@ -82,7 +88,7 @@ async page => {
         document.querySelector('article').dataset.until = new Date(now).toISOString();
         window.dispatchEvent(new Event('pageshow'));
     },end-1);
-    assert(await page.locator('article:visible').count() === 5 && !await page.locator('#dc').isVisible(), 'Deadline should hide one role');
+    assert(await page.locator('article:visible').count() === 9 && !await page.locator('#dc').isVisible(), 'Deadline should hide one role');
     await page.evaluate(now => {
         window.now=now;
         document.dispatchEvent(new Event('visibilitychange'));
@@ -92,5 +98,5 @@ async page => {
     await page.locator('article a').first().click();
     assert(reached.length === 1 && reached[0][0] === targets[0] && !reached[0][1], 'Wrong destination or referrer');
     assert(!errors.length, errors.join(' / '));
-    return 'Six employer links and current searches at five widths, native share, copying, expiry and Back';
+    return 'Ten employer links and current searches at five widths, native share, copying, expiry and Back';
 }
