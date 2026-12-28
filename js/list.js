@@ -1245,6 +1245,7 @@
 
     const officeOption = /^work option:\s*in[- ]office(?:\s*_{3,}.*|\.?)$/i;
     const requiredOnSite = /^Required on-site:\s*This position is required to be performed full[- ]time from (?:an?|the) (?:[\w.]+-)?designated worksite(?: in [a-z .'-]{2,44}, [a-z]{2})?\.?$/i;
+    const requiredStudio = /^This position is based in ([a-z .'-]{2,44}) and requires working in[- ]person at the ([a-z0-9 .'-]{2,42} Broadcast Center)\.?$/i;
     const studioNights = /^Willingness and ability to work in person at ([A-Za-z0-9 ]{1,36}) (one|two|three|four|five|[1-5]) nights? (?:a|per|each) week\.?$/i;
     const weeklyHours = /^(minimum|standard schedule averages)\s+([1-9]\d?)\s+hours?(?: per| each| a) week\.?$/i;
     const officeDays = /\brequires in[- ]office presence (Monday|Tuesday|Wednesday|Thursday|Friday) (?:through|to) (Monday|Tuesday|Wednesday|Thursday|Friday)\b/i;
@@ -1298,8 +1299,8 @@
         return null;
     }
 
-    function remoteOfficeLabel(office) {
-        const known = !state.sharedId && cityPreferences().keys.has(cityKey(office.city));
+    function remoteOfficeLabel(office, showOffice = false) {
+        const known = !showOffice && !state.sharedId && cityPreferences().keys.has(cityKey(office.city));
         if (office.hybrid) return known ? 'Hybrid option' : 'Hybrid in ' + office.city.replace(/^Culver City, LA$/i, 'Culver City');
         return known ? 'Office option' : office.city + ' hub available';
     }
@@ -1589,8 +1590,12 @@
         addWork(shift || days || weekends, true);
         if (shift || days) addWork(weekends, true);
         addWork(early);
-        const onsite = !opp.is_remote && lines.find(onSiteRequirement);
         const mode = !opp.is_remote && lines.find(line => line !== 'Part-time position.' && workMode(line));
+        const studio = !opp.is_remote && !possibleRemote && !schedule && !mode && lines.find(line => {
+            const match = line.match(requiredStudio);
+            return match && cityKey(match[1]) === cityKey(getLocation(opp));
+        });
+        const onsite = studio || (!opp.is_remote && lines.find(onSiteRequirement));
         const partTime = lines.find(line => line === 'Part-time position.');
         const remoteDay = !opp.is_remote && lines.find(line =>
             /\b(?:option of|option to|may|can|allowed to)\b.{0,35}\b(?:work(?:ing)? remotely|work(?:ing)? from home)\b.{0,32}\b(?:one|two|three|[1-3]) days? (?:per|a|each) week\b/i.test(line)
@@ -1599,6 +1604,7 @@
         const weekly = lines.find(line =>
             /\b(?:regular attendance in the office each week|weekly in[- ]office attendance)\b/i.test(line)
             && !/\b(?:not|no|never)\b/i.test(line));
+        if (studio) addWork(studio, true);
         if (schedule && mode && /^this is a hybrid role based in\b/i.test(mode)) addWork(mode, true);
         if (!schedule) addWork(weekly || remoteDay || mode || onsite || lines.find(line =>
             /\b(?:work in[- ]office|work on[- ]site|hybrid (?:position|schedule)|requires in[- ]office|in[- ]office presence|in[- ]office expectations)\b/i.test(line)
@@ -1659,13 +1665,14 @@
             apply.push('Valid driver’s license, proof of insurance and a clean driving record required.');
         }
         const notes = { sourceClosing, representation: roleRepresentation(lines), workplace, apply, lines, allLines, schedule, duration, hours, term, shift, onsite, mode, partTime, remoteDay, weekly,
-            alternative, remoteTravel, travelLimit, offices, possibleRemote, early, occasional, project, contract, time, nights, noBenefits };
+            alternative, remoteTravel, travelLimit, offices, possibleRemote, early, occasional, project, contract, time, nights, studio, noBenefits };
         postingNotesCache.set(opp, notes);
         return notes;
     }
 
     function officeSummary(opp) {
-        const { schedule, nights, workplace, mode } = postingNotes(opp);
+        const { schedule, nights, studio, workplace, mode } = postingNotes(opp);
+        if (studio) return 'In person at the ' + studio.match(requiredStudio)[2];
         if (nights) {
             const [, studio, value] = nights.match(studioNights);
             const count = Number(value) || ['one', 'two', 'three', 'four', 'five'].indexOf(value.toLowerCase()) + 1;
@@ -1731,6 +1738,22 @@
         return [duration, /\bhybrid\b/i.test(line) ? 'Hybrid' : '', count].filter(Boolean).join(' · ') + '.';
     }
 
+    function otherWorksite(opp, line) {
+        if (!line || !requiredOnSite.test(line)) return '';
+        const city = line.match(/worksite in ([a-z .'-]{2,44}, [a-z]{2})\.?$/i)?.[1];
+        return city && cityKey(city) !== cityKey(getLocation(opp)) ? city : '';
+    }
+
+    function newsroomOption(opp, line, showOffice = false) {
+        // A listing can name Burbank in its location field but explicitly
+        // offer a Los Angeles newsroom. Keep the original office list intact.
+        if (opp.is_remote || !line || !hybridOffice.test(line) || !/\bour newsroom in Washington,? D\.?C\.? or Los Angeles\b/i.test(line)) return '';
+        const places = getLocation(opp).split(' · ').map(cityKey);
+        if (!places.includes('burbank ca') || !places.includes('washington dc')) return '';
+        if (!showOffice && !cardLocation(opp).place) return 'Hybrid · Washington, DC or Los Angeles newsroom';
+        return 'Hybrid · Los Angeles newsroom option';
+    }
+
     function workNote(opp, line) {
         if (workHeaders.has(line)) return workHeaders.get(line);
         if (/^Flexibility to work a schedule that includes regular weekend shifts\.?$/i.test(line)) {
@@ -1753,8 +1776,8 @@
         }
         if (officeOption.test(line)) return 'On-site';
         if (requiredOnSite.test(line)) {
-            const city = line.match(/worksite in ([a-z .'-]{2,44}, [a-z]{2})\.?$/i)?.[1];
-            return 'Full-time on-site' + (city && cityKey(city) !== cityKey(getLocation(opp)) ? ' in ' + city : '') + '.';
+            const city = otherWorksite(opp, line);
+            return 'Full-time on-site' + (city ? ' in ' + city : '') + '.';
         }
         if (/^This is a non-staff, fixed term position without benefits based in /i.test(line)) {
             return 'Fixed-term, non-staff position without benefits.';
@@ -1775,8 +1798,20 @@
                 contract ? 'Contract engagement. ' : '';
             return terms + weeklyHoursLabel(line) + '.';
         }
+        if (requiredStudio.test(line)) return 'In person at the ' + line.match(requiredStudio)[2] + '.';
         const nights = line.match(studioNights);
         if (nights) return 'In person at ' + nights[1] + ' ' + nights[2].toLowerCase() + (/\b(?:1|one) night\b/i.test(line) ? ' night a week.' : ' nights a week.');
+        const single = line.match(/^The employee will be required to be in the office at the ([a-z .,'-]{2,44}) location (at least [1-5](?:[-–][1-5])? days a week)\.?$/i);
+        if (single && !opp.is_remote && cityKey(single[1]) === cityKey(getLocation(opp))) {
+            return 'In the office ' + single[2] + '.';
+        }
+        const preference = line.match(/^This position is based out of ([a-z .,'-]{2,44}) \(preference\) or ([a-z .,'-]{2,44})\.?$/i);
+        if (preference && !opp.is_remote) {
+            const places = getLocation(opp).split(' · ').map(cityKey);
+            if (places.length === 2 && preference.slice(1).every(city => places.includes(cityKey(city))) && cardLocation(opp).place) {
+                return preference[1] + ' preferred.';
+            }
+        }
         const local = localSchedule(opp, line);
         if (local) return local;
         if (/^this position is full-time and could include some nights, weekend and holiday work\.?$/i.test(line)) {
@@ -1796,7 +1831,7 @@
         if (line === early) return 'Early schedule.';
         if (line === occasional) return /early-morning/i.test(line)
             ? 'Some nights, early mornings and weekends.' : 'Nights or weekends as needed.';
-        if (hybridOffice.test(line)) return 'Hybrid.';
+        if (hybridOffice.test(line)) return (newsroomOption(opp, line) || 'Hybrid') + '.';
         if (alternative?.line === line) return remoteOfficeLabel(alternative) + '.';
         if (line === shift && (shiftHeading.test(line) || /^(?:The standard work schedule for this opportunity is|The shift for this position will start out on|The (?:anticipated )?weekly work schedule is)\b/i.test(line))) {
             return hours + '.';
@@ -2866,8 +2901,16 @@
         const rate = /^(?:pay|salary) not listed\.?$/i.test(pay) ? '' : pay;
         // A public requisition distinguishes applications even when title and pay match.
         const reference = publicWorkdayReference(opp);
-        const travel = regularTravelLabel(postingNotes(opp).remoteTravel);
-        return [title, gameWork(opp), office, travel, rate, reference, closingLabel(opp)].filter(Boolean).join(' · ');
+        const notes = postingNotes(opp);
+        const travel = regularTravelLabel(notes.remoteTravel);
+        let option = '';
+        if (notes.alternative) option = remoteOfficeLabel(notes.alternative, true);
+        if (notes.possibleRemote) option = 'Remote candidates may also be considered';
+        const named = otherWorksite(opp, notes.onsite);
+        if (named) option = 'Full-time on-site in ' + named;
+        if (notes.studio) option = officeSummary(opp);
+        if (notes.mode) option = newsroomOption(opp, notes.mode, true) || option;
+        return [title, gameWork(opp), office, option, travel, rate, reference, closingLabel(opp)].filter(Boolean).join(' · ');
     }
 
     function publicJobUrl(opp) {
@@ -3225,7 +3268,7 @@
             if (area) appendDataCell(dataGrid, 'pp-data-loc summary-only', area);
         }
         const { hours, duration, workplace, shift, term, onsite, mode: policyLine, partTime, remoteDay, weekly, project, contract, time, noBenefits,
-            alternative, schedule, remoteTravel, travelLimit, possibleRemote, early } = postingNotes(opp);
+            alternative, schedule, studio, remoteTravel, travelLimit, possibleRemote, early } = postingNotes(opp);
         const attendance = officeSummary(opp);
         const office = attendance || (familiar && !hours ? place || (weekly ? 'Weekly office attendance' : onsite ? 'On-site' : '') : '');
         const policy = policyLine && !office && !/\bhybrid\b/i.test(place || '') ? workMode(policyLine) : '';
@@ -3244,7 +3287,7 @@
                 && (!contract || time || workplace.includes('Contract engagement.'))
                 && (!policy || workplace.includes(policyLine)) && (!part || workplace.includes(partTime))
                 && (!remoteDay || workplace.includes(remoteDay)) && (!weekly || workplace.includes(weekly))
-                && (!alternative || workplace.includes(alternative.line)) && (!attendance || workplace.includes(schedule))
+                && (!alternative || workplace.includes(alternative.line)) && (!attendance || workplace.includes(schedule) || workplace.includes(studio))
                 && (!early || workplace.includes(early)) && (!possibleRemote || workplace.includes('Remote candidates may also be considered.'))
                 && (!remoteTravel || workplace.includes(remoteTravel)) && (!travelLimit || workplace.includes(travelLimit));
             appendDataCell(dataGrid, 'pp-work-summary' + (inDetails ? ' summary-only' : ''), arrangement);
