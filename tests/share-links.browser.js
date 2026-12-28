@@ -64,12 +64,30 @@ async page => {
             await new Promise(resolve => { slowResponse = resolve; });
             return json({}, 503);
         }
+        const dates = {
+            posted_date: '2023-02-01', source_updated_at: '2023-02-07T15:00:00Z',
+            employer_verified_at: '2023-02-09T16:00:00Z',
+        };
+        if (path === '/opportunities/28') return json({ ...job, id: 28, ...dates, first_seen: '2023-02-08', score: 0 });
+        if (path === '/opportunities/29') {
+            return json({ ...job, id: 29, ...dates, first_seen: dates.posted_date,
+                employer_verified_at: '2023-02-07T18:00:00Z', score: null });
+        }
+        if (path === '/opportunities/30') {
+            return json({ ...job, id: 30, ...dates, first_seen: dates.posted_date,
+                employer_verified_at: '2099-02-10', match_reasons: [] });
+        }
         return route.abort();
     });
     await page.addInitScript(() => {
         window.shared = [];
         window.copied = [];
         const set = (name, value) => Object.defineProperty(navigator, name, { configurable: true, value });
+        if (location.search.includes('noShareApis')) {
+            set('clipboard', undefined);
+            set('share', undefined);
+            return;
+        }
         set('canShare', () => window.shareMode !== 'unsupported');
         set('share', async data => {
             window.shared.push(data);
@@ -134,7 +152,19 @@ async page => {
     await card.locator('.pp-action-link').waitFor();
     check(page.url() === link && await page.title() === 'Video Producer at CNN · Producer-Producer', 'Shared page title or URL is wrong');
     check(details === 1 && feeds === previousFeeds, 'The direct link requested more than the shared job');
-    check((await card.locator('.pp-match summary').textContent()).includes('84/100'), 'Shared job lost its public score');
+    const ranking = card.locator('.pp-match');
+    check(await ranking.locator('summary').textContent() === 'How this job is ranked' &&
+        await ranking.locator('.pp-score-note').isHidden(), 'A public score appeared as a personal match');
+    check(await card.locator('.pp-read-btn + .pp-match').count() === 1, 'Ranking interrupted the job description');
+    await ranking.locator('summary').click();
+    check(await ranking.locator('.pp-score-note').innerText() === 'Board score 84/100' &&
+        await ranking.locator('li').innerText() === job.match_reasons[0], 'Shared job lost the public explanation');
+    await card.locator('.pp-read-btn').click();
+    const overlay = page.locator('#m-overlay[open]');
+    check(await overlay.locator('.m-overlay-text + .pp-match summary').innerText() === 'How this job is ranked',
+        'A public score interrupted the full posting on mobile');
+    await overlay.locator('.m-overlay-back').click();
+    check((await card.locator('.pp-co-tag').allTextContents()).join().startsWith('Added '), 'Missing posting date lost discovery');
     const boardTitle = await page.evaluate(() => document.querySelector('meta[property="og:title"]').content);
     await page.click('#m-feed .pp-browse-all');
     await page.locator('#m-feed [data-opportunity-id="20"]').waitFor();
@@ -302,5 +332,55 @@ async page => {
     await page.evaluate(() => { window.shareMode = 'blocked'; });
     await publicAction.click();
     check(await page.evaluate(() => window.copied[0]) === publishedURL, 'Clipboard lost the public preview');
+    const manual = page.locator('.pp-manual-share');
+    for (const width of [320, 390, 768, 1440]) {
+        await page.setViewportSize({ width, height: 820 });
+        await page.goto(published + '/?job=15&api=local&source=private&width=' + width);
+        const button = page.locator('.pp-job-link');
+        await button.waitFor();
+        await page.evaluate(() => { window.blockCopy = true; window.shareMode = 'cancel'; });
+        await button.click();
+        check(!await manual.count() && await page.evaluate(() => !window.copied.length && window.shared.length === 1),
+            'Canceled sharing exposed a link at ' + width);
+        await page.evaluate(() => { window.shareMode = 'blocked'; });
+        await button.click();
+        await manual.waitFor();
+        check(await manual.inputValue() === publishedURL && await manual.evaluate(field =>
+            field.readOnly && document.activeElement === field && field.selectionStart === 0 &&
+            field.selectionEnd === field.value.length && field.clientHeight >= 42 &&
+            field.getBoundingClientRect().right <= innerWidth && document.documentElement.scrollWidth <= innerWidth),
+        'Could not manually copy the public preview at ' + width);
+        check(await page.locator('.pp-action-link').isVisible() && await button.textContent() === 'Hide job link',
+            'Manual sharing displaced the employer or close action');
+        await page.keyboard.press('Escape');
+        check(!await manual.count() && await button.evaluate(el => document.activeElement === el),
+            'Escape did not return focus to the share action');
+        await page.keyboard.press('Space');
+        await manual.waitFor();
+        await button.click();
+        check(!await manual.count() && page.url().includes('?job=15&api=local'), 'Manual sharing navigated away');
+    }
+    await page.goto(published + '/?job=15&noShareApis');
+    await page.locator('.pp-job-link').click();
+    check(await manual.inputValue() === publishedURL && await manual.count() === 1, 'Missing share APIs lost the public link');
+    for (const id of [28, 29, 30]) {
+        await page.goto(origin + '/?job=' + id);
+        const shared = page.locator('#company-list [data-opportunity-id="' + id + '"]');
+        await shared.locator('.pp-action-link').waitFor();
+        const dates = await shared.locator('.pp-co-tag:visible').allTextContents();
+        check(dates.join('|') === 'Posted Feb 1, 2023|Updated Feb 7, 2023' + (id === 28 ? '|Checked Feb 9, 2023' : ''),
+            'Wrong dates on a shared job ' + dates);
+        if (id === 28) {
+            await shared.locator('.pp-match summary').click();
+            check(await shared.locator('.pp-score-note').innerText() === 'Board score 0/100 · Added Feb 8, 2023',
+                'Zero score or separate discovery date was dropped');
+        } else if (id === 29) {
+            check(!await shared.locator('.pp-score-note').count(), 'Invented a score for an unscored job');
+        } else {
+            check(!await shared.locator('.pp-match').count() && await shared.locator('.pp-score-note').innerText() === 'Board score 84/100',
+                'Invented reasons or lost a public score');
+        }
+    }
+    console.log(JSON.stringify({ checks: 'Public ranking, dates, share, clipboard and keyboard fallback from 320 to 1440 px' }));
     check(errors.length === 0, errors.join(' / '));
 }
