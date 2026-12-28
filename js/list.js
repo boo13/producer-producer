@@ -500,6 +500,12 @@
         applyBrowseFilters();
     }
 
+    function toggleOlderPosts() {
+        state.includeOlder = !state.includeOlder;
+        loadAdditionalResults();
+        applyBrowseFilters();
+    }
+
     function resetBrowseFilters() {
         state.search = '';
         state.category = 'all';
@@ -2124,7 +2130,7 @@
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
         link.textContent = mobile ? 'View original posting' : 'View original';
-        link.setAttribute('aria-label', 'View original posting for ' + opp.title + ' in a new tab');
+        link.setAttribute('aria-label', 'View original posting for ' + shareContext(opp) + ' in a new tab');
         return link;
     }
 
@@ -2136,13 +2142,30 @@
             ? title + ' at ' + employer : title;
     }
 
+    function shareContext(opp) {
+        // Only public listing details belong in a message. Show all offices,
+        // even if the visitor's preferences hide them on their own feed.
+        const title = sharedJobLabel(opp).trim();
+        let office = cardLocation(opp, true).place;
+        // A title may already end in the full office, e.g. “Kansas City, Missouri”.
+        const suffix = (opp.title || '').split(/\s+[-–—]\s+/).pop();
+        if (office && suffix.includes(',') && cityKey(suffix) === cityKey(office)) office = '';
+        const pay = cardPay(opp);
+        const rate = /^(?:pay|salary) not listed\.?$/i.test(pay) ? '' : pay;
+        // Some newsroom ads have the same title, office and no published rate.
+        // The reference is public only when it is in the employer's job URL.
+        const reference = !rate && opp.source === 'workday' && /^REQ-\d+$/i.test(opp.external_id) &&
+            (opp.url || '').endsWith('_' + opp.external_id) ? opp.external_id : '';
+        return [title, office, rate, reference].filter(Boolean).join(' · ');
+    }
+
     function jobLink(opp) {
         const url = new URL('/', window.location.origin);
         url.searchParams.set('job', opp.id);
-        return shareLink(url, 'job', sharedJobLabel(opp), opp.title || 'this role');
+        return shareLink(url, 'job', shareContext(opp), opp.title || 'this role');
     }
 
-    function shareLink(url, kind, text, title) {
+    function shareLink(url, kind, description, title) {
         const link = document.createElement('a');
         link.className = 'pp-' + kind + '-link';
         link.href = url.href;
@@ -2150,10 +2173,10 @@
         const subject = title ? ' for ' + title : '';
         const label = text => {
             link.textContent = text;
-            link.setAttribute('aria-label', text + subject);
+            link.setAttribute('aria-label', text + (kind === 'job' ? ' for ' + description : subject));
         };
         label(name + ' link');
-        const shareData = { title: 'Producer-Producer', text, url: url.href };
+        const shareData = { title: 'Producer-Producer', text: description, url: url.href };
         let canShare = typeof navigator.share === 'function' && navigator.canShare?.(shareData) !== false;
         if (canShare || navigator.clipboard?.writeText) {
             label(canShare ? 'Share ' + kind : 'Copy ' + kind + ' link');
@@ -3060,6 +3083,10 @@
             const place = state.locationScope === 'local' ? 'the NYC area' : 'remote jobs';
             return { title: 'No matches for ' + place + '.', body: '', expandSearch: true };
         }
+        if (status === 'all' && state.locationScope === 'extended' && !state.includeOlder &&
+            (state.search.trim() || state.category !== 'all') && state.olderJobs?.length !== 0) {
+            return { title: 'No recent matches.', body: '', expandOlder: true };
+        }
         if (browsingIsFiltered()) {
             return { title: 'No jobs match these filters.', body: 'Try another search or reset the filters.' };
         }
@@ -3098,13 +3125,14 @@
     }
 
     function addSearchAction(container, copy) {
-        if (!copy.expandSearch) return;
+        if (!copy.expandSearch && !copy.expandOlder) return;
         const button = document.createElement('button');
-        button.className = 'pp-browse-all pp-search-everywhere';
+        button.className = 'pp-browse-all ' + (copy.expandOlder ? 'pp-search-older' : 'pp-search-everywhere');
         button.type = 'button';
-        button.textContent = 'Search all locations';
+        button.textContent = copy.expandOlder ? 'Include older posts' : 'Search all locations';
         button.addEventListener('click', () => {
-            changeLocationScope('extended');
+            if (copy.expandOlder) toggleOlderPosts();
+            else changeLocationScope('extended');
             focusListing();
         });
         container.appendChild(button);
@@ -3583,11 +3611,7 @@
             select.addEventListener('change', () => changeLocationScope(select.value));
         });
         document.querySelectorAll('.listing-updates').forEach(button => {
-            button.addEventListener('click', () => {
-                state.includeOlder = !state.includeOlder;
-                loadAdditionalResults();
-                applyBrowseFilters();
-            });
+            button.addEventListener('click', toggleOlderPosts);
         });
 
         els.categoryChips?.addEventListener('click', (e) => {
