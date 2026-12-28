@@ -1068,9 +1068,43 @@
         return show;
     }
 
+    function preferredOffice(opp, place) {
+        if (!place || opp.is_remote) return null;
+        const offices = place.split(' · ');
+        const lines = postingNotes(opp).workplace;
+        if (offices.length === 1 && cityKey(place) === cityKey('New York City')) {
+            const schedule = lines.find(line => /^Candidates located in or willing to relocate to the New York metro area are preferred, with an expectation for in-office work at least two days a week\.?$/i.test(line));
+            const travel = lines.find(line => /^Monthly travel will be required for candidates based outside of New York\.?$/i.test(line));
+            if (schedule && travel) {
+                return {
+                    place: place + ' preferred · Monthly travel required if based outside New York',
+                    details: lines.filter(line => line !== travel).map(line => line === schedule
+                        ? 'At least 2 office days a week expected. Willingness to relocate also counts.' : line),
+                };
+            }
+        }
+        if (offices.length !== 2) return null;
+        for (const line of lines) {
+            const match = line.match(/^This position is based out of ([a-z .,'-]{2,44}) \(preference\) or ([a-z .,'-]{2,44})\.?$/i) ||
+                line.match(/^We have a preference for candidates who will work in ([a-z .,'-]{2,44}), with a secondary preference for ([a-z .,'-]{2,44})\.?$/i);
+            if (!match || cityKey(match[1]) === cityKey(match[2]) ||
+                !match.slice(1).every(city => offices.some(office => cityKey(office) === cityKey(city)))) continue;
+            return {
+                place: offices.map(city => cityKey(city) === cityKey(match[1]) ? city + ' (preferred)' : city).join(' · '),
+                details: lines.filter(item => item !== line),
+            };
+        }
+        return null;
+    }
+
     function cardLocation(opp, showOffice = false) {
         const record = baseCardLocation(opp, showOffice);
         if (!record.place && !record.fullPlace) return record;
+        // Shared jobs need their full location even when the sender's familiar city is hidden.
+        if ((showOffice || state.sharedId) && !opp.is_remote) {
+            const preferred = preferredOffice(opp, record.place);
+            if (preferred) return { ...record, place: preferred.place };
+        }
         if (opp.is_remote && opp.country === 'US' && record.place === 'Phoenix, AZ · Remote (US)' &&
             postingNotes(opp).workplace.some(line => /^Candidates should be deeply rooted in the Twin Cities or Phoenix\.?$/i.test(line))) {
             return { ...record, place: 'Remote (US) · Twin Cities or Phoenix roots preferred' };
@@ -1921,8 +1955,9 @@
 
     function appendPostingNotes(opp, body) {
         const { workplace, apply } = postingNotes(opp);
+        const preferred = state.sharedId && preferredOffice(opp, getLocation(opp));
         for (const [name, title, lines] of [
-            ['pp-work', 'Location and schedule', workplace],
+            ['pp-work', 'Location and schedule', preferred?.details || workplace],
             ['pp-apply-tip', 'Application details', apply],
         ]) {
             if (!lines.length) continue;

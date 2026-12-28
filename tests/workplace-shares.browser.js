@@ -30,6 +30,13 @@ async page => {
         { source: 'greenhouse', city: null, state: null, is_remote: true, location_raw: 'US - United States',
             title: 'Producer', description: 'Manage game systems for mobile games.\n' +
                 'This role can be remote in the US or hybrid in Culver City, LA.' },
+        { source: 'greenhouse', title: 'Assistant Editor, Data Journalism', location_raw: 'New York, NY; Washington, DC',
+            description: 'We have a preference for candidates who will work in New York City, with a secondary preference for Washington, DC. ' +
+                'This is an in-office position and includes regular attendance in the office four days a week.' },
+        { source: 'greenhouse', title: 'Senior Editor and Vice President, Audience and Marketing',
+            city: 'New York City', state: null, location_raw: 'New York City, United States',
+            description: 'Candidates located in or willing to relocate to the New York metro area are preferred, with an expectation for in-office work at least two days a week. ' +
+                'Monthly travel will be required for candidates based outside of New York.' },
     ].map((row, i) => ({
         id: i + 1, url: 'https://example.com/jobs/' + (i + 1), company_name: 'Studio ' + (i + 1),
         city: 'New York', state: 'NY', location_raw: 'New York, NY', country: 'US', is_remote: false,
@@ -38,13 +45,15 @@ async page => {
     }));
     const cases = [
         [['CBS Broadcast Center', 'all shifts'], ['New York, NY', 'In person at the CBS Broadcast Center']],
-        [['Washington, DC preferred.'], ['New York, NY', 'Washington, DC']],
+        [['Washington, DC preferred.'], ['New York, NY', 'Washington, DC (preferred)']],
         [['Los Angeles newsroom option', '2 pm–10 pm ET'], ['Burbank, CA', 'Washington, DC', 'Los Angeles newsroom option']],
         [['Must live in', 'In the office at least 2-3 days a week.', 'International travel'], ['Washington, DC']],
         [['Remote candidates may also be considered.'], ['New York, NY', 'Washington, DC', 'Remote candidates may also be considered']],
         [['Full-time on-site in Los Angeles, CA.'], ['Universal City, CA', 'Full-time on-site in Los Angeles, CA']],
         [['Culver City hub available.'], ['Remote (US)', 'Culver City hub available', 'Game development']],
         [['Hybrid in Culver City.'], ['Remote (US)', 'Hybrid in Culver City', 'Game development']],
+        [['secondary preference for Washington, DC'], ['New York, NY (preferred)', 'Washington, DC', '4 days/week in office']],
+        [['Monthly travel will be required'], ['New York City preferred', 'Monthly travel required if based outside New York']],
     ];
     const errors = [];
     const check = (ok, message) => { if (!ok) throw new Error(message); };
@@ -89,9 +98,19 @@ async page => {
                 const opener = item.locator('.pp-card-toggle');
                 await opener.waitFor();
                 if (await opener.getAttribute('aria-expanded') !== 'true') await opener.click();
-                const work = await item.locator('.pp-work').innerText();
+                const work = (await item.locator('.pp-work').allInnerTexts()).join(' ');
                 let [notes, shares] = cases[id - 1];
-                if (!direct && !nearNY && id >= 7) notes = [id === 7 ? 'Office option.' : 'Hybrid option.'];
+                if (!direct && !nearNY && (id === 7 || id === 8)) notes = [id === 7 ? 'Office option.' : 'Hybrid option.'];
+                if (direct && [2, 9, 10].includes(id)) {
+                    const place = await item.locator('.pp-data-loc').innerText();
+                    check(place.includes('preferred'), 'Missing preferred city ' + id);
+                    check(!/preferred|preference|monthly travel/i.test(work), 'Repeated location advice ' + id);
+                    if (id === 10) {
+                        check(place.includes('Monthly travel required if based outside New York'), 'Missing travel condition');
+                        check(work.includes('At least 2 office days a week expected'), 'Missing office requirement');
+                    }
+                    notes = [];
+                }
                 check(notes.every(note => work.includes(note)), width + ' job ' + id + ' workplace ' + work);
                 if (id === 1) {
                     const text = await item.innerText();
@@ -110,7 +129,7 @@ async page => {
                 if (mobile) {
                     await item.locator('.pp-read-btn').click();
                     const body = page.locator('.m-overlay-body');
-                    check(await body.locator('.pp-work').innerText() === work, 'Workplace lost in full text');
+                    check((await body.locator('.pp-work').allInnerTexts()).join(' ') === work, 'Workplace lost in full text');
                     check(await body.locator('.m-overlay-apply').getAttribute('href') === job.url, 'Wrong mobile application link');
                     check(await body.evaluate(n => n.scrollWidth <= n.clientWidth + 1), 'Overflow in full text');
                     await page.locator('.m-overlay-back').click();
@@ -120,5 +139,5 @@ async page => {
         }
     }
     check(!errors.length, JSON.stringify(errors));
-    return 'Workplace details and consistent shares for eight jobs at four widths';
+    return 'Workplace details and consistent shares for ten jobs at four widths';
 }
