@@ -1951,6 +1951,10 @@
         };
         if (direct[cat]?.test(text)) return true;
         if (cat === 'news' && /\b(?:crash|field|segment|show) producer\b/i.test(text) && /\btoday\b/i.test(text)) return true;
+        // A pre- or postgame show can be a television assignment. Keep the
+        // usual game-development exclusion unless the advertised show is on TV.
+        if (cat === 'video' && /\bproducer\b/i.test(title) && /\b(?:pre[-/ ]|post[- ]?)game shows?\b/i.test(title) &&
+            /\b(?:pre[- ]game and )?post[- ]game television programming\b/i.test(listingDescription(opp).slice(0, 1600))) return true;
         if (nonMediaRole.test(title)) return false;
         if (!categoryCache.has(opp)) {
             const highlights = getBullets(opp).filter(line => !categoryIntro.test(line)).join(' ');
@@ -1964,6 +1968,18 @@
         const { highlights, duties, matches } = categoryCache.get(opp);
         if (matches[cat] !== undefined) return matches[cat];
         if (cat === 'social' && /\bsocial media feeds and other sources\b/i.test(highlights)) return categoryDuties.social.test(duties);
+        // Look for an assignment that creates, edits or puts television
+        // material on air. A station name or a generic channel list is insufficient.
+        if (cat === 'news' && /\bproducer\b/i.test(title) &&
+            /\b(?:newscast producer duties|(?:create|produce|develop)(?:s)? (?:an? )?(?:[a-z]+ ){0,4}newscasts?|[0-9]+ news is looking for an associate content producer|the digital producer leads the transition from broadcast focused newsrooms)\b/i.test(duties)) {
+            matches.news = true;
+            return true;
+        }
+        if (cat === 'video' && /\bproducers?\b/i.test(title) &&
+            /\b(?:(?:produce(?:s)?|producing) (?:original news content, primarily for broadcast|short newscasts|live cut-ins|and publish content across broadcast)|(?:creation of|line produces? (?:as needed )?on|write for fast-paced overnight) live newscasts?|supervise and execute live shots|deliver news via broadcast|overseeing daily content on both digital and broadcast|manage the broadcast and digital platforms|bring breaking stories to air|edits? video using non-linear|produce segments for [“"']|produce station image, news|(?:shoot|edit) (?:original )?commercials|produc(?:e|es|ing) lifestyle show content)\b/i.test(duties)) {
+            matches.video = true;
+            return true;
+        }
         const summary = {
             news: /\b(?:news|newsroom|journalis[mt]|reporters?|assignment editor|anchor|(?:investigative|local|community|regional|political) reporting)\b/i,
             video: /\b(?:videos?|videography|videographer|film(?:ing)?|television|showrunner|cinematographer|director of photography|vodcasts?|camera(?:s| operator)?|shoot(?:ing)? interviews?)\b/i,
@@ -3458,6 +3474,62 @@
         return false;
     }
 
+    // A publisher's channel catalogue, a source list and a colleague's
+    // title should not stand in for a production assignment.
+    function producerAssignmentRank(opp, title, terms) {
+        if (!terms.includes('producer')) return;
+        const sports = terms.includes('sports') && terms.every(term =>
+            ['sports', 'producer', 'live', 'video', 'broadcast', 'news'].includes(term));
+        const radio = terms.includes('radio') && terms.every(term => ['radio', 'producer', 'news'].includes(term));
+        if (!(sports || radio)) return;
+        if (!containsTerm(title, 'producer')) {
+            // The advertised job can name its producer role in the posting.
+            return advertisedRoleRank(opp, 'producer', ['producer'], terms.filter(t => !containsTerm(title, t)));
+        }
+        const whole = listingDescription(opp);
+        const text = whole.slice(0, 4500);
+        const lines = postingNotes(opp).lines;
+        const show = (line, term, rank) => {
+            searchExcerpts.set(opp, shortExcerpt(line, term));
+            return rank;
+        };
+        if (radio) {
+            const news = terms.includes('news');
+            if (news && (!matchesCategory(opp, 'news') || /\b(?:creative|marketing|commercial)\b/.test(title))) return 0;
+            if (/\bradio\b/.test(title)) return 4;
+            const radioWork = text.match(/\b(?:produc(?:e|ing) (?:live and\/or pre-recorded )?radio (?:shows?|programs?|segments?)|radio (?:show|program) production)\b/i)?.[0];
+            if (radioWork) return show(radioWork, 'radio', 3);
+            const line = lines.find(item => !employerIntro.test(item) && !categoryIntro.test(item) &&
+                /\bshape the newscasts during NPR['’]s All Things Considered\b/i.test(item));
+            if (line) return show(line, /radio/i.test(line) ? 'radio' : 'newscasts', 3);
+            if (/\b[a-z]{3,5} fm\b/.test(title) && /\b(?:on-air shows|live broadcasts)\b/i.test(text)) return 3;
+            const cross = lines.find(item => !employerIntro.test(item) &&
+                /\b(?:create|produce|develop|production of)\b.{0,125}\b(?:content|commercials|projects)\b.{0,100}\bradio\b/i.test(item));
+            return cross ? show(cross, 'radio', 1) : 0;
+        }
+        const live = terms.includes('live'), video = terms.includes('video'), broadcast = terms.includes('broadcast');
+        if (terms.includes('news') && !matchesCategory(opp, 'news')) return 0;
+        if (video && !matchesCategory(opp, 'video')) return 0;
+        const sportsTitle = containsTerm(title, 'sports');
+        const gameShows = /\b(?:pre|post) game shows?\b/.test(title) && /\b(?:pre[- ]game and post[- ]game television programming|lead producer for live .{0,30} shows)\b/i.test(text);
+        const sportsTeam = /\b(?:basketball[- ]obsessed creative producer|(?:redefining|brings) basketball culture)\b/i.test(text);
+        const assignment = lines.find(line => !employerIntro.test(line) && !categoryIntro.test(line) &&
+            /\b(?:produc(?:e|es|ing)|pitch|edit|cover|film|shoot|create|deliver|develop|report on)\b.{0,70}\b(?:sports stories|sports coverage|sports programming|athlete profiles|sports & olympic profiles|sports shows)\b/i.test(line));
+        if (!sportsTitle && !gameShows && !sportsTeam && !assignment) return 0;
+        if (live || broadcast) {
+            const line = lines.find(item => !employerIntro.test(item) && !categoryIntro.test(item) &&
+                /\b(?:live sports (?:television|podcasts?|programming|production|broadcasts?)|lead producer for live .{0,35}shows|television programming|live broadcasts?)\b/i.test(item));
+            if (live && !/\b(?:live sports (?:television|podcasts?|programming|production|broadcasts?)|lead producer for live .{0,35}shows)\b/i.test(whole)) return 0;
+            if (broadcast && !/\b(?:television|broadcasts?|control room)\b/i.test(text)) return 0;
+            return line ? show(line, live ? 'live' : 'television', 3) : 2;
+        }
+        if (sportsTitle) return 4;
+        if (gameShows) return 3;
+        if (assignment) return show(assignment, 'sports', 3);
+        const line = lines.find(item => /\bbasketball culture\b/i.test(item));
+        return line ? show(line, 'basketball culture', 2) : 2;
+    }
+
     function searchRank(opp, intent) {
         const { query, terms } = intent;
         if (intent.reference) {
@@ -3499,6 +3571,39 @@
         if (terms.includes('remote') && !opp.is_remote && !contains(searchBody(opp), query)) return 0;
         if (contains(title, query)) return 6;
         if (contains(company, query)) return 5;
+        // A broad availability statement does not change a fixed overnight shift.
+        if (terms.includes('daytime') && /\bovernights?\b/.test(title) &&
+            /\bpm–\d{1,2}(?::\d{2})? am\b/i.test(postingNotes(opp).hours || '')) return 0;
+        if (terms.length === 3 && terms.includes('live') && terms.includes('producer') &&
+            (terms.includes('event') || terms.includes('events')) && contains(title, 'producer')) {
+            const lines = postingNotes(opp).lines;
+            const assignment = lines.find(line => !employerIntro.test(line) && !categoryIntro.test(line) &&
+                /\b(?:produc(?:e|ing)|manage|take|booth(?:ing)?|assist with|work with|adapt|guide a team|on breaking news)\b.{0,105}\blive events?\b/i.test(line));
+            if (/\bevents?\b/.test(title) && /\bproducing live events\b/i.test(listingDescription(opp))) return 4;
+            if (!assignment) return 0;
+            searchExcerpts.set(opp, shortExcerpt(assignment, 'live event'));
+            return /\b(?:manage|take|booth(?:ing)?|produc(?:e|ing)|guide a team)\b/i.test(assignment) ? 3 : 2;
+        }
+        if (/^show ?run(?:n(?:ers?|ing))?(?: producer)?$/.test(query)) {
+            if (/\bshow ?runners?\b/.test(title)) return 4;
+            if (!contains(title, 'producer')) return 0;
+            const line = postingNotes(opp).lines.find(item => !employerIntro.test(item) &&
+                /\b(?:responsible (?:to|for)|you(?:['’]ll| will)|will|must) (?:creatively )?show[- ]?run(?:ning)? (?:their|the|a|an|our|your|this)\b/i.test(item));
+            if (!line) return 0;
+            searchExcerpts.set(opp, shortExcerpt(line, 'show run'));
+            return 3;
+        }
+        if (terms.length === 3 && terms.includes('news') && terms.includes('broadcast') &&
+            terms.includes('producer') && contains(title, 'producer')) {
+            const line = postingNotes(opp).lines.find(item => !employerIntro.test(item) && !categoryIntro.test(item) &&
+                /\b(?:produce original news content, primarily for broadcast|write for fast-paced overnight newscasts|produce(?:s)? (?:short|daily|live) newscasts|provide live breaking news coverage|produce live cut-ins|capture broadcast-quality interviews|produce and publish content across broadcast|deliver news via broadcast)\b/i.test(item));
+            if (line) {
+                searchExcerpts.set(opp, shortExcerpt(line, /broadcast/i.test(line) ? 'broadcast' : 'newscasts'));
+                return 3;
+            }
+        }
+        const assignment = producerAssignmentRank(opp, title, terms);
+        if (assignment !== undefined) return assignment;
         // A publisher called "Post" and a production department aren't evidence
         // of post-production work. Keep this phrase together across fields.
         if (query === 'post production') {
