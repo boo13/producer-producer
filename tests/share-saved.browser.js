@@ -19,6 +19,11 @@ async page => {
         url: external_id ? 'https://nexstar.wd5.myworkdayjobs.com/nexstar/job/Knoxville/Producer_' + external_id :
             'https://example.invalid/jobs/' + id,
     }));
+    Object.assign(jobs.find(job => job.id === 54870), {
+        posted_date: '2026-12-10T21:32:38Z',
+        description: 'Application Deadline: Sunday, January 3rd at 11:59pm ET.',
+    });
+    jobs.find(job => job.id === 52964).closing_date = '2099-01-08';
     page.setDefaultTimeout(5000);
     const host='https://producer-producer.com';
     const previews = 'https://api2.producer-producer.com/jobs/';
@@ -122,6 +127,8 @@ async page => {
         check((await state()).active==='checkbox','Initial focus outside the picker');
         check(await page.getByRole('dialog',{name:'Share jobs'}).count()===1,'Missing named dialog');
         check(await page.getByRole('checkbox',{name:/REQ-43916/}).count()===1,'Missing requisition 43916');
+        check(await page.getByRole('checkbox',{name:/Closes Jan 3, 2027 at 11:59 PM ET/}).count()===1,'Missing employer cutoff');
+        check(await page.getByRole('checkbox',{name:/Closes Jan 8, 2099/}).count()===1,'Missing structured cutoff');
         check(await page.getByRole('checkbox',{name:/REQ-43920/}).count()===1,'Missing requisition 43920');
         check(!(await labels.allTextContents()).some(t=>/not listed/i.test(t)),'Unhelpful pay placeholder in picker');
         await page.evaluate(()=>document.fonts.ready);
