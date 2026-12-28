@@ -255,7 +255,14 @@
             accountStatusFailed = false;
             statusKeys.forEach(key => state[key].clear());
             Object.entries(statuses).forEach(([id, status]) => setLocalStatus(Number(id), status));
-            renderListings();
+            if (state.sharedJob) {
+                // Keep the current card, focus and scroll position during an account refresh.
+                const card = document.querySelector('.pp-card');
+                if (card) updateCardState(card, statusFromSnapshot(statusSnapshot(state.sharedJob.id)));
+                updateListingError();
+            } else {
+                renderListings();
+            }
             updateMobileCounts();
         } catch (error) {
             if (revision !== statusRevision) return;
@@ -2834,7 +2841,8 @@
         button.textContent = '← Browse all jobs';
         button.addEventListener('click', () => {
             resetBrowseFilters();
-            focusListing();
+            $id(state.isMobile ? 'mobile-browse' : 'desktop-browse')
+                ?.querySelector('.listing-search')?.focus({ preventScroll: true });
         });
         container.appendChild(button);
     }
@@ -3458,7 +3466,7 @@
             const oldCities = cityPreferences().cities.join('|');
             state.userConfig = config;
             syncCityButtons();
-            if (oldCities !== cityPreferences().cities.join('|')) renderListings();
+            if (!state.sharedId && oldCities !== cityPreferences().cities.join('|')) renderListings();
             renderDigestPreference();
         } catch {
             if (revision !== digestLoadRevision || account !== accountKey()) return;

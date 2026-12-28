@@ -659,6 +659,10 @@ async (page) => {
     await card(7).locator('.pp-action-link').waitFor();
     check((await ids('#company-list')).join() === '7', 'Direct link to an additional job failed');
     check(historyRequests === lookups + 2, 'Direct link made redundant detail requests');
+    check(await page.locator('#desktop-browse').isHidden(), 'A shared role displayed the board filters');
+    await page.locator('#company-list .pp-browse-all').click();
+    check(await page.locator('#desktop-browse .listing-search').evaluate(el => el === document.activeElement),
+        'Browse all did not focus the desktop search');
     await page.fill('#desktop-browse .listing-search', 'producer');
     await page.press('#desktop-browse .listing-search', 'Enter');
     await page.waitForFunction(() => document.querySelectorAll('#company-list .pp-card-wrap').length > 1);
