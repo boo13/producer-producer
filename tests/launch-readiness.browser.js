@@ -136,6 +136,15 @@ async (page) => {
     }, preview.pathname + preview.search);
     assert(size.join() === '1200,630' && size.join() === [meta.social['og:image:width'], meta.social['og:image:height']].join(),
         'The preview image does not match the advertised size');
+    assert(meta.social['og:image:alt'] === 'Producer-Producer. Jobs for media producers.' &&
+        !/New York|remote/i.test(meta.social['og:description']), 'Regional links still imply a New York or remote job');
+    const jobCover = await page.evaluate(async () => {
+        const image = new Image();
+        image.src = '/assets/job-preview.png';
+        await image.decode();
+        return [image.naturalWidth, image.naturalHeight];
+    });
+    assert(jobCover.join() === size.join(), 'Individual job previews have the wrong image size');
     assert(meta.favicon === '/favicon.ico', 'Missing favicon link');
     assert(meta.manifest === '/manifest.json', 'Missing manifest link');
 
