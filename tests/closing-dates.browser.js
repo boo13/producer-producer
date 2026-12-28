@@ -126,6 +126,21 @@ async page => {
             await page.getByText('This job is no longer available.', { exact: true }).first().waitFor();
             check(await page.locator(root + ' .pp-action-link, ' + root + ' .pp-job-link').count() === 0, 'Expired action ' + id);
         }
+        // A saved posting can pass its deadline while the device is offline.
+        await page.evaluate(() => localStorage.setItem('pp_guest_savedIds', '[19,20,21]'));
+        await page.goto(origin + '/');
+        await page.locator('[data-status="saved"]:visible').click();
+        for (const id of [19, 20]) {
+            await card(id).waitFor();
+            const flag = card(id).locator('.pp-card-status');
+            check(await flag.isVisible() && await flag.textContent() === 'Deadline passed', 'Missing saved deadline ' + id);
+            await card(id).locator('.pp-card-toggle').click();
+            check(await card(id).locator('.pp-action-link, .pp-job-link').count() === 0, 'Expired saved action ' + id);
+        }
+        await card(21).waitFor();
+        check(await card(21).locator('.pp-card-status').textContent() === 'Saved', 'Open saved posting marked closed');
+        check(await page.locator('.pp-share-saved').count() === 0, 'Expired posts enabled sharing');
+        await page.evaluate(() => localStorage.removeItem('pp_guest_savedIds'));
         await page.goto(origin + '/?job=5');
         await page.locator(root + ' .pp-browse-all').waitFor();
         await page.getByText('This job is no longer available.', { exact: true }).first().waitFor();

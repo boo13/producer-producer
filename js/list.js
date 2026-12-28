@@ -264,12 +264,7 @@
         statusKeys.forEach(function(key) {
             state[key].clear();
             if (account !== null) return;
-            try {
-                var raw = localStorage.getItem('pp_guest_' + key);
-                if (raw) JSON.parse(raw).forEach(function(id) {
-                    if (Number.isSafeInteger(id) && id > 0) state[key].add(id);
-                });
-            } catch(e) {}
+            try { state[key] = guestIds(key); } catch {}
         });
         return true;
     }
@@ -301,12 +296,64 @@
         }
     }
 
-    function saveStatusSets() {
+    let guestStorageFailed = false;
+    let guestStorageChanged = false;
+
+    function guestIds(key) {
+        const value = localStorage.getItem('pp_guest_' + key);
+        if (!value) return new Set();
+        let raw;
+        try { raw = JSON.parse(value); } catch { return new Set(); }
+        if (!Array.isArray(raw)) return new Set();
+        return new Set(raw.filter(id => Number.isSafeInteger(id) && id > 0));
+    }
+
+    function refreshGuestStatuses() {
+        if (activeAccount !== null || guestStorageFailed || accountKey() !== null) return;
+        const changed = new Set();
+        for (const key of statusKeys) {
+            let latest;
+            try { latest = guestIds(key); } catch { continue; }
+            if (latest.size === state[key].size && [...latest].every(id => state[key].has(id))) continue;
+            state[key] = latest;
+            changed.add(key);
+        }
+        if (!changed.size) return;
+        if (pendingUndo && statusFromSnapshot(statusSnapshot(pendingUndo.opp.id)) !== pendingUndo.status) hideUndoToast();
+        updateMobileCounts();
+        const overlayAction = $id('m-overlay')?.open && $id('m-overlay').querySelector('.m-overlay-applied');
+        if (overlayAction) {
+            const id = Number(overlayAction.dataset.opportunityId);
+            updateStatusButton(overlayAction, statusFromSnapshot(statusSnapshot(id)));
+        }
+        if (state.statusFilter !== 'all') {
+            if (!changed.has(currentStatusFilter().store) || loadingListings) return;
+            loadGuestHistory();
+            renderListings();
+        } else if (changed.has('passedIds') && !state.sharedId) {
+            renderListings();
+        } else {
+            const feed = state.isMobile ? $id('m-feed') : els.companyList;
+            feed?.querySelectorAll('.pp-card-wrap').forEach(wrap => {
+                const card = wrap.querySelector('.pp-card');
+                if (card) updateCardState(card, statusFromSnapshot(statusSnapshot(Number(wrap.dataset.opportunityId))));
+            });
+        }
+    }
+
+    function saveStatusSets(id) {
         if (activeAccount !== null) return;
+        // Another shared job may have changed this device's history since this page opened.
+        // Apply only the requested change to the latest saved set for each status.
         statusKeys.forEach(function(key) {
             try {
-                localStorage.setItem('pp_guest_' + key, JSON.stringify(Array.from(state[key])));
-            } catch(e) {}
+                const storageKey = 'pp_guest_' + key;
+                const latest = guestIds(key);
+                if (latest.has(id) === state[key].has(id)) return;
+                if (state[key].has(id)) latest.add(id);
+                else latest.delete(id);
+                localStorage.setItem(storageKey, JSON.stringify(Array.from(latest)));
+            } catch { guestStorageFailed = true; }
         });
     }
 
@@ -362,8 +409,9 @@
         var text = document.getElementById('undo-toast-text');
         if (!toast || !text) return;
 
-        pendingUndo = { opp: opp, prev: prev };
-        text.textContent = statusLabel(status) + (activeAccount === null ? ' on this device' : '') +
+        pendingUndo = { opp, prev, status };
+        const scope = guestStorageFailed ? ' in this tab only' : ' on this device';
+        text.textContent = statusLabel(status) + (activeAccount === null ? scope : '') +
             ' — ' + (opp.title || 'Untitled role');
         toast.classList.remove('is-hidden');
 
@@ -384,6 +432,7 @@
     }
 
     function undoLastStatusChange() {
+        if (pendingUndo) refreshGuestStatuses();
         if (!pendingUndo) {
             hideUndoToast();
             return;
@@ -392,7 +441,7 @@
         var undo = pendingUndo;
         var priorStatus = statusFromSnapshot(undo.prev);
         restoreStatusSnapshot(undo.opp.id, undo.prev);
-        saveStatusSets();
+        saveStatusSets(undo.opp.id);
         renderListings();
         updateMobileCounts();
         hideUndoToast();
@@ -2990,7 +3039,7 @@
         var prev = statusSnapshot(opp.id);
         if (statusFromSnapshot(prev) === status) return;
         setLocalStatus(opp.id, status);
-        saveStatusSets();
+        saveStatusSets(opp.id);
         if (btn) {
             const card = btn.closest('.pp-card');
             if (card) updateCardState(card, status);
@@ -3054,7 +3103,8 @@
 
         var card = document.createElement('div');
         card.className = 'pp-card paper-card';
-        card.classList.toggle('is-closed', opp.is_active === false);
+        const expired = deadlinePassed(opp);
+        card.classList.toggle('is-closed', opp.is_active === false || expired);
 
         var head = document.createElement('div');
         head.className = 'pp-card-head';
@@ -3135,7 +3185,7 @@
         const status = document.createElement('span');
         status.className = 'pp-card-status';
         if (opp.is_active === false) status.textContent = opp.unavailable ? 'Unavailable' : 'Closed';
-        else if (deadlinePassed(opp)) status.textContent = 'Deadline passed';
+        else if (expired) status.textContent = 'Deadline passed';
         coRow.appendChild(status);
         titleArea.appendChild(title);
         titleArea.appendChild(coRow);
@@ -3231,7 +3281,7 @@
             body.appendChild(dept);
         }
         const notice = availabilityNotice(opp);
-        if (opp.is_active === true && deadlinePassed(opp)) {
+        if (opp.is_active === true && expired) {
             appendDataCell(body, 'pp-closed-note', 'The application deadline has passed.');
         } else if (notice) {
             appendDataCell(body, 'pp-department', notice);
@@ -4420,6 +4470,13 @@
             selected.clear();
             fallback.value = '';
             send.onclick = one.onclick = null;
+            // Another tab can replace the launcher while the picker is open.
+            if (account === activeAccount && state.statusFilter === 'saved' &&
+                (document.activeElement === document.body || dialog.contains(document.activeElement))) {
+                const replacement = document.querySelector('.pp-share-saved') ||
+                    $id(state.isMobile ? 'm-status-tabs' : 'status-chips')?.querySelector('[data-status="saved"]');
+                replacement?.focus();
+            }
         };
         dialog.addEventListener('close', close, { once: true });
         const share = async (event) => {
@@ -4864,6 +4921,7 @@
     }
 
     function setStatusFilter(status) {
+        refreshGuestStatuses();
         if (!STATUS_FILTERS.some(function(item) { return item.key === status; })) return;
         if (state.sharedId) {
             // Selecting an authenticated list already reloads it below.
@@ -5759,6 +5817,7 @@
             applied.className = 'm-overlay-applied';
             applied.type = 'button';
             applied.dataset.statusAction = 'applied';
+            applied.dataset.opportunityId = String(opp.id);
             applied.dataset.label = 'Mark as applied';
             applied.dataset.selectedLabel = 'Applied ✓ · Undo';
             updateStatusButton(applied, statusFromSnapshot(statusSnapshot(opp.id)));
@@ -5806,6 +5865,7 @@
         overlay.classList.remove('is-visible');
         $id('m-overlay-flipper')?.classList.remove('is-open');
         if (overlayOpener?.isConnected) overlayOpener.focus({ preventScroll: true });
+        else if (state.isMobile && overlayOpener) focusListing(overlayOpener.closest('.pp-card-wrap')?.dataset.opportunityId);
         else if (state.isMobile) $id('mobile-browse')?.querySelector('input')?.focus({ preventScroll: true });
         overlayOpener = null;
     }
@@ -5873,6 +5933,17 @@
         readBrowseUrl();
         syncFilterControls();
         loadListings();
+    });
+
+    window.addEventListener('storage', event => {
+        if (!statusKeys.some(key => event.key === 'pp_guest_' + key)) return;
+        if (document.hidden) guestStorageChanged = true;
+        else refreshGuestStatuses();
+    });
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden || !guestStorageChanged) return;
+        guestStorageChanged = false;
+        refreshGuestStatuses();
     });
 
     window.addEventListener('hashchange', showDigestSettings);
