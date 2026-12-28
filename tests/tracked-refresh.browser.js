@@ -7,6 +7,8 @@ async page => {
     let revised = false;
     let unavailable = false;
     let delayOlder;
+    let holdPages;
+    let pageStarted;
     let requests = [];
     const rows = () => Array.from({ length: 8 }, (_, i) => ({
         id: i + 1, title: 'Producer ' + (i + 1), company_name: 'Studio', city: 'New York', state: 'NY',
@@ -27,6 +29,10 @@ async page => {
                 url.searchParams.get('filter_status') === 'exception' ? 'extra' : 'main';
             requests.push(key);
             const jobs = rows();
+            if (holdPages && key !== 'main') {
+                if (requests.includes('extra') && requests.includes('older')) pageStarted();
+                await holdPages;
+            }
             if (key === 'older' && delayOlder) await delayOlder;
             if (unavailable && key !== 'main') return json({ detail: 'Unavailable' }, 503);
             if (key === 'older') return json(jobs.slice(4, 8));
@@ -115,7 +121,24 @@ async page => {
         await card(2).waitFor();
         check(await page.locator(feed + ' .pp-card-wrap').count() === 2, 'Late page replaced a different tab');
         check((await card(2).locator('.pp-card-toggle').innerText()).includes('Producer 2'), 'Wrong active tab');
-        checks += 6;
+        // The board and guest history both need these same two pages.
+        requests = [];
+        const ready = new Promise(resolve => { pageStarted = resolve; });
+        holdPages = new Promise(resolve => { resume = resolve; });
+        await page.goto(root + '/?locations=extended&older=1');
+        await ready;
+        await status('applied', mobile);
+        await status('all', mobile);
+        await status('applied', mobile);
+        resume();
+        holdPages = null;
+        await card(8).waitFor();
+        check(await page.locator(feed + ' .pp-card-wrap').count() === 6, 'A history page lost tracked jobs');
+        check(requests.slice().sort().join() === 'extra,main,older', 'Duplicate supplemental page requests');
+        await status('all', mobile);
+        await card(1).waitFor();
+        check(await page.locator(feed + ' .pp-card-wrap').count() === 8, 'Switching back lost jobs');
+        checks += 9;
     }
     check(!errors.length, errors.join(' / '));
     return { checks, errors };
