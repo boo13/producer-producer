@@ -639,7 +639,7 @@ async (page) => {
     await page.goto('http://localhost:8080/?q=Sony&category=producer#private');
     await card(1).locator('.pp-card-toggle').click();
     check(await card(1).locator('.pp-job-link').getAttribute('aria-label') ===
-        'Copy job link for Field Producer, Dateline at Studio One · New York, NY · $93.5k–$137.5k',
+        'Copy job link for Field Producer, Dateline at Studio One · New York, NY · 4 days/week in office · $93.5k–$137.5k',
         'Copy control does not identify the role');
     await card(1).locator('.pp-job-link').click();
     check(await page.textContent('#job-link-status') === 'Job link copied for Field Producer, Dateline',
