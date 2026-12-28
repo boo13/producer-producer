@@ -61,6 +61,7 @@
     var overlayOpener = null;
     const descriptionCache = new WeakMap();
     const searchCache = new WeakMap();
+    const searchTextCache = new WeakMap();
     let searchExcerpts = new WeakMap();
     const postingNotesCache = new WeakMap();
     const categoryCache = new WeakMap();
@@ -492,8 +493,14 @@
         commitMinScore(DEFAULT_MIN_SCORE);
     }
 
+    // A refresh or a search can format hundreds of dates for the same locale.
+    const integers = new Intl.NumberFormat('en-US');
+    const dates = new Intl.DateTimeFormat('en-US', {
+        month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
+    });
+
     function fmtInteger(value) {
-        return Number(value || 0).toLocaleString('en-US');
+        return integers.format(Number(value || 0));
     }
 
     function listingTimestamp(value) {
@@ -507,12 +514,7 @@
         if (!value) return 'Date unknown';
         const date = new Date(listingTimestamp(value));
         if (Number.isNaN(date.getTime())) return 'Date unknown';
-        return date.toLocaleDateString('en-US', {
-            month: 'short',
-            day: 'numeric',
-            year: 'numeric',
-            timeZone: 'UTC',
-        });
+        return dates.format(date);
     }
 
     function listingDate(opp) {
@@ -1959,7 +1961,6 @@
         var body = document.createElement('div');
         body.className = 'pp-card-body';
         body.id = 'posting-' + opp.id;
-        body.appendChild(buildFeedActions(opp));
 
         const department = (opp.department || '').trim().replace(/\s+-\s+(?:[A-Z]{4,}|\d{3,})$/, '');
         const repeated = /^(?:editing|editorial)$/i.test(department) && /\bedit(?:or|ing|orial)s?\b/i.test(opp.title)
@@ -1983,6 +1984,8 @@
         function renderDetails() {
             if (body.dataset.ready) return;
             body.dataset.ready = 'true';
+            // Construct controls only for an opened job, using its current status.
+            body.prepend(buildFeedActions(opp));
             appendRoleDetails(opp, body, mode, showOffice);
         }
         function toggleDetails() {
@@ -2004,9 +2007,11 @@
         if (mode === 'swipe' && opp.is_active !== false && state.statusFilter === 'all' && !state.sharedId) {
             var saveStamp = document.createElement('div');
             saveStamp.className = 'pp-stamp for-save';
+            saveStamp.setAttribute('aria-hidden', 'true');
             saveStamp.textContent = 'SAVE';
             var passStamp = document.createElement('div');
             passStamp.className = 'pp-stamp for-pass';
+            passStamp.setAttribute('aria-hidden', 'true');
             passStamp.textContent = 'PASS';
             card.appendChild(saveStamp);
             card.appendChild(passStamp);
@@ -2213,15 +2218,22 @@
         const conditions = jobConditions(opp, title, location);
         if (pay) conditions.push(pay);
         const metadata = [title, company, employerAlias, location, searchText(opp.department), ...conditions].join(' ');
-        const body = searchText([opp.requirements, listingDescription(opp)].join(' '));
         // A remote option restricted to one state need not apply to every
         // office listed in the same posting.
         const offices = locationChoices(opp.location_raw || '');
         const region = splitPlaces(opp.location_raw || '').map(place => place.match(/^Remote \(([A-Z]{2})\)$/)?.[1]).find(Boolean);
         const remoteCities = region && new Set(offices.filter(place => place.endsWith(', ' + region)).map(cityKey));
-        const fields = { title, company, metadata, body, cities, areas, conditions, remoteCities };
+        const fields = { title, company, metadata, cities, areas, conditions, remoteCities };
         searchCache.set(opp, fields);
         return fields;
+    }
+
+    // Only index full descriptions for searches that actually need them.
+    function searchBody(opp) {
+        if (!searchTextCache.has(opp)) {
+            searchTextCache.set(opp, searchText([opp.requirements, listingDescription(opp)].join(' ')));
+        }
+        return searchTextCache.get(opp);
     }
 
     function shortExcerpt(line, phrase) {
@@ -2290,14 +2302,42 @@
         return { literal, company, city: city?.[0], conditions, query: rest.join(' '), terms: [...new Set(rest)] };
     }
 
+    const rolePattern = target => new RegExp('\\b(?:seeking|hiring|looking for|serve as|as (?:a|an|the)|role for)\\b' +
+        '(?: [a-z]+){0,5} ' + target + '\\b');
+    const advertisedRoles = new Map(roleNames.map(name => [name, rolePattern(name)]));
+
+    function advertisedRoleRank(opp, role, roles, missing) {
+        if (roles.length > 2) return 0;
+        const wanted = roles.length === 2
+            ? rolePattern('(?:' + roles.join(' (?:and )?') + '|' + [...roles].reverse().join(' (?:and )?') + ')')
+            : advertisedRoles.get(role);
+        const line = postingNotes(opp).lines.find(item => !employerIntro.test(item) &&
+            /\b(?:seeking|hiring|looking|serve|as|role)\b/i.test(item) && wanted.test(searchText(item)));
+        if (!line || missing.some(term => !containsTerm(searchText(line), term))) return 0;
+        searchExcerpts.set(opp, shortExcerpt(line, role));
+        return 2;
+    }
+
+    function containsTerm(text, word) {
+        return (' ' + text + ' ').includes(' ' + word + ' ');
+    }
+
     function searchRank(opp, intent) {
         const { query, terms } = intent;
-        if (!query && !intent.city && !intent.company && !intent.conditions.length) return 1;
-        const { title, company, metadata, body, cities, conditions, remoteCities } = searchFields(opp);
-        const contains = (text, word) => (' ' + text + ' ').includes(' ' + word + ' ');
+        const contains = containsTerm;
+        if (!intent.city && !intent.company && !intent.conditions.length) {
+            if (!query) return 1;
+            if (advertisedRoles.has(query)) {
+                // A role alone needs neither a location index nor a scan of every benefit and policy.
+                if (contains(searchText(opp.title), query)) return 6;
+                if (contains(searchText(opp.company_name), query)) return 5;
+                return advertisedRoleRank(opp, query, terms, terms);
+            }
+        }
+        const { title, company, metadata, cities, conditions, remoteCities } = searchFields(opp);
         if (intent.city && !cities.has(intent.city)) return 0;
         const cbsNews = intent.company === 'cbs news' && company === 'cbs'
-            && (contains(title, 'cbs news') || contains(body, 'cbs news'));
+            && (contains(title, 'cbs news') || contains(searchBody(opp), 'cbs news'));
         if (intent.company && !contains(company, intent.company) && !cbsNews) return 0;
         if (intent.city && intent.conditions.includes('remote') && remoteCities && !remoteCities.has(intent.city)) return 0;
         // A word such as "hybrid" can be part of the actual job title.
@@ -2306,14 +2346,14 @@
         if (intent.conditions.some(term => !conditions.includes(term))) return 0;
         if (!query) return 1;
         // Interviewing someone remotely does not make the opening remote.
-        if (terms.includes('remote') && !opp.is_remote && !contains(body, query)) return 0;
+        if (terms.includes('remote') && !opp.is_remote && !contains(searchBody(opp), query)) return 0;
         if (contains(title, query)) return 6;
         if (contains(company, query)) return 5;
         // A publisher called "Post" and a production department aren't evidence
         // of post-production work. Keep this phrase together across fields.
         if (query === 'post production') {
             if (contains(searchText(opp.department), query)) return 3;
-            if (!contains(body, query)) return 0;
+            if (!contains(searchBody(opp), query)) return 0;
             const excerpt = matchingExcerpt(opp, query, false);
             if (excerpt) searchExcerpts.set(opp, excerpt);
             return 2;
@@ -2325,7 +2365,7 @@
         const roles = terms.filter(term => roleNames.includes(term));
         const roleInBody = roles.find(term => !contains(title, term));
         // "In line with company policy" is not evidence of a line producer.
-        if (contains(query, 'line producer') && !contains(title, 'line producer') && !contains(body, 'line producer')) {
+        if (contains(query, 'line producer') && !contains(title, 'line producer') && !contains(searchBody(opp), 'line producer')) {
             return 0;
         }
         // A producer who edits video is relevant even without "editor" in
@@ -2334,21 +2374,9 @@
             && missing.every(term => term === 'video' || term === 'editor')) {
             return videoEditingRank(opp);
         }
-        if (roleInBody) {
-            // Some employers explicitly advertise a dual role in the body
-            // while the job title contains only one part of it.
-            if (roles.length > 2) return 0;
-            const target = roles.length === 2
-                ? '(?:' + roles.join(' (?:and )?') + '|' + [...roles].reverse().join(' (?:and )?') + ')'
-                : roleInBody;
-            const wanted = new RegExp('\\b(?:seeking|hiring|looking for|serve as|as (?:a|an|the)|role for)\\b' +
-                '(?: [a-z]+){0,5} ' + target + '\\b');
-            const line = postingNotes(opp).lines.find(item => !employerIntro.test(item) && wanted.test(searchText(item)));
-            if (!line || missing.some(term => !contains(searchText(line), term))) return 0;
-            searchExcerpts.set(opp, shortExcerpt(line, roleInBody));
-            return 2;
-        }
+        if (roleInBody) return advertisedRoleRank(opp, roleInBody, roles, missing);
         if (!missing.length) return 3;
+        const body = searchBody(opp);
         if (contains(body, query)) {
             const excerpt = matchingExcerpt(opp, query, false);
             if (excerpt) searchExcerpts.set(opp, excerpt);
@@ -2526,9 +2554,9 @@
                 return;
             }
 
-            filtered.forEach(function(opp) {
-                feed.appendChild(createListingCard(opp, 'swipe', showOffices.has(opp.id)));
-            });
+            const cards = document.createDocumentFragment();
+            filtered.forEach(opp => cards.appendChild(createListingCard(opp, 'swipe', showOffices.has(opp.id))));
+            feed.appendChild(cards);
             updateMobileCounts();
             return;
         }
@@ -2549,12 +2577,13 @@
             return;
         }
 
+        const cards = document.createDocumentFragment();
         filtered.forEach(function(opp, index) {
             var card = createListingCard(opp, 'feed', showOffices.has(opp.id));
-            card.style.animationDelay = Math.min(index * 25, 350) + 'ms';
-            els.companyList.appendChild(card);
+            if (index < 6) card.style.animationDelay = index * 25 + 'ms';
+            cards.appendChild(card);
         });
-
+        els.companyList.appendChild(cards);
     }
 
     function updateResultsCaption(count) {
@@ -2582,7 +2611,7 @@
             $id('m-results-caption').textContent = loadingListings || loadingGuestHistory || loadingMoreJobs()
                 ? 'Loading…' : countText;
             const place = status !== 'all' || state.sharedId ? '' :
-                state.locationScope === 'local' ? 'NYC area' : state.locationScope === 'remote' ? 'Remote' : '';
+                state.locationScope === 'local' ? 'NYC area' : state.locationScope === 'remote' ? 'Remote' : 'All locations';
             $id('m-results-place').textContent = place;
         }
     }
@@ -3402,32 +3431,45 @@
 
         let sx = 0;
         let sy = 0;
-        let st = 0;
         let dragging = false;
         let pid = null;
+        let moved = false;
+        let passing = false;
+        const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
         function resetSwipe() {
-            card.style.cssText = 'transition: transform 0.32s cubic-bezier(.2,.9,.3,1.2)';
+            card.style.cssText = reducedMotion.matches ? '' : 'transition: transform 0.2s ease-out';
             swipeBg.className = 'pp-swipe-bg';
             swipeBg.innerHTML = '';
             saveStamp?.classList.remove('is-visible');
             passStamp?.classList.remove('is-visible');
         }
 
+        // A swipe starting on the title must not also open the job on release.
+        card.addEventListener('click', function(e) {
+            if (e.detail && moved) {
+                e.preventDefault();
+                e.stopPropagation();
+            }
+        }, true);
+
         card.addEventListener('pointerdown', function(e) {
-            if (e.button !== 0 || e.target.closest('.pp-card-body, a, button')) return;
+            if (e.button !== 0 || !e.isPrimary || passing) return;
+            moved = false;
+            const title = e.target.closest('.pp-card-toggle');
+            if (!title && !e.target.closest('.pp-swipe-row') && e.target.closest('.pp-card-body, a, button')) return;
             sx = e.clientX;
             sy = e.clientY;
-            st = Date.now();
             dragging = true;
             pid = e.pointerId;
-            card.setPointerCapture(e.pointerId);
+            (title || card).setPointerCapture(e.pointerId);
         });
 
         card.addEventListener('pointermove', function(e) {
             if (!dragging || e.pointerId !== pid) return;
             const dx = e.clientX - sx;
             const dy = e.clientY - sy;
+            if (Math.abs(dx) > 8 || Math.abs(dy) > 8) moved = true;
 
             if (Math.abs(dy) > Math.abs(dx) + 8) {
                 dragging = false;
@@ -3435,6 +3477,7 @@
                 return;
             }
 
+            if (!moved || reducedMotion.matches) return;
             const tilt = dx * 0.03;
             const opacity = Math.max(0.3, 1 - Math.abs(dx) / 400);
             card.style.cssText = `transform:translateX(${dx}px) rotate(${tilt}deg);opacity:${opacity};transition:none`;
@@ -3459,53 +3502,39 @@
         });
 
         const onEnd = function(e) {
-            if (!dragging) return;
+            if (!dragging || e.pointerId !== pid) return;
             dragging = false;
             const dx = e.clientX - sx;
-            const dt = Date.now() - st;
-            const isTap = Math.abs(dx) < 6 && dt < 250;
-
-            if (isTap) {
+            if (Math.abs(dx) <= 80 || Math.abs(e.clientY - sy) > Math.abs(dx)) {
                 resetSwipe();
-            } else if (Math.abs(dx) > 80) {
-                doSwipe(wrap, card, opp, dx > 0 ? 'save' : 'pass', dx);
-            } else {
-                resetSwipe();
+                return;
             }
+            moved = true;
+            if (dx > 0) {
+                resetSwipe();
+                recordStatus(opp, 'todo', card);
+                return;
+            }
+            // Use the same status, focus and empty-state handling as the Pass button.
+            const account = activeAccount;
+            const pass = () => {
+                if (account === activeAccount && wrap.isConnected) recordStatus(opp, 'ignored', card);
+            };
+            if (reducedMotion.matches) {
+                pass();
+                return;
+            }
+            passing = true;
+            card.style.cssText = 'transform:translateX(-100%);opacity:0;transition:transform 0.2s ease-out,opacity 0.2s ease-out';
+            setTimeout(pass, 200);
         };
 
         card.addEventListener('pointerup', onEnd);
-        card.addEventListener('pointercancel', function() {
+        card.addEventListener('pointercancel', function(e) {
+            if (!dragging || e.pointerId !== pid) return;
             dragging = false;
             resetSwipe();
         });
-    }
-
-    function doSwipe(wrap, card, opp, dir, dx) {
-        const account = activeAccount;
-        var stamp = card.querySelector('.pp-stamp.for-' + dir);
-        if (stamp) {
-            stamp.textContent = dir === 'save' ? 'SAVED' : 'PASSED';
-            stamp.classList.add('is-visible');
-        }
-
-        const flyX = dx > 0 ? 420 : -420;
-        card.style.cssText = `transform:translateX(${flyX}px) rotate(${flyX * 0.03}deg);opacity:0;transition:transform 0.28s ease-out,opacity 0.28s ease-out`;
-
-        setTimeout(function() {
-            if (account !== activeAccount || !wrap.isConnected) return;
-            recordStatus(opp, dir === 'save' ? 'todo' : 'ignored');
-            const h = wrap.scrollHeight;
-            wrap.style.cssText = `max-height:${h}px;overflow:hidden;transition:max-height 0.28s ease`;
-            requestAnimationFrame(function() {
-                wrap.style.maxHeight = '0';
-            });
-            setTimeout(function() {
-                wrap.remove();
-                updateMobileCounts();
-                updateResultsCaption(document.querySelectorAll('#m-feed .pp-card-wrap').length);
-            }, 300);
-        }, 280);
     }
 
     function openOverlay(opp, opener, showOffice) {

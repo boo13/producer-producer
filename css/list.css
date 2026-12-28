@@ -10,7 +10,7 @@
     --card:      #fbf6e9;
     --ink:       #1a1612;
     --ink-body:  #3a342c;
-    --ink-mute:  #7a6e5a;
+    --ink-mute:  #6b604f;
     --ink-faint: #b8ad94;
     --rule:      #d8ceb4;
 
@@ -77,6 +77,15 @@ input {
 
 .is-hidden {
     display: none !important;
+}
+
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
 }
 
 /* ── 12-Column Grid Overlay — revealed with Cmd-Shift-G ─────────────────── */
@@ -202,6 +211,8 @@ input {
     background: transparent;
     color: var(--ink-mute);
     padding: 0;
+    min-width: 32px;
+    min-height: 32px;
     font-size: 0.85rem;
     font-family: var(--font-mono);
     cursor: pointer;
@@ -1167,7 +1178,19 @@ input {
     position: relative;
     padding-top: 0;
     padding-bottom: 0;
-    animation: rise-in 200ms ease both;
+}
+
+/* Leave offscreen results stable, including during a search. */
+@media (prefers-reduced-motion: no-preference) {
+    .pp-card-wrap:nth-child(-n+6) {
+        animation: rise-in 200ms ease both;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .pp-card, .pp-card-wrap, .pp-stamp, .m-overlay-flipper {
+        transition: none !important;
+    }
 }
 
 .pp-score {
@@ -1849,7 +1872,8 @@ input {
   border-radius: 2px;
   padding: 7px 10px;
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 11px;
+  min-height: 36px;
   font-weight: 700;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -1922,16 +1946,20 @@ input {
   flex-shrink: 0;
 }
 
-.m-filter-views,
-.m-filter-categories {
+.m-filter-views {
   display: flex;
   gap: 0.35rem;
   flex-wrap: wrap;
 }
 
-.m-filter-views > *,
-.m-filter-categories > * {
+.m-filter-views > * {
   flex: 1 1 auto;
+}
+
+.m-filter-categories {
+  display: grid;
+  gap: 0.35rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .m-filters .filter-label {
@@ -2011,6 +2039,11 @@ input {
 .m-feed .pp-card {
   touch-action: pan-y;
   transition: box-shadow 0.2s;
+}
+
+.m-feed .pp-card-toggle,
+.m-feed .pp-swipe-row {
+  touch-action: pan-y;
 }
 
 .m-feed .pp-card.is-expanded {
