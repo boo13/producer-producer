@@ -47,12 +47,25 @@ async page => {
         ['$1,000/day', '15', 'From $1,000/day'],
         ['producer $1k/day', '15', 'From $1,000/day'],
         ['hourly $50', '14', 'From $50/hr'],
+        ['producer day rate $400', '10,15', 'From $400/day'],
+        ['producer day rate over $400', '15', 'Above $400/day'],
+        ['producer $400 day rate in NYC', '10,15', 'From $400/day'],
+        ['producer per-day rate of $1,000', '15', 'From $1,000/day'],
+        ['producer jobs that pay 400 dollars a day', '10,15', 'From $400/day'],
+        ['producer jobs paying at least 40 dollars an hour', '9,14', 'From $40/hr'],
+        ['producer at least 53 US dollars per hour', '14', 'From $53/hr'],
+        ['producer at least 53.01 dollars per hour', '', 'From $53.01/hr'],
+        ['producer 120,000 dollars a year', '1,3,12', 'From $120k/yr'],
+        ['producer hour rate $40', '9,14', 'From $40/hr'],
         ['producer $120k salary minimum', '1,3,12', 'From $120k/yr'],
         ['producer $500k', '', 'From $500k/yr'],
     ];
     const other = ['producer under $120k', 'producer no more than $120k', 'up to $120k',
         'producer $120k - $150k', '$120k per month', '$100k CAD', 'producer $120k budget',
         'producer 100k subscribers', 'producer $100k or less', 'producer $100k per project',
+        'producer day rate under $400', 'producer below 400 dollars per day', 'producer $500 day rate CAD',
+        'producer day rate $400 per hour', 'producer 120k dollars per episode', 'producer 120k dollars per month',
+        'producer 50 dollars an hour or less', 'producer bonus of 400 dollars a day', 'producer 40 dollars an hour EUR',
         'producer $120k max', 'producer $120k or lower', 'producer budget of $120k', 'hourly $120k a year'];
     let reads = 0;
     await page.route('**/*', route => {
@@ -91,6 +104,14 @@ async page => {
             check(await share.count() === (expected ? 1 : 0), 'Unexpected share control for ' + query);
             check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Overflow at ' + width);
         }
+        for (const [query, expected] of [
+            ['producer day rate', '10,15'], ['day rates', '10,15'], ['producer paid per day', '10,15'],
+            ['hourly rate', '8,9,14'], ['producer paid by the hour', '8,9,14'],
+        ]) {
+            await search(input, query);
+            check(await ids(mobile) === expected, 'Wrong units for ' + query);
+            check(await active().count() === 0, 'Unexpected minimum for ' + query);
+        }
         for (const query of other) {
             await search(input, query);
             check(await active().count() === 0, 'Incorrect minimum for ' + query);
@@ -105,5 +126,5 @@ async page => {
         check(await ids(!mobile) === '1,3,12' && await active().innerText() === 'From $120k/yr', 'Shared results differ');
     }
     check(!errors.length, errors.join(' / '));
-    return { checks: (cases.length + other.length) * 2, shares: 2, errors };
+    return { checks: (cases.length + other.length + 5) * 2, shares: 2, errors };
 }
