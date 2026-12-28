@@ -31,10 +31,15 @@ async page => {
         { description: stated, closing_at: 'invalid' },
         { description: stated, closing_date: '2027-01-01' },
         { description: stated.replace('January 3rd', 'February 31st') },
+        { in_current_feed: false, score: null, title: 'Archived Producer' },
+        { closing_at: '2026-12-28T11:59:59Z' },
+        { closing_date: '2026-12-27' },
+        { closing_date: '2026-12-28' },
     ].map((job, i) => ({ ...base, id: i + 1, url: 'https://example.com/jobs/' + (i + 1), ...job }));
     await page.addInitScript(() => {
         window.sent = [];
-        Date.now = () => Date.parse('2026-12-28T12:00:00Z');
+        window.now = window.localStorage.getItem('time') || '2026-12-28T12:00:00Z';
+        Date.now = () => Date.parse(window.now);
         Object.defineProperty(navigator, 'share', { configurable: true, value: data => window.sent.push(data) });
         Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true });
     });
@@ -57,6 +62,8 @@ async page => {
         await page.setViewportSize({ width, height: 800 });
         await page.goto(origin + '/?sort=posted');
         await label(1).waitFor();
+        check(await card(19).count() === 0 && await card(20).count() === 0, 'Expired jobs remained in results');
+        check(await card(21).count() === 1, 'A closing day was cut short');
         check(await label(1).textContent() === 'Closes Jan 1', 'Date-only deadline shifted its day');
         check(await label(2).textContent() === 'Closes Jan 3', 'Eastern deadline shifted to the UTC date');
         check(await label(3).count() === 0 && await label(6).count() === 0, 'Invalid deadline became a date');
@@ -104,11 +111,39 @@ async page => {
         await page.goto(shared.url);
         await label(2).waitFor();
         check(await label(2).textContent() === exact, 'Recipient did not see the precise cutoff');
+        await page.goto(origin + '/?job=18');
+        await card(18).waitFor();
+        check((await card(18).innerText()).includes('Outside the current feed'), 'Missing availability notice');
+        check(await card(18).locator('.pp-job-link').count() === 0, 'Reshared an out-of-feed posting');
+        check(await card(18).locator('.pp-action-link').getAttribute('href') === jobs[17].url, 'Lost employer link');
+        if (mobile) {
+            await card(18).locator('.pp-read-btn').click();
+            check((await page.locator('.m-overlay-body').innerText()).includes('Outside the current feed'), 'Lost mobile notice');
+            await page.locator('.m-overlay-back').click();
+        }
+        for (const id of [19, 20]) {
+            await page.goto(origin + '/?job=' + id);
+            await page.getByText('This job is no longer available.', { exact: true }).first().waitFor();
+            check(await page.locator(root + ' .pp-action-link, ' + root + ' .pp-job-link').count() === 0, 'Expired action ' + id);
+        }
         await page.goto(origin + '/?job=5');
         await page.locator(root + ' .pp-browse-all').waitFor();
         await page.getByText('This job is no longer available.', { exact: true }).first().waitFor();
         check(await page.locator(root + ' .pp-action-link, ' + root + ' .pp-job-link').count() === 0, 'Closed role offered an action');
     }
+    for (const [when, id, open] of [
+        ['2026-12-28T23:59:59Z', 21, true], ['2026-12-29T00:00:00Z', 21, false],
+        ['2027-01-04T04:58:59Z', 2, true], ['2027-01-04T04:59:00Z', 2, false],
+        ['2027-01-04T04:59:00Z', 7, true],
+    ]) {
+        await page.evaluate(value => { window.localStorage.setItem('time', value); }, when);
+        await page.goto(origin + '/?job=' + id);
+        const label = open ? page.locator('#company-list .pp-action-link') :
+            page.getByText('This job is no longer available.', { exact: true }).first();
+        await label.waitFor();
+        check(await page.locator('#company-list .pp-action-link').count() === Number(open), 'Wrong cutoff ' + when);
+    }
     check(!errors.length, errors.join('\n'));
+    await page.evaluate(() => window.localStorage.removeItem('time'));
     return 'Closing dates, exact ET deadlines, application materials, expired links and sharing at four widths';
 }
