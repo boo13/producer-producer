@@ -14,9 +14,17 @@ async page => {
         ['remote-producers', 'category=producer&locations=remote', 'Remote producer jobs'],
         ['podcasts', 'category=podcast&locations=extended', 'Podcast jobs across all locations'],
         ['all-locations', 'locations=extended', 'Media jobs across all locations'],
+        ['sports-producers', 'q=sports+producer&locations=extended', 'Sports producer jobs'],
+        ['broadcast-producers', 'q=broadcast+news+producer&locations=extended', 'Broadcast news producer jobs'],
+        ['radio-producers', 'q=radio+producer&locations=extended', 'Radio producer jobs'],
+        ['video-producers', 'q=video+producer&locations=extended', 'Video producer jobs'],
+        ['event-producers', 'q=live+events+producer&locations=extended', 'Live event producer jobs'],
+        ['senior-producers', 'q=senior+producer&locations=extended', 'Senior producer jobs'],
+        ['executive-producers', 'q=executive+producer&locations=extended', 'Executive producer jobs'],
     ];
     const jobs = ['News Producer', 'Podcast Producer', 'Video Editor', 'Social Media Producer', 'Remote Producer',
-        'Podcast Editor', 'Producer'].map((title, i) => ({
+        'Podcast Editor', 'Producer', 'Sports Producer', 'Broadcast News Producer', 'Radio Producer',
+        'Video Producer', 'Live Events Producer', 'Senior Producer', 'Executive Producer'].map((title, i) => ({
         id: i + 1, title, company_name: 'Newsroom', source: 'greenhouse', first_seen: new Date().toISOString(),
         city: i < 4 ? 'New York' : 'Atlanta', state: i < 4 ? 'NY' : 'GA', is_remote: i === 4 || i === 5,
         filter_status: i < 4 ? 'pass' : 'exception', score: 90 - i, is_active: true,
@@ -70,13 +78,20 @@ async page => {
             blockScript = true;
             const response = await page.goto(preview);
             check(response.status() === 200 && await page.title() === title + ' · Producer-Producer', 'Title ' + slug);
-            const props = await page.evaluate(() => {
+            const props = await page.evaluate(async () => {
                 const value = name => document.querySelector('meta[property="og:' + name + '"]')?.content;
+                const cover = new Image();
+                cover.src = value('image');
+                await cover.decode();
                 return { title: value('title'), description: value('description'), image: value('image'), url: value('url'),
+                    alt: value('image:alt'), twitter: document.querySelector('meta[name="twitter:image"]').content,
+                    size: [cover.naturalWidth, cover.naturalHeight].join('x'),
                     canonical: document.querySelector('link[rel="canonical"]').href, link: document.querySelector('a.legal-link').href };
             });
             check(props.title === await page.title() && props.description && props.url === preview && props.canonical === preview &&
-                props.image.startsWith(published + '/assets/og-image.png') && props.link === target, 'Preview ' + slug);
+                props.image === published + '/assets/search-previews/' + slug + '.png?v=20261228-roles' &&
+                props.twitter === props.image && props.alt.includes(title) && props.size === '1200x630' &&
+                props.link === target, 'Preview ' + slug);
             blockScript = false;
             await page.goto(preview + '?private=1#private', { waitUntil: 'commit' });
             await page.waitForURL(target);
@@ -92,6 +107,41 @@ async page => {
             checks++;
         }
     }
+    // The phone hides the filter panel. A shared search should expose its
+    // active criteria and let the recipient remove just one at a time.
+    await page.setViewportSize({ width: 320, height: 568 });
+    const actions = page.locator('#m-feed .pp-active-filter');
+    const share = page.locator('#m-feed .pp-search-link');
+    await page.goto(published + '/?category=producer&locations=extended');
+    await share.waitFor();
+    check(await actions.count() === 1 && await actions.innerText() === 'Producer ×', 'Hidden category');
+    const buttonBounds = await actions.boundingBox();
+    const linkBounds = await share.boundingBox();
+    check(buttonBounds.height >= 44 && buttonBounds.y === linkBounds.y &&
+        buttonBounds.x + buttonBounds.width <= linkBounds.x, 'Overlapping controls');
+    await actions.focus();
+    await page.keyboard.press('Enter');
+    check(await page.evaluate(() => document.activeElement.id) === 'show-filters', 'Lost focus');
+    check(await actions.count() === 0 && await share.getAttribute('href') === published + '/jobs/all-locations/',
+        'Clearing category changed the scope');
+    check(await page.locator('#m-feed .pp-card-wrap').count() === jobs.length, 'Did not restore all jobs');
+    await page.goto(published + '/?category=producer&locations=remote&min_score=100');
+    await actions.nth(1).waitFor();
+    check(await share.count() === 0 && await actions.count() === 2, 'Cannot recover an empty search');
+    await actions.nth(1).click();
+    check(await share.getAttribute('href') === published + '/jobs/remote-producers/', 'Lost remote filter');
+    await page.goto(published + '/?category=producer&q=news&locations=extended&min_score=70&older=1');
+    await share.waitFor();
+    check(await actions.count() === 3, 'Missing advanced filters');
+    await actions.nth(2).click();
+    await actions.nth(1).click();
+    const params = new URL(page.url()).searchParams;
+    check(params.get('locations') === 'extended' && params.get('q') === 'news' && params.get('category') === 'producer' &&
+        !params.has('min_score') && !params.has('older'), 'Clearing advanced filters changed another setting');
+    await page.setViewportSize({ width: 1440, height: 800 });
+    await page.locator('#company-list .pp-card-wrap').first().waitFor();
+    check(await actions.count() === 0, 'Redundant controls on desktop');
+    checks += 7;
     check(!errors.length, errors.join('; '));
     return { checks, errors };
 }
