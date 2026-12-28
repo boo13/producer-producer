@@ -2777,3 +2777,63 @@ input {
     opacity: 0.55;
     cursor: default;
 }
+
+.producer-searches:not([hidden]) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+    gap: 0.35rem;
+}
+
+.producer-search-label {
+    grid-column: 1 / -1;
+    color: var(--ink-mute);
+    font-size: 0.8rem;
+    font-weight: 500;
+}
+
+.producer-searches button {
+    color: var(--ink);
+    background: var(--card);
+    border: 1px solid var(--rule);
+    border-radius: 2px;
+    padding: 0.3rem;
+    min-height: 44px;
+    cursor: pointer;
+    font-size: 0.86rem;
+    overflow-wrap: anywhere;
+}
+
+.producer-searches button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+.listings-rail .producer-searches:not([hidden]) {
+    grid-template-columns: 1fr;
+    margin-top: 0.55rem;
+}
+
+#m-filter-dialog[open]:has(.producer-searches:not([hidden])) {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+#m-filters:has(.producer-searches:not([hidden])) {
+    overflow-y: auto;
+    scroll-padding-block: 0.3rem;
+    padding: 0.3rem;
+}
+
+#m-filter-dialog:has(.producer-searches:not([hidden])) .filter-footer {
+    flex-wrap: wrap;
+}
+
+@media (max-height: 660px) {
+    #m-filters:has(.producer-searches:not([hidden])) {
+        gap: 0.35rem;
+    }
+
+    #m-filter-dialog:has(.producer-searches:not([hidden])) .filter-footer {
+        margin-top: 0.4rem;
+    }
+}

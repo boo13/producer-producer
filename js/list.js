@@ -3029,7 +3029,7 @@
         card.querySelectorAll('[data-status-action]').forEach(button => updateStatusButton(button, status));
     }
 
-    function createListingCard(opp, mode, showOffice, dateSort) {
+    function createListingCard(opp, mode, showOffice, dateSort, searchCity) {
         var wrap = document.createElement('div');
         wrap.className = 'pp-card-wrap';
         wrap.setAttribute('data-opportunity-id', opp.id);
@@ -3170,9 +3170,8 @@
         if (specialty) appendDataCell(dataGrid, 'pp-work-summary', specialty);
         // If a search found an additional commute area, explain the match
         // until the person opens the employer's full requirement.
-        if (state.search && !state.sharedId) {
-            const city = searchIntent(state.search).city;
-            const area = city && !familiarCities().has(city) && searchFields(opp).areas.get(city);
+        if (searchCity) {
+            const area = searchFields(opp).areas.get(searchCity);
             if (area) appendDataCell(dataGrid, 'pp-data-loc summary-only', area);
         }
         const { hours, duration, workplace, shift, term, onsite, mode: policyLine, partTime, remoteDay, weekly, project, contract, time, noBenefits,
@@ -3501,10 +3500,17 @@
         return areas;
     }
 
+    const searchNamesCache = new WeakMap();
+    function searchNames(opp) {
+        if (!searchNamesCache.has(opp)) {
+            searchNamesCache.set(opp, { title: searchText(opp.title), company: searchText(opp.company_name) });
+        }
+        return searchNamesCache.get(opp);
+    }
+
     function searchFields(opp) {
         if (searchCache.has(opp)) return searchCache.get(opp);
-        const title = searchText(opp.title);
-        const company = searchText(opp.company_name);
+        const { title, company } = searchNames(opp);
         const notes = postingNotes(opp);
         const place = getLocation(opp);
         const location = searchText([place, opp.location_raw, notes.alternative?.city].join(' '))
@@ -3836,14 +3842,39 @@
         '(?: [a-z]+){0,5} ' + target + '\\b');
     const advertisedRoles = new Map(roleNames.map(name => [name, rolePattern(name)]));
 
+    const roleEvidence = new WeakMap();
+    // Only the fixed combinations of seniority and role can enter this cache.
+    // Keep the matching line, or a miss, instead of a second copy of a posting.
+    const qualifiedRoles = new WeakMap();
+    function qualifiedRole(opp, role) {
+        if (!qualifiedRoles.has(opp)) qualifiedRoles.set(opp, new Map());
+        const matches = qualifiedRoles.get(opp);
+        if (!matches.has(role)) {
+            const advertised = rolePattern(role);
+            const lines = postingNotes(opp).lines;
+            const normalized = excerptLines.get(lines);
+            const line = lines.find((item, i) => !employerIntro.test(item) &&
+                advertised.test(normalized ? normalized[i] : searchText(item)));
+            matches.set(role, line || '');
+        }
+        return matches.get(role);
+    }
+
     function advertisedRoleRank(opp, role, roles, missing) {
         if (roles.length > 2) return 0;
         const wanted = roles.length === 2
             ? rolePattern('(?:' + roles.join(' (?:and )?') + '|' + [...roles].reverse().join(' (?:and )?') + ')')
             : advertisedRoles.get(role);
-        const line = postingNotes(opp).lines.find(item => !employerIntro.test(item) &&
-            /\b(?:seeking|hiring|looking|serve|as|role)\b/i.test(item) && wanted.test(searchText(item)));
-        if (!line || missing.some(term => !containsTerm(searchText(line), term))) return 0;
+        // The text that names the advertised role is independent of the
+        // current query. Index it only when a title doesn't settle the match.
+        if (!roleEvidence.has(opp)) {
+            const lines = postingNotes(opp).lines.filter(item => !employerIntro.test(item) &&
+                /\b(?:seeking|hiring|looking|serve|as|role)\b/i.test(item));
+            roleEvidence.set(opp, lines.map(line => ({ line, key: searchText(line) })));
+        }
+        const match = roleEvidence.get(opp).find(item => wanted.test(item.key));
+        if (!match || missing.some(term => !containsTerm(match.key, term))) return 0;
+        const { line } = match;
         searchExcerpts.set(opp, shortExcerpt(line, role));
         return 2;
     }
@@ -3960,8 +3991,9 @@
             if (!query) return 1;
             if (advertisedRoles.has(query)) {
                 // A role alone needs neither a location index nor a scan of every benefit and policy.
-                if (contains(searchText(opp.title), query)) return 6;
-                if (contains(searchText(opp.company_name), query)) return 5;
+                const { title, company } = searchNames(opp);
+                if (contains(title, query)) return 6;
+                if (contains(company, query)) return 5;
                 return advertisedRoleRank(opp, query, terms, terms);
             }
         }
@@ -4070,8 +4102,7 @@
         // "Senior Staff Editor" satisfies "senior editor" even when the
         // employer inserts another word in the title.
         if (qualified && (!contains(title, qualified[1]) || !contains(title, qualified[2]))) {
-            const advertised = rolePattern(qualified[1] + ' ' + qualified[2]);
-            const line = postingNotes(opp).lines.find(item => !employerIntro.test(item) && advertised.test(searchText(item)));
+            const line = qualifiedRole(opp, qualified[1] + ' ' + qualified[2]);
             if (!line || missing.some(term => !contains(searchText(line), term))) return 0;
             searchExcerpts.set(opp, shortExcerpt(line, qualified[0]));
             return 2;
@@ -4579,6 +4610,8 @@
         updateListingError();
         var filtered = getFilteredListings();
         const dateSort = state.sort === 'recommended' && state.search ? searchDates(searchText(state.search))?.sort : '';
+        const city = state.search && !state.sharedId && searchIntent(state.search).city;
+        const searchCity = city && !familiarCities().has(city) ? city : '';
         const showOffices = distinguishOffices(filtered);
         const seenTitles = new Set();
         repeatedTitles = new Set();
@@ -4621,7 +4654,7 @@
             }
 
             const cards = document.createDocumentFragment();
-            filtered.forEach(opp => cards.appendChild(createListingCard(opp, 'swipe', showOffices.has(opp.id), dateSort)));
+            filtered.forEach(opp => cards.appendChild(createListingCard(opp, 'swipe', showOffices.has(opp.id), dateSort, searchCity)));
             feed.appendChild(cards);
             updateMobileCounts();
             return;
@@ -4649,7 +4682,7 @@
 
         const cards = document.createDocumentFragment();
         filtered.forEach(function(opp, index) {
-            var card = createListingCard(opp, 'feed', showOffices.has(opp.id), dateSort);
+            var card = createListingCard(opp, 'feed', showOffices.has(opp.id), dateSort, searchCity);
             if (index < 6) card.style.animationDelay = index * 25 + 'ms';
             cards.appendChild(card);
         });
@@ -4854,7 +4887,51 @@
         if (state.isMobile) $id('m-feed')?.scrollTo(0, 0);
     }
 
+    function canShowProducerSearches() {
+        return !state.sharedId && state.statusFilter === 'all' && state.locationScope !== 'remote' &&
+            !state.minScore && !state.includeOlder && state.sort === 'recommended' &&
+            ((state.category === 'producer' && !state.search.trim()) ||
+                (state.category === 'all' && /^producers?$/i.test(state.search.trim())));
+    }
+
+    function addProducerSearches() {
+        const searches = [
+            ['Broadcast news', 'broadcast news producer'],
+            ['Video', 'video producer'],
+            ['Fixed-term', 'fixed term producer'],
+            ['From $120k/yr', 'producer $120k'],
+        ];
+        document.querySelectorAll('#category-chips, .m-filter-categories').forEach(categories => {
+            const group = document.createElement('div');
+            group.className = 'producer-searches';
+            group.hidden = true;
+            group.setAttribute('role', 'group');
+            group.setAttribute('aria-label', 'Producer searches across all locations');
+            appendDataCell(group, 'producer-search-label', 'Across all locations');
+            for (const [label, query] of searches) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.textContent = label;
+                button.setAttribute('aria-label', label + ' producer jobs across all locations');
+                button.addEventListener('click', () => {
+                    if (!canShowProducerSearches()) return;
+                    state.search = query;
+                    state.category = 'all';
+                    if ($id('m-filter-dialog').open) $id('m-filter-dialog').close();
+                    changeLocationScope('extended');
+                    const next = state.isMobile ? $id('show-filters') : $id('desktop-browse').querySelector('.listing-search');
+                    next.focus({ preventScroll: true });
+                });
+                group.append(button);
+            }
+            categories.after(group);
+        });
+    }
+
     function syncFilterControls() {
+        document.querySelectorAll('.producer-searches').forEach(group => {
+            group.hidden = !canShowProducerSearches();
+        });
         document.querySelectorAll('[data-category]').forEach(function(chip) {
             const selected = chip.getAttribute('data-category') === state.category;
             chip.classList.toggle('is-active', selected);
@@ -5804,6 +5881,7 @@
         $id('auth-dialog')?.addEventListener('close', clearDigestAnchor);
         changeAccount();
         renderMobileFilters();
+        addProducerSearches();
         updateMobileCounts();
         bindDomReadyEvents();
         $id('m-overlay')?.addEventListener('cancel', event => {
