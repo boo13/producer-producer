@@ -2027,6 +2027,8 @@
 
     function setLoading(isLoading) {
         if (els.refreshBtn) els.refreshBtn.disabled = isLoading;
+        const mobileRefresh = $id('m-refresh-btn');
+        if (mobileRefresh) mobileRefresh.disabled = isLoading;
         if (!els.skeletonList) return;
 
         if (isLoading && !state.isMobile && !state.sharedId && !state.listings.length) {
@@ -2193,12 +2195,33 @@
     async function loadGuestHistory() {
         const generation = ++guestHistoryGeneration;
         loadingGuestHistory = guestHistoryIncomplete = false;
-        if (activeAccount !== null || state.statusFilter === 'all') return;
-        const local = new Set(availableListings().map(opp => opp.id));
+        if (activeAccount !== null || state.statusFilter === 'all' || loadingListings) return;
         const tracked = state[currentStatusFilter().store];
-        const missing = [...tracked].filter(id => !local.has(id));
+        const missingIds = () => {
+            const local = new Set(availableListings().map(opp => opp.id));
+            return [...tracked].filter(id => !local.has(id));
+        };
+        let missing = missingIds();
         if (!missing.length) return;
         loadingGuestHistory = true;
+        // Large lists can be covered by two public pages. For a short list
+        // the existing individual lookups transfer less data.
+        if (missing.length > 3) {
+            const pages = [
+                ['extraJobs', 'exception'], ['olderJobs', 'eligible', 'older'],
+            ].filter(([field]) => state[field] === null);
+            const results = await Promise.allSettled(pages.map(([, ...args]) => fetchFeed(...args)));
+            if (generation !== guestHistoryGeneration || activeAccount !== null) return;
+            results.forEach((result, i) => {
+                if (result.status === 'fulfilled') state[pages[i][0]] = result.value;
+            });
+            missing = missingIds();
+            if (missing.length > 3 && results.some(result => result.status === 'rejected')) {
+                // Avoid a burst of per-job requests when a whole page is down.
+                guestHistoryIncomplete = true;
+                missing.length = 3;
+            }
+        }
         // Look up only this device's missing listings. Limit concurrent requests
         // and ignore results from a previous tab or account.
         async function fetchNext() {
@@ -3734,13 +3757,15 @@
             if (generation !== listingLoadGeneration) return;
             state.listings = listings;
             loadingListings = false;
-            if (state.statusFilter === 'all') {
+            if (state.statusFilter === 'all' || !isAuthenticated()) {
+                // A new feed must never be combined with stale scores or
+                // availability from a prior visit to the other two pages.
                 state.extraJobs = null;
                 state.olderJobs = null;
                 locationLoadGeneration++;
                 loadingExtras.clear();
                 failedExtras.clear();
-                loadAdditionalResults();
+                if (state.statusFilter === 'all') loadAdditionalResults();
             }
             if (state.statusFilter !== 'all' && !isAuthenticated()) loadGuestHistory();
             renderListings();
@@ -3982,6 +4007,10 @@
         });
 
         els.refreshBtn?.addEventListener('click', () => {
+            loadListings();
+        });
+        $id('m-refresh-btn')?.addEventListener('click', () => {
+            mobileDialog.close();
             loadListings();
         });
 

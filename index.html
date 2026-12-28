@@ -30,7 +30,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=JetBrains+Mono:wght@400;500;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/list.css?v=20261228-job-references">
+    <link rel="stylesheet" href="css/list.css?v=20261228-tracked-jobs">
 </head>
 
 <body>
@@ -259,7 +259,7 @@
 
     <script defer src="js/api.js?v=20261228-public-feed"></script>
     <script defer src="js/auth.js?v=20260408"></script>
-    <script defer src="js/list.js?v=20261228-job-references"></script>
+    <script defer src="js/list.js?v=20261228-tracked-jobs"></script>
     <script>
         (function () {
             document.addEventListener('keydown', function (e) {
@@ -310,6 +310,7 @@
         </div>
         <div class="filter-footer">
             <button type="button" class="listing-reset" disabled>Reset filters</button>
+            <button type="button" id="m-refresh-btn" aria-label="Refresh listings">Refresh</button>
             <button type="button" class="settings-done">Done</button>
         </div>
     </dialog>
