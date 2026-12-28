@@ -31,10 +31,12 @@ async page => {
         const path = url.pathname.replace(/^\/v1/, '');
         if (path === '/health') return json({ status: 'ok' });
         if (account && path === '/users/me/config') {
+            account.profileReads++;
             await account.config;
             return json({ user_id: 1, locations: ['Washington, DC'] });
         }
         if (account && path === '/users/me/opportunities/statuses') {
+            account.statusReads++;
             await account.status;
             return json({ 15: 'todo' });
         }
@@ -253,7 +255,7 @@ async page => {
     // Simulate two slow account responses after a recipient has already tabbed to Save.
     for (const width of [320, 390, 768, 1440]) {
         await page.setViewportSize({ width, height: 800 });
-        account = {};
+        account = { profileReads: 0, statusReads: 0 };
         account.config = new Promise(resolve => { account.releaseConfig = resolve; });
         account.status = new Promise(resolve => { account.releaseStatus = resolve; });
         await page.evaluate(() => {
@@ -283,6 +285,10 @@ async page => {
             await configLoaded();
         }
         check(await focused(), 'An account response took focus from Save at ' + width);
+        check(account.profileReads === 1 && account.statusReads === 1,
+            'Shared job requested the same account twice at ' + width);
+        check(await page.locator('.pp-match summary').innerText() === 'How this job is ranked',
+            'A personalized score or label replaced the public explanation');
         check(await save.innerText() === 'Unsave', 'The saved state was not restored');
         await page.keyboard.press('Tab');
         await page.keyboard.press('Enter');

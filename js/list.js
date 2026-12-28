@@ -60,6 +60,7 @@
     const descriptionCache = new WeakMap();
     const searchCache = new WeakMap();
     const searchTextCache = new WeakMap();
+    const excerptLines = new WeakMap();
     let searchExcerpts = new WeakMap();
     const postingNotesCache = new WeakMap();
     const payNotesCache = new WeakMap();
@@ -70,6 +71,7 @@
     var showingListingError = false;
     var locationLoadGeneration = 0;
     const loadingExtras = new Set();
+    const pendingExtraPages = new Map();
     const failedExtras = new Set();
     const guestHistory = new Map();
     var guestHistoryGeneration = 0;
@@ -223,6 +225,7 @@
         const account = accountKey();
         if (account === activeAccount) return false;
         closeOverlay();
+        pendingExtraPages.clear();
         activeAccount = account;
         accountStatusFailed = false;
         state.userConfig = null;
@@ -668,7 +671,13 @@
         return notes;
     }
 
+    const cardPayCache = new WeakMap();
     function cardPay(opp) {
+        if (!cardPayCache.has(opp)) cardPayCache.set(opp, computeCardPay(opp));
+        return cardPayCache.get(opp);
+    }
+
+    function computeCardPay(opp) {
         const raw = listedPay(opp);
         let label = formatSalary(opp.salary_min, opp.salary_max, raw);
         // Some contract listings give a dollar amount without saying how often
@@ -848,7 +857,13 @@
         return places;
     }
 
+    const getLocationCache = new WeakMap();
     function getLocation(opp) {
+        if (!getLocationCache.has(opp)) getLocationCache.set(opp, computeGetLocation(opp));
+        return getLocationCache.get(opp);
+    }
+
+    function computeGetLocation(opp) {
         if (opp.is_remote && /\bremote in approved states\b/i.test(listingDescription(opp))) {
             return opp.country === 'US' ? 'Remote · Approved US states' : 'Remote · Approved states';
         }
@@ -2194,6 +2209,18 @@
         return dedupeListings(items);
     }
 
+    // Browsing and guest history can need the same page before either has
+    // received it. Share the read only within this feed refresh.
+    function fetchExtraPage(field, filterStatus, windowName) {
+        const pending = pendingExtraPages.get(field);
+        if (pending) return pending;
+        const request = fetchFeed(filterStatus, windowName).finally(() => {
+            if (pendingExtraPages.get(field) === request) pendingExtraPages.delete(field);
+        });
+        pendingExtraPages.set(field, request);
+        return request;
+    }
+
     function availableListings() {
         if (state.statusFilter === 'all') {
             const local = state.locationScope === 'local';
@@ -2231,7 +2258,7 @@
             const pages = [
                 ['extraJobs', 'exception'], ['olderJobs', 'eligible', 'older'],
             ].filter(([field]) => state[field] === null);
-            const results = await Promise.allSettled(pages.map(([, ...args]) => fetchFeed(...args)));
+            const results = await Promise.allSettled(pages.map(args => fetchExtraPage(...args)));
             if (generation !== guestHistoryGeneration || activeAccount !== null) return;
             results.forEach((result, i) => {
                 if (result.status === 'fulfilled') state[pages[i][0]] = result.value;
@@ -2285,7 +2312,7 @@
         loadingExtras.add(field);
         syncFilterControls();
         try {
-            const extras = await fetchFeed(filterStatus, windowName);
+            const extras = await fetchExtraPage(field, filterStatus, windowName);
             if (generation !== locationLoadGeneration) return;
             state[field] = extras;
         } catch (error) {
@@ -2324,7 +2351,10 @@
             }
             return listingTimestamp(state.sort === 'posted' ? opp.posted_date : opp.first_seen) || 0;
         };
-        return listings.sort((a, b) => value(b) - value(a));
+        // Compute each pay or date key once, including when several jobs tie.
+        const keys = new Map();
+        for (const opp of listings) keys.set(opp, value(opp));
+        return listings.sort((a, b) => keys.get(b) - keys.get(a));
     }
 
     function originalLink(opp, mobile) {
@@ -2392,7 +2422,13 @@
         return line?.replace(/^remote (?:ok|allowed|permitted) with regular travel to /i, 'Regular travel to ').replace(/\.$/, '');
     }
 
+    const gameWorkCache = new WeakMap();
     function gameWork(opp) {
+        if (!gameWorkCache.has(opp)) gameWorkCache.set(opp, computeGameWork(opp));
+        return gameWorkCache.get(opp);
+    }
+
+    function computeGameWork(opp) {
         // Only name the specialty when the advertised duties establish it.
         // A sports broadcast, a studio's catalogue or a past job is insufficient.
         const title = opp.title || '';
@@ -3144,7 +3180,12 @@
 
     function matchingExcerpt(opp, phrase, requireDuty) {
         const needle = ' ' + phrase + ' ';
-        const lines = postingNotes(opp).lines.filter(line => (' ' + searchText(line) + ' ').includes(needle));
+        // Normalize only when an excerpt is needed. Keep original lines for
+        // display and reuse the index while the immutable posting is in use.
+        const original = postingNotes(opp).lines;
+        if (!excerptLines.has(original)) excerptLines.set(original, original.map(searchText));
+        const normalized = excerptLines.get(original);
+        const lines = original.filter((line, i) => (' ' + normalized[i] + ' ').includes(needle));
         if (phrase === 'digital') {
             const line = lines.find(item => !employerIntro.test(item) &&
                 /\b(?:produce|publish|create|edit|write|deliver)(?:s|ing|ed)?\b.{0,55}\bdigital\b/i.test(item));
@@ -3884,6 +3925,7 @@
                 state.olderJobs = null;
                 locationLoadGeneration++;
                 loadingExtras.clear();
+                pendingExtraPages.clear();
                 failedExtras.clear();
                 if (state.statusFilter === 'all') loadAdditionalResults();
             }
@@ -4800,6 +4842,9 @@
     }
 
     document.addEventListener('pp:auth-changed', function(e) {
+        // auth.js emits once before this page initializes. The startup handler
+        // reads the URL, sets the account, then asks auth.js for the current state.
+        if (activeAccount === undefined) return;
         handleAuthChanged(e.detail || {});
     });
 
