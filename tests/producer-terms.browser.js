@@ -15,6 +15,10 @@ async page => {
         url: 'https://univision.wd1.myworkdayjobs.com/External/job/Miami/Producer',
     };
     const office = 'Must be willing to work from office in Miami Applicants must be currently authorized to work in the United States on a full-time basis';
+    const desired = 'Digital Media. 2-4 years of experience with different types of broadcast & multimedia (video, audio and graphics) ' +
+        'undefinedCandidate must have functional to advanced knowledge in the following tools. ' +
+        'Desired Skills & Experience Proficient in written and oral Spanish and English. Experience in commercial production, marketing, or working with sales. ' +
+        'Eligibility Requirements ' + office + ' Applicants must have a valid Driver’s license, proof of insurance, and a clean driving record.';
     const passport = "Valid driver's license with unrestricted ability to drive required\n" +
         'Must have a U.S. passport with unrestricted ability to travel domestically and internationally\n' +
         'Ability to travel with short notice both domestically and internationally';
@@ -52,6 +56,8 @@ async page => {
             location_raw: 'Charlotte, NC, United States of America',
             url: 'https://iheartmedia.wd5.myworkdayjobs.com/External_iHM/job/Charlotte/Producer', description: 'Pay Type: Hourly' },
         { is_remote: true, description: 'Applicants must be eligible to work in the U.S.\nAbility to travel, as needed, for staff meetings.' },
+        { ...univision, title: 'Multimedia Video Producer - Temp', description: desired },
+        { ...univision, title: 'Multimedia Video Producer - Temp', description: desired.replace('Desired Skills & Experience', 'Required Skills') },
     ].map((job, index) => ({
         id: index + 1, title: 'Producer', source: 'greenhouse', company_name: 'Studio',
         city: 'New York', state: 'NY', country: 'US', location_raw: 'New York, NY',
@@ -93,9 +99,9 @@ async page => {
         check(!(await text(17, '.pp-work-summary')), 'An alternative shift became a fixed shift');
         check((await text(21, '.pp-data-loc')).includes('Remote (US) · Charlotte, NC'), 'Remote studio context lost');
         for (const [query, expected] of [
-            ['temporary producer', '8,9,10'], ['temp producer', '8,9,10'],
+            ['temporary producer', '8,9,10,23,24'], ['temp producer', '8,9,10,23,24'],
             ['producer in Los Angeles', '11,12'], ['producer in Los Angeles on-site', '11'],
-            ['onsite producer', '9,10,11,18'], ['remote producer', '19,21,22'],
+            ['onsite producer', '9,10,11,18,23,24'], ['remote producer', '19,21,22'],
         ]) {
             await page.fill(input, query);
             await page.press(input, 'Enter');
@@ -108,11 +114,18 @@ async page => {
             [10, [/proof of insurance/, /clean driving record/]], [11, [/Full-time on-site in Los Angeles/, /Fluency in Spanish and English/]],
             [14, [/passport/, /driver’s license/, /international travel on short notice/]],
             [15, [/International travel to support reporting teams/]], [18, [/any shift/]], [22, [/eligible to work/]],
+            [23, [/proof of insurance/, /authorized to work/]], [24, [/proof of insurance/]],
         ]) {
             await card(id).locator('.pp-card-toggle').click();
             const evidence = (await text(id, '.pp-work, .pp-apply-tip')).trim();
             for (const pattern of patterns) check(pattern.test(evidence), id + ' missing ' + pattern + ' in ' + evidence);
             if (id === 10) check(!/Spanish|English/.test(evidence), 'Optional language skill presented as required');
+            if (id === 23 || id === 24) {
+                const bullets = await text(id, '.pp-bullets');
+                check(bullets.includes('2–4 years of broadcast and multimedia experience'), 'Lost the experience requirement');
+                check(bullets.includes('Desired: written and spoken Spanish and English.') === (id === 23), 'Lost language context');
+                check(!/Spanish|English/.test(evidence), 'Language preference appeared in application requirements');
+            }
             if (id === 15) check(!/passport/i.test(evidence) && evidence.split('International travel').length === 2, 'Passport or travel duplication');
             if (id === 18) check((await text(id, '.pp-bullets')).includes('good driving record'), 'Missing driving requirement');
             if (id === 14) check(!(await text(id, '.pp-bullets')).includes('license'), 'License repeated in qualifications');

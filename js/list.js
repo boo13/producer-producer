@@ -2199,6 +2199,15 @@
                 experience[0] = preference + ': ' + experience[0];
             }
         }
+        // This employer lists languages under desired skills, separately from eligibility.
+        if (opp.source === 'workday' && opp.company_name === 'TelevisaUnivision' &&
+            opp.url?.startsWith('https://univision.wd1.myworkdayjobs.com/External/job/') &&
+            experience.length && !essential && !/Spanish|English/i.test(experience[0]) &&
+            /\bDesired Skills & Experience Proficient in written and oral Spanish and English\.\s+Experience in commercial production\b/i
+                .test(listingDescription(opp).replace(/\s+/g, ' '))) {
+            const summary = experience[0].replace(/\.?$/, '.') + ' Desired: written and spoken Spanish and English.';
+            if (summary.length <= 175) return summary;
+        }
         const credential = explicitCredential(allLines);
         if (credential) {
             if (credential === 'High school diploma required.' && !experience.length &&
@@ -3067,6 +3076,16 @@
         return '';
     }
 
+    // Use the same employment classification in search and in a shared job.
+    // An on-site requirement describes where the work happens, not the employment type.
+    function employmentLabel(opp) {
+        const { conditions } = searchFields(opp);
+        const full = conditions.includes('fulltime');
+        const part = conditions.includes('parttime');
+        if (full === part || /\b(?:part|full)[- ]?time\b/i.test(opp.title || '')) return '';
+        return full ? 'Full-time' : 'Part-time';
+    }
+
     function shareContext(opp, includeTerms = false) {
         // Only public listing details belong in a message. Show all offices,
         // even if the visitor's preferences hide them on their own feed.
@@ -3110,6 +3129,20 @@
             };
             if (!opp.is_remote && !notes.possibleRemote && !option && /^On-site: This is an on-site role based in /i.test(notes.mode)) {
                 add('On-site');
+            }
+            if (!opp.is_remote && !notes.possibleRemote && !notes.alternative) {
+                const attendance = officeSummary(opp);
+                const mode = workMode(notes.mode || '');
+                if (attendance) add(attendance);
+                else if (mode && !option && !/\bhybrid\b/i.test(office || '')) add(mode);
+            }
+            add(employmentLabel(opp));
+            if (notes.project) add('Temporary project');
+            if (notes.noBenefits) add('Fixed term · Non-staff · No benefits');
+            if (notes.contract) add('Contract');
+            if (notes.time) add(weeklyHoursLabel(notes.time));
+            if (notes.workplace.some(line => /^An as-needed employee is hired to work on a daily basis with no requirement for a regular schedule\.$/i.test(line))) {
+                add('No regular schedule');
             }
             add(notes.duration);
             add(notes.hours);
@@ -3510,6 +3543,11 @@
                 && (!remoteTravel || workplace.includes(remoteTravel)) && (!travelLimit || workplace.includes(travelLimit));
             appendDataCell(dataGrid, 'pp-work-summary' + (inDetails ? ' summary-only' : ''), arrangement);
         }
+        const sharedHighlights = shared ? cardHighlights(opp) : null;
+        if (shared && employmentLabel(opp) === 'Full-time' &&
+            ![...workplace, ...sharedHighlights].some(line => /\bfull[- ]time\b/i.test(line))) {
+            appendDataCell(dataGrid, 'pp-data-terms detail-only', 'Full-time');
+        }
         const representation = postingNotes(opp).representation;
         if (representation) appendDataCell(dataGrid, 'pp-data-terms detail-only', representation);
         if (Array.from(dataGrid.children).every(cell => cell.classList.contains('detail-only'))) {
@@ -3557,7 +3595,7 @@
             body.dataset.ready = 'true';
             // Construct controls only for an opened job, using its current status.
             body.prepend(buildFeedActions(opp));
-            appendRoleDetails(opp, body, mode, showOffice);
+            appendRoleDetails(opp, body, mode, showOffice, sharedHighlights);
         }
         function toggleDetails() {
             const expanded = !body.classList.contains('is-open');
@@ -3641,10 +3679,10 @@
         body.appendChild(details);
     }
 
-    function appendRoleDetails(opp, body, mode, showOffice) {
+    function appendRoleDetails(opp, body, mode, showOffice, sharedHighlights) {
         appendPostingNotes(opp, body);
         if (state.sharedId !== opp.id) appendMatchReasons(opp, body);
-        var bullets = cardHighlights(opp);
+        const bullets = sharedHighlights || cardHighlights(opp);
         if (bullets.length) {
             var bulletsLabel = document.createElement('div');
             bulletsLabel.className = 'pp-section-lbl';
@@ -3755,6 +3793,7 @@
             .replace(/\b(?:full[- ]?time|part[- ]?time)\s*(?:or|and|\/)\s*(?:part[- ]?time|full[- ]?time)\b/gi, '');
         const conditions = opp.is_remote ? ['remote'] : [];
         const titleWords = title.split(' ');
+        const employment = [];
         for (const type of ['part', 'full']) {
             const keyword = type + 'time';
             const mode = type + '[- ]?time';
@@ -3764,12 +3803,15 @@
                 '\\b|\\b' + mode + '(?:,? (?:exempt|non-exempt|paid|temporary|permanent))? (?:job|role|position|schedule|opening|opportunity)\\b', 'i'
             );
             const denied = new RegExp('\\b(?:not (?:an? )?|no |non[- ])' + mode + '\\b', 'i');
-            if (!denied.test(text) && (titleWords.includes(keyword) || explicit.test(text))) conditions.push(keyword);
+            const preferred = new RegExp('\\b' + mode + ' (?:schedule|role|position) (?:is )?(?:preferred|optional|possible)\\b', 'i');
+            if (!denied.test(text) && (titleWords.includes(keyword) || explicit.test(text) && !preferred.test(text))) {
+                employment.push(keyword);
+            }
         }
+        if (employment.length === 1) conditions.push(employment[0]);
         // A job managing freelancers or negotiating contracts is not itself
         // a freelance or contract opening. Check the advertised appointment.
         const notes = postingNotes(opp);
-        if (!conditions.includes('fulltime') && !opp.is_remote && notes.lines.some(line => requiredOnSite.test(line))) conditions.push('fulltime');
         const advertised = notes.lines.filter(line => !employerIntro.test(line) &&
             !/\b(?:not|no|without|benefits?|work with|manage|oversee|hire|recruit|support)\b/i.test(line));
         for (const [type, pattern] of appointmentPatterns) {
