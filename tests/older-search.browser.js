@@ -44,7 +44,10 @@ async page => {
             return json(url.searchParams.get('filter_status') === 'exception' ? regional : [{ ...base, id: 1 }]);
         }
         const id = path.match(/^\/opportunities\/(\d+)$/)?.[1];
-        if (id) return json([base, ...regional, older][Number(id) - 1]);
+        if (id) {
+            const job = [{ ...base, id: 1 }, ...regional, older][Number(id) - 1];
+            return job ? json(job) : json({ detail: 'Opportunity not found' }, 404);
+        }
         return route.abort();
     });
     for (const width of [390, 1260]) {

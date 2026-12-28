@@ -20,6 +20,7 @@ const DEFAULT_PRODUCTION_API_BASE_URLS = [
 ];
 const REQUEST_TIMEOUT_MS = 12000;
 const HEALTHCHECK_TIMEOUT_MS = 2500;
+const FIRST_PUBLIC_READ_TIMEOUT_MS = 4500;
 
 const TOKEN_KEY = 'pp_auth_token';
 const USER_KEY = 'pp_user_data';
@@ -289,7 +290,13 @@ class APIClient {
      * Make HTTP request with error handling
      */
     async request(endpoint, options = {}) {
-        await this.resolveBaseUrl();
+        // The initial public request can select a working server itself.
+        // Keep the health probe for authenticated calls and writes.
+        const initialRead = !this.baseUrlResolved && !this.token && options.method === 'GET' &&
+            DEFAULT_PRODUCTION_API_BASE_URLS.includes(this.baseUrl) &&
+            /^\/opportunities\/(?:feed(?:\?.*)?|\d+)$/.test(endpoint);
+        const isFeed = endpoint.startsWith('/opportunities/feed');
+        if (!initialRead) await this.resolveBaseUrl();
 
         const triedBaseUrls = [];
         const maxAttempts = Math.max(this.baseUrls.length, 1);
@@ -315,12 +322,15 @@ class APIClient {
                 headers,
             };
 
-            const { signal, cleanup } = withRequestTimeout(REQUEST_TIMEOUT_MS, config.signal);
+            const timeout = initialRead && this.baseUrls.length > 1 ? FIRST_PUBLIC_READ_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
+            const { signal, cleanup } = withRequestTimeout(timeout, config.signal);
             config.signal = signal;
 
             try {
                 const response = await fetch(url, config);
 
+                if (initialRead && [502, 503, 504].includes(response.status) &&
+                    this.switchToNextBaseUrl(activeBaseUrl)) continue;
                 // Handle 401 Unauthorized. Auth verification endpoints return
                 // 401 for a bad/expired code or link — surface that detail
                 // instead of nuking the current session.
@@ -331,6 +341,23 @@ class APIClient {
                 }
 
                 const data = await this.parseResponseBody(response);
+                if (initialRead && response.status === 404 && !isFeed) {
+                    // Only an API response can establish that a job is missing.
+                    // A static host might return a generic HTML 404 during failover.
+                    if (typeof data === 'string' && !/opportunity not found/i.test(data)) {
+                        throw new Error('Could not read the job response.');
+                    }
+                    this.baseUrlResolved = true;
+                }
+                if (initialRead && response.ok) {
+                    // A gateway can return a maintenance page with HTTP 200.
+                    const valid = isFeed ? Array.isArray(data) : data?.id != null;
+                    if (!valid) {
+                        if (this.switchToNextBaseUrl(activeBaseUrl)) continue;
+                        throw new Error('Could not read the job response.');
+                    }
+                    this.baseUrlResolved = true;
+                }
 
                 if (!response.ok) {
                     const error = new Error(this.buildHttpErrorMessage(response, data));
@@ -340,16 +367,17 @@ class APIClient {
 
                 return data;
             } catch (err) {
-                if (!isNetworkError(err)) {
-                    throw err;
+                const networkError = !err.status && isNetworkError(err);
+                if (networkError && this.switchToNextBaseUrl(activeBaseUrl)) continue;
+                if (initialRead && (isFeed || err.status !== 404)) {
+                    // A user-initiated retry should start from the first host again.
+                    this.baseUrl = this.baseUrls[0];
+                    this.baseUrlResolved = false;
                 }
-
-                const switched = this.switchToNextBaseUrl(activeBaseUrl);
-                if (!switched) {
-                    throw new Error(
-                        `Network error while contacting API. Tried: ${triedBaseUrls.join(', ')}.`
-                    );
-                }
+                if (!networkError) throw err;
+                throw new Error(
+                    `Network error while contacting API. Tried: ${triedBaseUrls.join(', ')}.`
+                );
             } finally {
                 cleanup();
             }
@@ -466,6 +494,7 @@ class APIClient {
         if (params.min_score !== undefined && params.min_score !== null) {
             queryParams.append('min_score', params.min_score);
         }
+        if (params.compact === true) queryParams.append('compact', 'true');
         if (params.filter_status) queryParams.append('filter_status', params.filter_status);
         if (['updated', 'older'].includes(params.window)) queryParams.append('window', params.window);
         if (params.limit) queryParams.append('limit', params.limit);

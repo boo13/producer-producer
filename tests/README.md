@@ -10,6 +10,10 @@ API responses are mocked, so no backend or real account is needed.
 
 - `account-lifecycle.browser.js`: sign-in, saved/applied jobs, pagination,
   digest preferences, unsubscribe, and mobile actions.
+- `public-feed.browser.js`: compact responses, pagination, connection recovery and
+  shared links.
+- `production-queries.browser.js`: searches by title, employer, show, topic, location,
+  shift and date.
 - `launch-readiness.browser.js`: metadata, filters, card content, validation,
   keyboard controls, and responsive layouts.
 
