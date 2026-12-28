@@ -1699,12 +1699,49 @@
         return notes;
     }
 
+    function officeDayCount(count) {
+        return Number(count) || ['one', 'two', 'three', 'four', 'five'].indexOf(count.toLowerCase()) + 1;
+    }
+
+    // Keep the card and the search on the same reading of the employer's policy.
+    function officeAttendance(opp) {
+        const { schedule, workplace } = postingNotes(opp);
+        if (workplace.some(line => /\bminimum of 4 days\/week, with potential for 5-days\/week\b/i.test(line))) {
+            return { days: 4, minimum: true, unit: 'day', extraDay: true };
+        }
+        if (!schedule || !/\b(?:office|on[- ]site)\b/i.test(schedule)) return null;
+        // “Office A or B” is a choice of workplace. “Two or three days”
+        // is an uncertain attendance requirement and should stay verbatim.
+        const policy = schedule.replace(/\bone of our .{1,130} locations\b/i, 'an office');
+        if (/\b(?:no|not|may|can|could|optional|up to|at most|less than|depending|unless|either|or)\b/i.test(policy)) return null;
+        const localOnly = /^if you (?:are|live) within commuting distance of (?:our|the) [^,]{1,65} office,/i.test(policy);
+        if (!localOnly && /\b(?:if|when|subject to|depending on|provided that)\b/i.test(policy)) return null;
+        const range = policy.match(officeDays);
+        if (range && !/\b(?:usually|minimum|at least|also|except|but|some|rotating)\b/i.test(policy)) {
+            return { range };
+        }
+        const matches = [...schedule.matchAll(/\b([1-5]|one|two|three|four|five)\s+(days?|times?)\s+(?:a|each|per)\s+week\b/gi)];
+        if (matches.length !== 1 || /\b(?:[1-5]|one|two|three|four|five)\s*(?:[-–]|to)\s*[1-5a-z]+\s+(?:days?|times?)\b/i.test(schedule)) return null;
+        // Office opening hours, a team's broadcast schedule and an employee's
+        // remote days are different from required attendance.
+        const before = schedule.slice(0, matches[0].index);
+        if (/\b(?:open|opens|opening hours|interviews?|interviewing|broadcasts?|airs?|publishes|visitors?|office hours)\b/i.test(policy) ||
+            /\b(?:remotely|remote work|from home|wfh|work from anywhere)\b/i.test(before)) return null;
+        // Don't turn a temporary, typical or variable schedule into a promise.
+        if (/\b(?:typically|usually|normally|generally|potential(?:ly)?|possible|around|roughly|approximately|varies|additional days?|during (?:production|launch)|(?:the )?first (?:week|month)|increase to)\b/i.test(policy)) return null;
+        const count = matches[0][1].toLowerCase();
+        const days = officeDayCount(count);
+        const minimum = /\b(?:minimum|at least|no fewer than)\b/i.test(schedule);
+        const unit = /^time/i.test(matches[0][2]) ? 'visit' : 'day';
+        return { days, minimum, localOnly, unit };
+    }
+
     function officeSummary(opp) {
         const { schedule, nights, studio, workplace, mode } = postingNotes(opp);
         if (studio) return 'In person at the ' + studio.match(requiredStudio)[2];
         if (nights) {
             const [, studio, value] = nights.match(studioNights);
-            const count = Number(value) || ['one', 'two', 'three', 'four', 'five'].indexOf(value.toLowerCase()) + 1;
+            const count = officeDayCount(value);
             return count + (count === 1 ? ' night' : ' nights') + '/week at ' + studio;
         }
         const remoteAllowance = schedule?.match(/^Hybrid [1-5]x a week[- ]+\([^)]{1,50}\) In-office Expectations: This position is hybrid in-office, with the ability to work remotely for up to ([1-3]) days? per week\.?$/i);
@@ -1716,30 +1753,15 @@
             /^Due to the nature of video production, the position may require more than four days per week in the office, as well as occasional weekend work\.?$/i.test(line))) {
             return 'Hybrid · May exceed 4 office days/week';
         }
-        if (workplace.some(line => /\bminimum of 4 days\/week, with potential for 5-days\/week\b/i.test(line))) {
-            return '4 office days/week · Possibly 5';
-        }
-        if (!schedule || !/\b(?:office|on[- ]site)\b/i.test(schedule)) return '';
-        // “Office A or B” is a choice of workplace. “Two or three days”
-        // is an uncertain attendance requirement and should stay verbatim.
-        const policy = schedule.replace(/\bone of our .{1,130} locations\b/i, 'an office');
-        if (/\b(?:no|not|may|can|could|optional|up to|at most|less than|depending|unless|either|or)\b/i.test(policy)) return '';
-        const localOnly = /^if you (?:are|live) within commuting distance of (?:our|the) [^,]{1,65} office,/i.test(policy);
-        if (!localOnly && /\b(?:if|when|subject to|depending on|provided that)\b/i.test(policy)) return '';
-        const range = policy.match(officeDays);
-        if (range && !/\b(?:usually|minimum|at least|also|except|but|some|rotating)\b/i.test(policy)) {
-            return range[1].slice(0, 3) + '–' + range[2].slice(0, 3) + ' in office';
-        }
-        const matches = [...schedule.matchAll(/\b([1-5]|one|two|three|four|five)\s+(days?|times?)\s+(?:a|each|per)\s+week\b/gi)];
-        if (matches.length !== 1 || /\b(?:[1-5]|one|two|three|four|five)\s*(?:[-–]|to)\s*[1-5a-z]+\s+(?:days?|times?)\b/i.test(schedule)) return '';
-        const count = matches[0][1].toLowerCase();
-        const days = Number(count) || ['one', 'two', 'three', 'four', 'five'].indexOf(count) + 1;
-        const minimum = /\b(?:minimum|at least|no fewer than)\b/i.test(schedule) ? '+' : '';
-        const unit = /^time/i.test(matches[0][2]) ? 'visit' : 'day';
+        const attendance = officeAttendance(opp);
+        if (!attendance) return '';
+        const { days, minimum, unit, range, localOnly, extraDay } = attendance;
+        if (extraDay) return '4 office days/week · Possibly 5';
+        if (range) return range[1].slice(0, 3) + '–' + range[2].slice(0, 3) + ' in office';
         const base = locationChoices(opp.location_raw || '').length ?
             schedule.match(/\bbased in ([a-z ]{2,30}) and include/i)?.[1] : '';
         const where = localOnly ? ' if local' : ' in ' + (base ? base + ' ' : '') + 'office';
-        return days + minimum + ' ' + unit + (days === 1 ? '' : 's') + '/week' + where;
+        return days + (minimum ? '+' : '') + ' ' + unit + (days === 1 ? '' : 's') + '/week' + where;
     }
 
     function weeklyHoursLabel(line) {
@@ -4048,11 +4070,51 @@
         return pay.over ? start > pay.amount : start >= pay.amount;
     }
 
+    const officeLimit = '(?:(at least|minimum(?: of)?|up to|at most|no more than|maximum(?: of)?|exactly) )?';
+    const officeCount = '([1-5]|one|two|three|four|five)(\\+)?';
+    const officeWeek = '(?: (?:per|a|each) week| *\\/ *week)?';
+    const officePlace = '(?:in[- ](?:the )?office|on[- ]?site|at the office)';
+    const officePhrase = new RegExp('\\b' + officeLimit + officeCount + ' (?:office days?' + officeWeek +
+        '|days?' + officeWeek + ' ' + officePlace + officeWeek + ')\\b|\\b' + officePlace + ' ' + officeLimit +
+        officeCount + ' days?' + officeWeek + '\\b', 'gi');
+
+    function officeSearch(value) {
+        // Remove the commute constraint before looking for a pay figure.
+        const text = String(value || '');
+        if (!/\b(?:office|on[- ]?site)\b/i.test(text)) return null;
+        const matches = [...text.matchAll(officePhrase)];
+        if (matches.length !== 1) return null;
+        const match = matches[0];
+        const before = text.slice(0, match.index);
+        const after = text.slice(match.index + match[0].length);
+        // A range or negation cannot be reduced to a single day count.
+        if (/(?:\b(?:not|no|without|avoid|between|from|or|to|over|under|than|[1-5]|one|two|three|four|five)\s+|[-–—<>$]\s*)$/i.test(before) ||
+            /^\s*(?:[-–—/]\s*\d|(?:or|to)\s+(?:\d|more|less|fewer))\b/i.test(after)) return null;
+        const operator = (match[1] || match[4] || '').toLowerCase();
+        const plus = match[3] || match[6];
+        if (plus && operator && !/^(?:at least|minimum)/.test(operator)) return null;
+        const minimum = Boolean(plus) || /^(?:at least|minimum)/.test(operator);
+        const maximum = /^(?:up to|at most|no more than|maximum)/.test(operator);
+        return { days: officeDayCount(match[2] || match[5]), minimum, maximum, query: before + ' ' + after };
+    }
+
+    function matchesOffice(opp, office) {
+        const attendance = officeAttendance(opp);
+        // A visit, a remote allowance, a local condition or a list of weekdays
+        // doesn't establish a fixed number of office days.
+        if (!attendance || attendance.localOnly || attendance.unit !== 'day') return false;
+        if (office.minimum) return attendance.days >= office.days;
+        if (attendance.minimum) return false;
+        return office.maximum ? attendance.days <= office.days : attendance.days === office.days;
+    }
+
     function searchIntent(value, listings = []) {
         // Resolve employer names before looking for a city. A query for the
         // New York Post should never match a job that says "post a video".
-        const pay = paySearch(value);
-        const literal = searchText(String(pay?.query ?? value ?? '')
+        const office = officeSearch(value);
+        const input = office?.query ?? value;
+        const pay = paySearch(input);
+        const literal = searchText(String(pay?.query ?? input ?? '')
             .replace(/\b(nbc(?: news)?|vox(?: media)?|cbs(?: news)?|npr|fox(?: news)?|atlantic|netflix|politico|esquire)['’]s\b/gi, '$1')
             .replace(/\bparamount\s*\+/gi, 'Paramount Plus '));
         const reference = queryReference(literal);
@@ -4160,12 +4222,13 @@
             words.some(word => roleNames.includes(word)))) {
             conditions.push('remote');
         }
-        const hasQualifier = city || company || region || conditions.length || program || recent ||
+        const hasQualifier = city || company || region || conditions.length || program || recent || office ||
             words.some(term => roleNames.includes(term)) && words.some(term => ['television', 'podcast', 'video', 'audio'].includes(term));
         const multipleRoles = words.filter(word => roleNames.includes(word)).length > 1;
-        const rest = words.filter(term => !conditions.includes(term) && !(multipleRoles && term === 'and')
+        const rest = words.filter(term => !(office && /^(?:jobs?|roles?|positions?|with)$/.test(term))
+            && !conditions.includes(term) && !(multipleRoles && term === 'and')
             && !(hasQualifier && ['in', 'at', 'for', 'and'].includes(term)) && !(city && term === 'near'));
-        return { literal, reference, company, program, assignment, recent, pay, city: city?.[0], region, conditions,
+        return { literal, reference, company, program, assignment, recent, pay, office, city: city?.[0], region, conditions,
             exactOffice: Boolean(market?.city && market.region), query: rest.join(' '), terms: [...new Set(rest)] };
     }
 
@@ -4396,6 +4459,7 @@
     function searchRank(opp, intent) {
         const { query, terms } = intent;
         if (intent.pay && !matchesPay(opp, intent.pay)) return 0;
+        if (intent.office && !matchesOffice(opp, intent.office)) return 0;
         if (intent.reference) {
             return publicWorkdayReference(opp).toLowerCase().replace('-', '') === intent.reference ? 6 : 0;
         }
@@ -4694,9 +4758,9 @@
                 return { title: 'No jobs reach this score.', body: 'Show all scores to see ' + count + ' matching your other filters.' };
             }
         }
-        const schedule = status === 'all' && state.search.trim() &&
-            searchIntent(state.search).conditions.some(term => shiftExclusions.includes(term));
-        const scheduleHint = schedule ? 'A job needs a stated schedule to match.' : '';
+        const intent = status === 'all' && state.search.trim() ? searchIntent(state.search) : null;
+        const scheduleHint = intent?.office ? 'Only jobs with a stated office schedule match.' :
+            intent?.conditions.some(term => shiftExclusions.includes(term)) ? 'A job needs a stated schedule to match.' : '';
         if (status === 'all' && state.search.trim() && state.locationScope !== 'extended') {
             if (wantsRemoteScope()) return { title: 'No matches in the NYC area.', body: scheduleHint, expandRemote: true };
             const place = state.locationScope === 'local' ? 'the NYC area' : 'remote jobs';
@@ -4967,7 +5031,7 @@
         const options = document.createElement('div');
         options.className = 'pp-search-options';
         if (state.isMobile) addMobileCriteria(options);
-        const pay = paySearch(state.search);
+        const pay = paySearch(officeSearch(state.search)?.query ?? state.search);
         if (pay) appendDataCell(options, 'pp-pay-filter', pay.label);
         if (!count) {
             if (options.childElementCount) container.appendChild(options);
