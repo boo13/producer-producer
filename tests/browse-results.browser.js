@@ -954,6 +954,9 @@ async (page) => {
     const travel = await card(43).locator('.pp-work').textContent();
     check(travel.includes('Los Angeles metro area preferred') && travel.includes('regular travel to LA'),
         'The shared role lost its travel conditions');
+    check((await card(43).locator('.pp-job-link').getAttribute('aria-label'))
+        .includes('Remote (OR) · Los Angeles, CA · Regular travel to LA'),
+        'The share description lost its regular travel requirement');
     check(statsRequests === 0, 'Summary made an unnecessary stats request');
     check(!errors.length, 'Browser errors ' + errors.join(', '));
     return { jobs: jobs.length, feedRequests, moreRequests, olderRequests, errors };
