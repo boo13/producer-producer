@@ -115,6 +115,8 @@ async (page) => {
             if (id === 8) return json({ ...base, id, title: 'Closed editor role', is_active: false });
             if (id === 9) return route.fulfill({ status: 404, body: 'Opportunity not found' });
             if (id === 10 && recoverHistory) return json({ ...base, id, title: 'Recovered listing' });
+            const listing = jobs.find(job => job.id === id);
+            if (listing) return json(listing);
             return route.fulfill({ status: 503, body: 'Please try again' });
         }
         if (path === '/stats') {
@@ -643,20 +645,23 @@ async (page) => {
     const shared = await page.evaluate(() => window.copiedJob);
     check(shared === 'http://localhost:8080/?job=1', 'Copied link included other filters or account information');
     const lookups = historyRequests;
+    const feedBeforeShare = feedRequests;
     await page.goto(shared);
     await card(1).locator('.pp-action-link').waitFor();
     check((await ids('#m-feed')).join() === '1', 'Shared job did not open by itself');
     check(await card(1).locator('.pp-data-loc').textContent() === 'New York, NY', 'Shared job omitted the location');
-    check(historyRequests === lookups, 'Shared job already in the feed was fetched again');
+    check(historyRequests === lookups + 1 && feedRequests === feedBeforeShare, 'A shared job downloaded the entire feed');
     await page.click('#m-feed .pp-browse-all');
+    await page.waitForFunction(() => document.querySelectorAll('#m-feed .pp-card-wrap').length === 6);
     check((await ids('#m-feed')).length === 6 && !await urlParam('job'), 'Browse all kept the job filter');
     await page.setViewportSize({ width: 1180, height: 860 });
     await page.goto('http://localhost:8080/?job=7');
     await card(7).locator('.pp-action-link').waitFor();
     check((await ids('#company-list')).join() === '7', 'Direct link to an additional job failed');
-    check(historyRequests === lookups + 1, 'Direct link made redundant detail requests');
+    check(historyRequests === lookups + 2, 'Direct link made redundant detail requests');
     await page.fill('#desktop-browse .listing-search', 'producer');
     await page.press('#desktop-browse .listing-search', 'Enter');
+    await page.waitForFunction(() => document.querySelectorAll('#company-list .pp-card-wrap').length > 1);
     check(!await urlParam('job') && (await ids('#company-list')).length > 1, 'New search was trapped in one job');
     for (const job of [8, 9, 13]) {
         await page.goto('http://localhost:8080/?job=' + job);
@@ -687,8 +692,11 @@ async (page) => {
     check(body.includes('breaking news') && !body.includes('Fully on-site position.') && !body.includes('Part-time position.'),
         'The posting dropped duties or repeated schedule headers');
     await page.goto('http://localhost:8080/?job=-1');
+    await page.locator('.empty-state').filter({ hasText: 'invalid' }).waitFor();
+    check(await urlParam('job') === 'invalid', 'Invalid job ID was not normalized');
+    await page.click('#company-list .pp-browse-all');
     await card(1).waitFor();
-    check(!await urlParam('job'), 'Invalid job ID stayed in the link');
+    check(!await urlParam('job'), 'Invalid job ID stayed in the link after returning to the board');
 
     // A second feed isolates names that overlap with cities, production tasks and shifts.
     jobs.splice(0, jobs.length,

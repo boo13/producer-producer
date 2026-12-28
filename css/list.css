@@ -959,6 +959,26 @@ input {
     overflow-y: auto;
 }
 
+/* A shared page has one job and a way back to the board. */
+.is-shared-job .listings-page {
+    max-width: 840px;
+}
+
+.is-shared-job .listings-content-area {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.is-shared-job .listings-rail,
+.is-shared-job .m-callsheet-label,
+.is-shared-job .results-group {
+    display: none;
+}
+
+.is-shared-job .pp-browse-all {
+    align-self: flex-start;
+    margin-bottom: 0;
+}
+
 .threshold-form {
     display: block;
 }

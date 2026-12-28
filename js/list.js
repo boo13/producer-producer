@@ -68,7 +68,6 @@
     var listingLoadGeneration = 0;
     var loadingListings = true;
     var listingLoadFailed = false;
-    let sharedFeedUnavailable = false;
     var showingListingError = false;
     var locationLoadGeneration = 0;
     const loadingExtras = new Set();
@@ -413,7 +412,7 @@
         return CATEGORIES.includes(category) ? category : 'all';
     }
 
-    function updateFiltersInUrl() {
+    function updateFiltersInUrl(push = false) {
         const url = new URL(window.location.href);
         const filters = {
             job: state.sharedId,
@@ -428,7 +427,9 @@
             if (value) url.searchParams.set(key, String(value));
             else url.searchParams.delete(key);
         });
-        if (url.href !== window.location.href) window.history.replaceState({}, '', url);
+        if (url.href === window.location.href) return;
+        if (push) window.history.pushState({ fromSharedJob: true }, '', url);
+        else window.history.replaceState(window.history.state, '', url);
     }
 
     function setScoreControlValue(value) {
@@ -454,10 +455,14 @@
 
     function leaveSharedJob(reloadFeed = true) {
         if (!state.sharedId) return;
+        // A delayed response for the shared URL no longer belongs on the board.
+        listingLoadGeneration++;
+        loadingListings = false;
+        setLoading(false);
         state.sharedId = state.sharedJob = null;
         document.title = BOARD_TITLE;
-        updateFiltersInUrl();
-        if (reloadFeed && (sharedFeedUnavailable || listingLoadFailed)) {
+        updateFiltersInUrl(true);
+        if (reloadFeed && (!state.listings.length || listingLoadFailed)) {
             loadListings();
             return;
         }
@@ -2436,7 +2441,7 @@
         var status = state.statusFilter;
         var authed = isAuthenticated();
 
-        if (loadingListings) return { title: 'Loading jobs…', body: '' };
+        if (loadingListings) return { title: state.sharedId ? 'Loading job…' : 'Loading jobs…', body: '' };
         if (loadingGuestHistory) return { title: 'Loading tracked jobs…', body: '' };
         if (loadingMoreJobs()) {
             return { title: 'Loading more jobs…', body: '' };
@@ -2445,7 +2450,7 @@
             return { title: 'Results could not load.', body: 'Select Retry to load the missing jobs.' };
         }
         if (state.sharedId) {
-            return { title: 'This job is no longer available.', body: 'Browse all jobs to see current openings.' };
+            return { title: state.sharedId === 'invalid' ? 'This job link is invalid.' : 'This job is no longer available.', body: '' };
         }
         if (status === 'all' && state.minScore > 0) {
             const possible = getFilteredListings(true).length;
@@ -2523,6 +2528,7 @@
 
     function renderListings() {
         searchExcerpts = new WeakMap();
+        document.body.classList.toggle('is-shared-job', Boolean(state.sharedId));
         updateListingError();
         var filtered = getFilteredListings();
         const showOffices = distinguishOffices(filtered);
@@ -2603,12 +2609,12 @@
             state.olderJobs?.some(job => state.locationScope === 'local' ? job.filter_status === 'pass' :
                 state.locationScope !== 'remote' || job.is_remote === true) ? ' · Includes older posts' : ' · No older posts';
         if (els.resultsCaption) {
-            els.resultsCaption.textContent = loadingListings ? 'Loading jobs…' : loadingGuestHistory ? 'Loading tracked jobs…' :
+            els.resultsCaption.textContent = state.sharedId ? '' : loadingListings ? 'Loading jobs…' : loadingGuestHistory ? 'Loading tracked jobs…' :
                 countText + score +
                 (loadingMoreJobs() ? ' · Loading more jobs…' : locations + older);
         }
         if ($id('m-results-caption')) {
-            $id('m-results-caption').textContent = loadingListings || loadingGuestHistory || loadingMoreJobs()
+            $id('m-results-caption').textContent = state.sharedId ? '' : loadingListings || loadingGuestHistory || loadingMoreJobs()
                 ? 'Loading…' : countText;
             const place = status !== 'all' || state.sharedId ? '' :
                 state.locationScope === 'local' ? 'NYC area' : state.locationScope === 'remote' ? 'Remote' : 'All locations';
@@ -2664,9 +2670,8 @@
         }
     }
 
-    async function findSharedJob(id, listings) {
-        const visible = listings.find(job => job.id === id && job.is_active !== false);
-        if (visible) return visible;
+    async function findSharedJob(id) {
+        if (!Number.isSafeInteger(id)) return null;
         try {
             const job = await window.api.getOpportunity(id);
             if (job?.id === id && job.is_active === true && ['pass', 'exception'].includes(job.filter_status)) {
@@ -2678,6 +2683,21 @@
         return null;
     }
 
+    function focusSharedJob() {
+        const view = state.isMobile ? $id('m-feed') : els.companyList;
+        const title = view?.querySelector('.pp-card-toggle');
+        title?.focus({ preventScroll: true });
+        const browse = view?.querySelector('.pp-browse-all');
+        if (state.isMobile || !browse) return;
+        // Keep the heading intact on large screens. Scroll only when a short
+        // viewport or a sticky header would obscure the job or the return action.
+        const headerHeight = document.querySelector('.header')?.offsetHeight || 0;
+        if (browse.getBoundingClientRect().top < headerHeight || title?.getBoundingClientRect().bottom > innerHeight) {
+            browse.style.scrollMarginTop = 'calc(1rem + ' + headerHeight + 'px)';
+            browse.scrollIntoView({ block: 'start' });
+        }
+    }
+
     async function loadListings() {
         if (!window.api || typeof window.api.getOpportunityFeed !== 'function') {
             loadingListings = false;
@@ -2686,31 +2706,28 @@
         }
 
         var generation = ++listingLoadGeneration;
+        const sharedId = state.sharedId;
         resetGuestHistory();
         loadingListings = true;
         listingLoadFailed = false;
         setLoading(true);
         clearError();
-        if (!state.listings.length) renderListings();
+        if (sharedId || !state.listings.length) renderListings();
 
         try {
-            const listings = await fetchAllListings().catch(error => {
-                // A shared job can still be opened when the board itself is unavailable.
-                if (!state.sharedId) throw error;
-                return null;
-            });
-            if (generation !== listingLoadGeneration) return;
-            sharedFeedUnavailable = listings === null;
-            state.listings = listings || [];
-            const sharedId = state.sharedId;
             if (sharedId) {
-                const job = await findSharedJob(sharedId, state.listings);
-                if (generation !== listingLoadGeneration) return;
-                if (sharedId === state.sharedId) {
-                    state.sharedJob = job;
-                    document.title = job ? sharedJobLabel(job) + ' · Producer-Producer' : BOARD_TITLE;
-                }
+                const job = await findSharedJob(sharedId);
+                if (generation !== listingLoadGeneration || sharedId !== state.sharedId) return;
+                state.sharedJob = job;
+                document.title = job ? sharedJobLabel(job) + ' · Producer-Producer' : BOARD_TITLE;
+                loadingListings = false;
+                renderListings();
+                if (job) focusSharedJob();
+                return;
             }
+            const listings = await fetchAllListings();
+            if (generation !== listingLoadGeneration) return;
+            state.listings = listings;
             loadingListings = false;
             if (state.statusFilter === 'all') {
                 state.extraJobs = null;
@@ -2722,17 +2739,6 @@
             }
             if (state.statusFilter !== 'all' && !isAuthenticated()) loadGuestHistory();
             renderListings();
-            if (state.sharedJob) {
-                const view = state.isMobile ? $id('m-feed') : els.companyList;
-                view?.querySelector('.pp-card-toggle')?.focus({ preventScroll: true });
-                const browse = view?.querySelector('.pp-browse-all');
-                if (!state.isMobile && browse) {
-                    // Keep the return action below the sticky header on short screens.
-                    const headerHeight = document.querySelector('.header')?.offsetHeight || 0;
-                    browse.style.scrollMarginTop = 'calc(1rem + ' + headerHeight + 'px)';
-                    browse.scrollIntoView({ block: 'start' });
-                }
-            }
             if (state.statusFilter === 'all') renderFeaturedCompanies();
         } catch (error) {
             if (generation !== listingLoadGeneration) return;
@@ -3667,6 +3673,41 @@
         history.replaceState(history.state, '', url);
     }
 
+    function readBrowseUrl() {
+        state.sharedId = state.sharedJob = null;
+        state.minScore = getInitialMinScore();
+        state.category = getInitialCategory();
+        const params = new URLSearchParams(window.location.search);
+        state.search = (params.get('q') || '').slice(0, 100);
+        state.sort = SORTS.includes(params.get('sort')) ? params.get('sort') : 'recommended';
+        state.locationScope = LOCATIONS.includes(params.get('locations')) ? params.get('locations') : 'local';
+        state.includeOlder = params.get('older') === '1';
+        const id = params.get('job');
+        if (params.has('job')) {
+            state.sharedId = /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id)) ? Number(id) : 'invalid';
+            state.minScore = DEFAULT_MIN_SCORE;
+            state.category = 'all';
+            state.search = '';
+            state.sort = 'recommended';
+            state.locationScope = 'local';
+            state.includeOlder = false;
+        }
+        setScoreControlValue(state.minScore);
+        updateFiltersInUrl();
+    }
+
+    window.addEventListener('popstate', event => {
+        const fromJob = new URLSearchParams(window.location.search).has('job');
+        if (!fromJob && !state.sharedId && !event.state?.fromSharedJob) return;
+        clearTimeout(searchTimer);
+        closeOverlay();
+        state.statusFilter = 'all';
+        document.title = BOARD_TITLE;
+        readBrowseUrl();
+        syncFilterControls();
+        loadListings();
+    });
+
     window.addEventListener('hashchange', showDigestSettings);
     document.addEventListener('DOMContentLoaded', function() {
         $id('digest')?.addEventListener('close', clearDigestAnchor);
@@ -3681,25 +3722,7 @@
         });
         $id('m-overlay')?.addEventListener('keydown', cycleModalFocus);
 
-        state.minScore = getInitialMinScore();
-        state.category = getInitialCategory();
-        const params = new URLSearchParams(window.location.search);
-        state.search = (params.get('q') || '').slice(0, 100);
-        state.sort = SORTS.includes(params.get('sort')) ? params.get('sort') : 'recommended';
-        state.locationScope = LOCATIONS.includes(params.get('locations')) ? params.get('locations') : 'local';
-        state.includeOlder = params.get('older') === '1';
-        const id = params.get('job');
-        if (/^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id))) {
-            state.sharedId = Number(id);
-            state.minScore = DEFAULT_MIN_SCORE;
-            state.category = 'all';
-            state.search = '';
-            state.sort = 'recommended';
-            state.locationScope = 'local';
-            state.includeOlder = false;
-        }
-        setScoreControlValue(state.minScore);
-        updateFiltersInUrl();
+        readBrowseUrl();
         bindEvents();
         updateStatusVisibility();
         if (window.authFunctions) {
