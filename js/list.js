@@ -349,6 +349,7 @@
     function hideUndoToast() {
         var toast = document.getElementById('undo-toast');
         if (toast) toast.classList.add('is-hidden');
+        $id('m-feed')?.style.removeProperty('margin-bottom');
         pendingUndo = null;
         if (undoTimer) {
             clearTimeout(undoTimer);
@@ -356,7 +357,7 @@
         }
     }
 
-    function showUndoToast(opp, status, prev) {
+    function showUndoToast(opp, status, prev, btn) {
         var toast = document.getElementById('undo-toast');
         var text = document.getElementById('undo-toast-text');
         if (!toast || !text) return;
@@ -365,6 +366,18 @@
         text.textContent = statusLabel(status) + (activeAccount === null ? ' on this device' : '') +
             ' — ' + (opp.title || 'Untitled role');
         toast.classList.remove('is-hidden');
+
+        // Leave the feed scrollable above Undo, including for keyboard focus.
+        if (state.isMobile) {
+            const feed = $id('m-feed');
+            const inset = toast.offsetHeight + parseFloat(getComputedStyle(toast).bottom) + 6;
+            feed.style.marginBottom = inset + 'px';
+            const actions = btn?.closest('.pp-actions');
+            const target = actions?.isConnected
+                ? (actions.offsetHeight <= feed.clientHeight ? actions : btn)
+                : document.activeElement;
+            if (feed.contains(target)) target.scrollIntoView({ block: 'nearest' });
+        }
 
         if (undoTimer) clearTimeout(undoTimer);
         undoTimer = setTimeout(hideUndoToast, 8000);
@@ -1247,6 +1260,13 @@
         if (lines.some(line => /^A portfolio, reel or collection of work that demonstrates your creativity and ability to execute\.?$/i.test(line))) {
             instructions.push('Portfolio, reel or examples of your creative work.');
         }
+        // Keep portfolio guidance separate from explicit upload instructions.
+        const quality = lines.find((line, i) =>
+            /^(?:Strong|Proven) portfolio showcasing [^.!?]{10,110}\.?$/i.test(line) &&
+            /\b(?:creative work|creative with|cinematography|photography|storytelling|design|video production)\b/i.test(line) &&
+            !/\b(?:brands?|optional|preferred|bonus|upload|submit|attach|not required)\b/i.test(line) &&
+            !/\b(?:upload|submit|attach|send|include|provide)\s+(?:it|this|your portfolio|a link)\b/i.test(lines[i + 1] || ''));
+        if (quality) instructions.push(quality);
         if (lines.includes('Social media reel.')) instructions.push('Social media reel.');
         const requiredWork = lines.find(line =>
             /^(?:portfolio:\s*)?(?:a )?portfolio or case studies demonstrating [^.!?]{8,145} (?:is|are) required\.?$/i.test(line));
@@ -1304,8 +1324,12 @@
         const fallback = lines.find(line => /\b(?:portfolio of (?:3d|your work)|(?:submit|provide) (?:a |your )?(?:resume|résumé|cv))\b/i.test(line));
         // Prefer a mandatory submission rule over a description of a good portfolio.
         const letter = required && requested.find(line => /\bcover letter\b/i.test(line));
+        // A deadline without a separate closing timestamp must not displace
+        // a specific writing prompt that follows the list of materials.
+        const prompted = requested.length > 1 && /\bcover letter\b/i.test(requested[0]) &&
+            /^Within your cover letter, please respond to the following prompt:/i.test(requested[1]);
         const selected = [...new Set([deadline, required, letter, ...requested, fallback].filter(Boolean))]
-            .slice(0, deadline && required && letter ? 3 : 2);
+            .slice(0, deadline && (prompted || (required && letter)) ? 3 : 2);
         const details = new Set(instructions);
         for (const line of selected) {
             details.add(line);
@@ -2787,7 +2811,7 @@
         }
         updateMobileCounts();
         persistStatus(opp, status);
-        showUndoToast(opp, status, prev);
+        showUndoToast(opp, status, prev, btn);
     }
 
     function focusListing(id) {
@@ -2796,7 +2820,7 @@
         const card = cards.find(el => el.dataset.opportunityId === String(id)) || cards[0];
         const control = card?.querySelector('.pp-card-toggle') ||
             $id(state.isMobile ? 'mobile-browse' : 'desktop-browse')?.querySelector('.listing-search');
-        control?.focus({ preventScroll: true });
+        control?.focus({ preventScroll: !state.isMobile });
     }
 
     function updateStatusButton(button, status) {
