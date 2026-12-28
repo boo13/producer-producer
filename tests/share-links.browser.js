@@ -54,7 +54,11 @@ async page => {
         }
         if (path === '/opportunities/21') return json({ ...job, id: 21, is_active: false });
         if (path === '/opportunities/22') return json({ ...job, id: 22, filter_status: 'fail' });
-        if (path === '/opportunities/23') return json({}, 404);
+        if (path === '/opportunities/23') return json({ detail: 'Opportunity not found' }, 404);
+        if (path === '/opportunities/31') return json({ id: 31 });
+        if (path === '/opportunities/32') return json({}, 404);
+        if (path === '/opportunities/33') return route.fulfill({ status: 404, body: '' });
+        if (path === '/opportunities/34') return json({ ...job, id: 34, url: '' });
         if (path === '/opportunities/24') return json({}, 503);
         if (path === '/opportunities/25') return json(job);
         if (path === '/opportunities/26') {
@@ -244,14 +248,17 @@ async page => {
             'A malformed link silently opened the board');
     }
     feedFailed = true;
-    for (const id of [21, 22, 23, 25]) {
+    for (const id of [21, 22, 23]) {
         await page.goto(origin + '/?job=' + id);
         await page.locator('.empty-state').filter({ hasText: 'no longer available' }).waitFor();
-        check(await page.locator('.pp-action-link').count() === 0, 'An unavailable role or mismatched ID became actionable');
+        check(await page.locator('.pp-action-link').count() === 0, 'An unavailable role became actionable');
     }
-    await page.goto(origin + '/?job=24');
-    await page.locator('#error-banner .listing-retry').waitFor();
-    check((await page.textContent('.empty-state')).includes('could not load'), 'An API outage looked like a closed job');
+    for (const id of [24, 25, 31, 32, 33, 34]) {
+        await page.goto(origin + '/?job=' + id);
+        await page.locator('#error-banner .listing-retry').waitFor();
+        check((await page.textContent('.empty-state')).includes('could not load'), 'A bad response looked like a closed job');
+        check(await page.locator('.pp-action-link').count() === 0, 'A failed or mismatched response became actionable');
+    }
     // Simulate two slow account responses after a recipient has already tabbed to Save.
     for (const width of [320, 390, 768, 1440]) {
         await page.setViewportSize({ width, height: 800 });

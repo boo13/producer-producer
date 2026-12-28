@@ -20,7 +20,7 @@ async page => {
         if (path === '/opportunities/feed') return json([job]);
         if (path === '/opportunities/1') return json(job);
         if (path === '/opportunities/2') return json({ ...job, id: 2, is_active: false });
-        if (path === '/opportunities/3') return json({}, blocked ? 503 : 404);
+        if (path === '/opportunities/3') return json({ detail: 'Opportunity not found' }, blocked ? 503 : 404);
         if (path === '/users/me/config') return json({ user_id: 1, locations: ['New York, NY'] });
         if (path === '/users/me/opportunities/statuses') return json({});
         return route.abort();
