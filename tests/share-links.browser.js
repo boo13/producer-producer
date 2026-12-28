@@ -95,10 +95,10 @@ async page => {
     await card.locator('.pp-card-toggle').click();
     const action = card.locator('.pp-job-link');
     const link = origin + '/?job=15';
-    check(await action.getAttribute('aria-label') === 'Share job for Video Producer', 'Missing role-specific share label');
+    check(await action.getAttribute('aria-label') === 'Share job for Video Producer at CNN · New York, NY', 'Missing role-specific share label');
     await action.click();
     const data = await page.evaluate(() => window.shared[0]);
-    check(data.text === 'Video Producer at CNN' && data.url === link, 'Share sheet lost the role or included unrelated filters');
+    check(data.text === 'Video Producer at CNN · New York, NY' && data.url === link, 'Share sheet lost the role or included unrelated filters');
     check(await page.evaluate(() => window.copied.length === 0), 'A successful native share also copied the link');
     await page.evaluate(() => { window.shareMode = 'cancel'; });
     await action.focus();
