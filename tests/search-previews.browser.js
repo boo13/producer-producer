@@ -21,6 +21,9 @@ async page => {
         ['event-producers', 'q=live+events+producer&locations=extended', 'Live event producer jobs'],
         ['senior-producers', 'q=senior+producer&locations=extended', 'Senior producer jobs'],
         ['executive-producers', 'q=executive+producer&locations=extended', 'Executive producer jobs'],
+        ['union-producers', 'q=union+producer&locations=extended', 'Union producer jobs'],
+        ['fixed-term-producers', 'q=fixed+term+producer&locations=extended', 'Fixed-term producer jobs'],
+        ['producers-120k', 'q=producer+%24120k&locations=extended', 'Producer jobs starting at $120,000 a year'],
     ];
     const jobs = ['News Producer', 'Podcast Producer', 'Video Editor', 'Social Media Producer', 'Remote Producer',
         'Podcast Editor', 'Producer', 'Sports Producer', 'Broadcast News Producer', 'Radio Producer',
@@ -31,6 +34,11 @@ async page => {
         description: 'Work with a team of editors.', url: 'https://example.invalid/jobs/' + (i + 1),
     }));
     const errors = [];
+    jobs[6].description = 'Union Status: Union role';
+    jobs[6].salary_min = 120000;
+    jobs[6].salary_max = 145000;
+    jobs[6].salary_raw = '$120,000 – $145,000 per year';
+    jobs[7].description = 'This is a non-staff, fixed term position without benefits based in Atlanta, GA.';
     page.on('pageerror', error => errors.push(error.message));
     page.setDefaultTimeout(7000);
     let blockScript = false;
