@@ -294,7 +294,8 @@ input {
 .city-settings,
 .rail-options summary,
 .settings-close,
-.city-clear {
+.city-clear,
+#city-search {
     border: 0;
     background: transparent;
     font: 500 0.9rem var(--font-sans);
@@ -306,7 +307,8 @@ input {
 .header-alerts:hover,
 .city-settings:hover,
 .rail-options summary:hover,
-.city-clear:hover {
+.city-clear:hover,
+#city-search {
     text-decoration: underline;
     text-underline-offset: 3px;
 }
@@ -391,6 +393,18 @@ input {
 .filter-footer {
     margin-top: 1rem;
     gap: 0.4rem;
+}
+
+#city-form .filter-footer {
+    flex-wrap: wrap;
+}
+
+#city-form .filter-footer button {
+    min-height: 44px;
+}
+
+#city-search {
+    padding: 0;
 }
 
 #m-refresh-btn {
