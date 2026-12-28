@@ -286,6 +286,10 @@ input {
     margin: 0;
 }
 
+.header-sign-in {
+    min-height: 36px;
+}
+
 .header-alerts,
 .city-settings,
 .rail-options summary,
@@ -1989,12 +1993,13 @@ input {
 }
 
 .m-digest-btn {
+  min-height: 36px;
   border: 0;
   background: transparent;
   color: var(--ink-mute);
   padding: 7px 2px;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -2517,7 +2522,7 @@ input {
         font-size: 0.75rem;
     }
 
-    .m-header:has(.m-avatar:not(.is-hidden)) .m-wordmark {
+    .m-header:has(.m-digest-btn:not(.is-hidden)) .m-wordmark {
         font-size: clamp(19px, 6.1vw, 28px);
     }
 
