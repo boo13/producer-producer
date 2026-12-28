@@ -4052,11 +4052,11 @@
             sort: field === 'posted_date' ? 'posted' : 'newest' };
     }
 
-    // A salary query refers to the employer's stated starting amount.
+    // A minimum uses the starting rate. An explicit upper bound checks the whole range.
     // Parse the units and punctuation before normalizing search text.
     function paySearch(value) {
         const text = String(value || '').trim();
-        const numbers = [...text.matchAll(/(^|\s|[>=≥])(\$?)((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(?:\s*(k\b))?(?=\s|[+/,]|$)/gi)];
+        const numbers = [...text.matchAll(/(^|\s|[<>=≥≤])(\$?)((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(?:\s*(k\b))?(?=\s|[+/,]|$)/gi)];
         if (numbers.length !== 1) return null;
         const [match, boundary, symbol, number, thousands] = numbers[0];
         // In production, a day rate is a pay unit. “Daily news” is a format.
@@ -4065,14 +4065,21 @@
             .replace(/\b(?:per[ -])?hour[ -]rates?\b/gi, 'hourly rate');
         const after = text.slice(numbers[0].index + match.length).trimStart();
         // Leave the rest of the query for the usual role, location and date matching.
-        const prefix = before.match(/(?:^|\s)(?:(?:(?:with|that)\s+)?(?:a\s+)?(?:(?:starting|base|annual|minimum|hourly|daily)\s+)?(?:salary|pay(?:ing|s)?|rate|compensation|earning|making|paid|hourly|daily)\b\s*(?:of\s*)?)?(?:(?:starting\s+at|at\s+least|at|at\s+or\s+above|minimum(?:\s+of)?|from|for|over|above|more\s+than|>=|>|≥)\s*)?$/i)?.[0].trim() || '';
+        const prefix = before.match(/(?:^|\s)(?:(?:(?:with|that)\s+)?(?:a\s+)?(?:(?:starting|base|annual|minimum|hourly|daily)\s+)?(?:salary|pay(?:ing|s)?|rate|compensation|earning|making|paid|hourly|daily)\b\s*(?:of\s*)?)?(?:(?:starting\s+at|at\s+least|at|at\s+or\s+above|minimum(?:\s+of)?|from|for|over|above|more\s+than|>=|>|≥|under|below|less\s+than|at\s+most|up\s+to|no\s+more\s+than|no\s+higher\s+than|not\s+above|not\s+over|no\s+greater\s+than|(?:max|maximum)(?:\s+of)?|<=|<|≤)\s*)?$/i)?.[0].trim() || '';
         const suffix = after.match(/^(?:(?:\+|(?:or|and)\s+(?:more|up|higher|above|over|better)\b|minimum\b|plus\b)\s*)?(?:(?:US\s+)?dollars?\s+(?=(?:per\s+|an?\s+)(?:hour|day|year)\b))?(?:(?:\/\s*|per\s+|an?\s+)(?:hr|hour|day|year|yr|annum)\b|(?:day|hour)\s+rates?\b|(?:hourly|daily|annually|yearly)\b)?(?:\s*(?:USD|(?:(?:annual|base)\s+)?salary|pay|minimum|compensation)\b)?(?:\s*(?:(?:or|and)\s+(?:more|up|higher|above|over|better)|minimum|plus)\b)?/i)?.[0].trim() || '';
-        const tail = after.slice(suffix.length).replace(/^,\s*/, '').trimStart();
+        const rest = after.slice(suffix.length).replace(/^,\s*/, '').trimStart();
+        const upperSuffix = rest.match(/^(?:(?:or|and)\s+(?:less|below|under|lower)|max(?:imum)?|ceiling)\b/i)?.[0] || '';
+        const upperPrefix = /(?:^|\s)(?:under|below|less\s+than|at\s+most|up\s+to|no\s+more\s+than|no\s+higher\s+than|not\s+above|not\s+over|no\s+greater\s+than|(?:max|maximum)(?:\s+of)?|<=|<|≤)$/i.test(prefix);
+        const ceiling = upperPrefix || Boolean(upperSuffix);
+        const tail = rest.slice(upperSuffix.length).trimStart();
         const remainder = before.slice(0, before.length - prefix.length).trimEnd();
-        // Do not silently reinterpret a maximum, a range, a different
-        // currency, or an audience size as a request for minimum pay.
-        if (/\b(?:no more than|no higher than|not above|not over|no greater than)$/i.test(before)
-            || /\b(?:under|below|less than|at most|up to|max|maximum|between|around|budget|bonus|raising|raise|project|weekly|monthly|per (?:show|episode|shift|project))(?: of)?$/i.test(remainder)
+        // A range, a budget or an audience size is not a salary filter.
+        if (ceiling && ((upperPrefix && upperSuffix) || /\b(?:minimum|starting)\b/i.test(prefix) ||
+                /(?:\+|\b(?:minimum|plus|more|higher|above|over|better)\b)/i.test(suffix) ||
+                (!upperPrefix && /\b(?:at least|from|over|above|more than|minimum|starting at)\b|[>≥]/i.test(prefix))))
+            return null;
+        if (/\b(?:under|below|less than|at most|up to|max|maximum|between|around|budget|bonus|raising|raise|project|weekly|monthly|per (?:show|episode|shift|project))(?: of)?$/i.test(remainder)
+            || /\b(?:hourly|daily|annual|weekly|monthly|per (?:day|hour|week|month|project|episode|shift)|bonus|budget|minimum|maximum|starting|starting pay)\s*$/i.test(remainder)
             || otherCurrency.test(remainder) || otherCurrency.test(tail)
             || /(?:^|\s)(?:<|<=|≤)\s*$/.test(remainder) || /^[-–—/<]/.test(tail)
             || /^(?:to\s+\$?\d|(?:or|and)\s+(?:less|below|under|lower)|max(?:imum)?|ceiling|per\b|(?:US\s+)?dollars?\s+(?:per\b|an?\s+(?:week|month|project|shift|episode))|an?\s+(?:week|month|project|shift|episode)|weekly|monthly|views?|followers?|subscribers?|audience|budget|bonus|project|range)\b/i.test(tail)) return null;
@@ -4087,11 +4094,27 @@
         const amount = Math.round(Number(number.replace(/,/g, '')) * (thousands ? 100000 : 100)) / 100;
         if (!(amount > 0) || (unit === 'yr' ? amount < 10000 || amount > 9999999 : amount > 99999)) return null;
         const over = /(?:over|above|more than|>)$/i.test(prefix) && !/at or above$/i.test(prefix);
-        const label = (over ? 'Above ' : 'From ') + (unit === 'yr' && amount % 1000 === 0
+        const under = upperPrefix && /(?:^|\s)(?:under|below|less\s+than|<)$/i.test(prefix);
+        const label = (ceiling ? (under ? 'Under ' : 'Up to ') : over ? 'Above ' : 'From ') + (unit === 'yr' && amount % 1000 === 0
             ? '$' + amount / 1000 + 'k' : '$' + amount.toLocaleString('en-US')) + '/' + unit;
         const query = [remainder, tail].join(' ').trim().replace(/^(?:jobs?|roles?)\s*$/i, '')
             .replace(/\s+(?:jobs?|roles?)(?=\s+in\b|$)/i, '').replace(/^jobs?\s+(?=in\b)/i, '');
-        return { amount, unit, over, label, query };
+        return { amount, unit, over, ceiling, under, label, query };
+    }
+
+    // Structured salary bounds may be rounded to whole dollars. Use the
+    // employer's exact upper figure when present and reject conflicting ranges.
+    function annualMaximum(opp, raw) {
+        const low = Number(opp.salary_min);
+        const high = Number(opp.salary_max);
+        if (!(high >= 10000 && high < 10000000) || !(low > 0 && low <= high) || nonAnnualRate.test(raw)) return null;
+        if (!raw) return high;
+        const range = raw.match(/^\$?([\d,]+(?:\.\d{1,2})?)(?:\s*(?:[-–—]|to)\s*\$?([\d,]+(?:\.\d{1,2})?))?(?:\s*USD)?(?:\s*(?:\(yearly\)|per year|annually|\/yr))?$/i);
+        if (!range) return null;
+        const quotedLow = Number(range[1].replace(/,/g, ''));
+        const quotedHigh = Number((range[2] || range[1]).replace(/,/g, ''));
+        return quotedLow <= quotedHigh && Math.round(quotedLow) === low && Math.round(quotedHigh) === high
+            ? quotedHigh : null;
     }
 
     function matchesPay(opp, pay) {
@@ -4099,6 +4122,10 @@
         if (otherCurrency.test(raw) || payNotes(opp).scope) return false;
         let start;
         if (pay.unit === 'yr') {
+            if (pay.ceiling) {
+                const maximum = annualMaximum(opp, raw);
+                return maximum !== null && (pay.under ? maximum < pay.amount : maximum <= pay.amount);
+            }
             if (nonAnnualRate.test(raw) || !(opp.salary_min > 0) ||
                 (opp.salary_max && Number(opp.salary_max) < Number(opp.salary_min))) return false;
             start = Number(opp.salary_min);
@@ -4113,7 +4140,12 @@
             const rate = raw.match(/^\$([\d,]+(?:\.\d{1,2})?)(?:\s*(?:[-–—]|to)\s*\$?([\d,]+(?:\.\d{1,2})?)|\+)?\s*(?:USD\s*)?(?:per\s+|\/\s*)(hour|hr|day)$/i);
             if (!rate || (rate[3].toLowerCase() === 'day') !== (pay.unit === 'day')) return false;
             start = Number(rate[1].replace(/,/g, ''));
-            if (rate[2] && !(Number(rate[2].replace(/,/g, '')) >= start)) return false;
+            const maximum = rate[2] ? Number(rate[2].replace(/,/g, '')) : start;
+            if (!(maximum >= start)) return false;
+            if (pay.ceiling) {
+                if (raw.includes('+')) return false;
+                return pay.under ? maximum < pay.amount : maximum <= pay.amount;
+            }
         }
         return pay.over ? start > pay.amount : start >= pay.amount;
     }
@@ -4898,7 +4930,52 @@
         return state.locationScope === 'local' && searchIntent(state.search).conditions.includes('remote');
     }
 
+    // The two curated pages are dated employer selections. Keep their links
+    // inside producer searches, and retire them even in an open tab.
+    const producerSelections = [
+        { path: 'under-100k', label: 'Under $100k', checked: '2026-12-28T21:01:45Z' },
+        { path: 'local-producers', label: 'Local jobs', checked: '2026-12-28T22:17:49Z' },
+    ];
+    let selectionTimer;
+
+    function updateSelectionLinks() {
+        clearTimeout(selectionTimer);
+        const now = Date.now();
+        let next = Infinity;
+        for (const link of document.querySelectorAll('[data-selection-checked]')) {
+            const start = Date.parse(link.dataset.selectionChecked);
+            const end = start + 48 * 60 * 60 * 1000;
+            link.hidden = !(start <= now && now < end);
+            if (now < start) next = Math.min(next, start);
+            else if (now < end) next = Math.min(next, end);
+        }
+        if (Number.isFinite(next)) selectionTimer = setTimeout(updateSelectionLinks, Math.min(2147483647, next - now));
+    }
+
+    function producerSelectionLink(selection, label = selection.label) {
+        const link = document.createElement('a');
+        link.className = 'pp-browse-all pp-selection';
+        link.href = '/jobs/' + selection.path + '/';
+        link.dataset.selectionChecked = selection.checked;
+        link.textContent = label;
+        link.addEventListener('click', event => {
+            updateSelectionLinks();
+            if (link.hidden) event.preventDefault();
+        });
+        return link;
+    }
+
     function addSearchAction(container, copy) {
+        if (state.statusFilter === 'all' && state.locationScope === 'extended' && !state.sharedId &&
+            !state.minScore && !loadingListings && !loadingMoreJobs() && !listingLoadFailed && !failedAdditionalResults().length) {
+            const pay = state.search.trim() && paySearch(state.search);
+            const producer = (state.category === 'producer' && !pay?.query) ||
+                (state.category === 'all' && /^producers?$/i.test(pay?.query || ''));
+            if (producer && pay?.ceiling && pay.unit === 'yr' && pay.amount === 100000) {
+                container.appendChild(producerSelectionLink(producerSelections[0], 'See producer jobs under $100k'));
+                updateSelectionLinks();
+            }
+        }
         if (!copy.expandSearch && !copy.expandOlder && !copy.expandRemote) return;
         const button = document.createElement('button');
         button.className = 'pp-browse-all ' + (copy.expandOlder ? 'pp-search-older' :
@@ -5553,8 +5630,10 @@
                 });
                 group.append(button);
             }
+            for (const selection of producerSelections) group.append(producerSelectionLink(selection));
             categories.after(group);
         });
+        updateSelectionLinks();
     }
 
     function syncFilterControls() {
@@ -6511,7 +6590,9 @@
         if (document.hidden) guestStorageChanged = true;
         else refreshGuestStatuses();
     });
+    window.addEventListener('pageshow', updateSelectionLinks);
     document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) updateSelectionLinks();
         if (document.hidden || !guestStorageChanged) return;
         guestStorageChanged = false;
         refreshGuestStatuses();
