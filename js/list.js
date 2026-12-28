@@ -1460,6 +1460,10 @@
             if (/\bApplicants must have a valid driver['’]s license, proof of insurance, and a clean driving record\b/i.test(text)) {
                 notes.push('Valid driver’s license, proof of insurance and a clean driving record required.');
             }
+            const multimedia = text.match(/\bDigital Media\.\s+(2[-–]4 years of experience with different types of broadcast & multimedia \(video, audio and graphics\))\s*undefinedCandidate must have functional to advanced knowledge\b/i);
+            if (multimedia) {
+                notes.push('2–4 years of broadcast and multimedia experience (video, audio and graphics).');
+            }
             const language = text.match(/\b(Fully Bilingual \(read and write English\/Spanish\)|Fluent in Spanish \(read and write\))(?=\s+(?:Minimum |Must be willing to work from office))/i);
             if (language) notes.push(language[1]);
         }
@@ -1500,6 +1504,9 @@
             if (rep) labels.add('Represented by ' + rep[1].replace(/ of NY$/i, ' of New York'));
             const agreement = line.match(/^This is a union-represented role covered under the terms of a collective bargaining agreement with (\(select one\): )?(SAG-AFTRA|NABET-CWA DMU)\.?$/i);
             if (agreement) labels.add(agreement[1] ? 'Union-represented' : 'Represented by ' + agreement[2]);
+            if (/^This is a position covered under the Writers Guild of America, East, Collective Bargaining Agreement\.?$/i.test(line)) {
+                labels.add('Represented by Writers Guild of America, East');
+            }
             if (/^This role is a part of the Vox Media Union, represented by the Writers Guild of America, East\.?$/i.test(line)) {
                 labels.add('Represented by Writers Guild of America, East');
             }
@@ -2022,6 +2029,9 @@
     function experienceRequirement(line) {
         // Keep the employer's wording, including any alternatives or specialties.
         const text = line.replace(/^(?:(?:the skills and experience you bring|the role[’']s minimum qualifications and job requirements|qualifications(?: & experience)?|you have|(?:[\w&/]+ ){1,4}experience:)\s*[:…-]?\s+)+/i, '');
+        if (/^Minimum 2 years of experience in the Assignment Desk Possess extensive experience in and proven strategies for sourcing and sharing content through social media\.?$/i.test(text)) {
+            return 'At least 2 years on an assignment desk. Extensive experience and proven strategies for sourcing and sharing content on social media.';
+        }
         if (text.length > 220 || /\b(?:years old|years of age|years in business|no experience|experience is not required)\b/i.test(text)) return;
         const years = /^(?:(?:a )?minimum(?: of)? |at least |(?:you |candidates )?must have )?(?:\d{1,2}(?:\s*(?:[-–]|to)\s*\d{1,2})?\s*\+?|(?:one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen)(?: \(\d{1,2}\+?\))?)\s*(?:or more )?(?:years?|yrs)\b/i;
         if (!years.test(text)) return;
@@ -2086,6 +2096,28 @@
         return experienceRequirement(match[1]);
     }
 
+    function explicitCredential(allLines) {
+        for (let i = 0; i < allLines.length; i++) {
+            const line = allLines[i];
+            if (/^Required Education:?$/i.test(allLines[i - 1] || '') &&
+                /^Bachelor[’']s Degree \(related degree preferred in Journalism, TV\/Production, etc\.\)\.?$/i.test(line)) {
+                return 'Bachelor’s degree required. A related field is preferred.';
+            }
+            if (!/^(?:Bachelor[’']s degree required|High School Diploma \(required\)|Fluency using ENPS is a must|Design software experience is considered a required qualification|Bachelor[’']s degree in Broadcast Journalism or Communications)\.?$/i.test(line)) continue;
+            if (qualificationPreference(allLines, line) ||
+                /\b(?:or equivalent|may substitute|can substitute|waived|not required)\b/i.test(allLines[i + 1] || '')) continue;
+            if (/^Bachelor[’']s degree in Broadcast Journalism or Communications/i.test(line)) {
+                if (!allLines.slice(Math.max(0, i - 5), i).some(item => /^Basic Qualifications:?$/i.test(item))) continue;
+                return line.replace(/\.?$/, '.');
+            }
+            if (/^High School Diploma/i.test(line)) return 'High school diploma required.';
+            if (/^Fluency using ENPS/i.test(line)) return 'ENPS fluency required.';
+            if (/^Design software/i.test(line)) return 'Design software experience required.';
+            return 'Bachelor’s degree required.';
+        }
+        return '';
+    }
+
     function keyQualification(opp) {
         const { lines, allLines, workplace, apply } = postingNotes(opp);
         const candidates = lines.filter(line => !workplace.includes(line) && !apply.includes(line) && !employerIntro.test(line)
@@ -2105,6 +2137,17 @@
             const item = additionalExperience(opp, eligible);
             if (item) experience.push(item);
         }
+        const start = allLines.indexOf(experience[0]);
+        if (start >= 0 && /^At least 8 years of professional daily broadcast news production experience, ideally spanning multiple platforms\.?$/i.test(experience[0]) &&
+            /^At least 4 years of professional experience in editorial decision-making, demonstrating sound, independent news judgment across diverse beats\b/i.test(allLines[start + 1]) &&
+            /^At least 4 years of professional experience in daily news, including audio production and writing as a producer or editor\.?$/i.test(allLines[start + 2]) &&
+            !qualificationPreference(allLines, experience[0]) && !qualificationPreference(allLines, allLines[start + 1]) &&
+            !qualificationPreference(allLines, allLines[start + 2])) {
+            const audio = allLines.some(line => /^Digital audio editing proficiency required\.?$/i.test(line)
+                && !qualificationPreference(allLines, line)) ?
+                ' Digital audio editing required.' : '';
+            return '8+ years producing daily broadcast news, ideally across platforms. 4+ years making editorial decisions and 4+ years in daily news, including audio production and writing as a producer or editor.' + audio;
+        }
         // A minimum under Preferred Qualifications is still a preference.
         if (experience.length) {
             const preference = qualificationPreference(allLines, experience[0]);
@@ -2112,8 +2155,24 @@
                 experience[0] = preference + ': ' + experience[0];
             }
         }
+        const credential = explicitCredential(allLines);
+        if (credential) {
+            if (credential === 'High school diploma required.' && !experience.length &&
+                /^Valid driver['’]s license, auto insurance, and vehicle \(required\)\.?$/i.test(essential)) {
+                return 'Required: high school diploma, valid driver’s license, auto insurance and a vehicle.';
+            }
+            const combined = [experience[0], essential, credential].filter(Boolean).map(item => item.replace(/\.?$/, '.')).join(' ');
+            if (combined.length <= 270) return combined;
+        }
         if (essential) {
             const evidence = experience[0];
+            // A preferred experience line must not qualify a required license.
+            const index = allLines.indexOf(essential);
+            if (/^Preferred: /.test(evidence || '') && /^Valid Driver['’]s License(?: Required)?\.?$/i.test(essential)
+                && index > 0 && /^Required Qualifications:?$/i.test(allLines[index - 1])) {
+                const license = essential.replace(/(?: required)?\.?$/i, ' required.');
+                return license + ' ' + evidence.replace(/\.?$/, '.');
+            }
             if (evidence && !evidence.includes(essential) && !essential.includes(evidence)) {
                 const combined = evidence.replace(/\.?$/, '.') + ' ' + essential;
                 if (combined.length <= 270) return combined;
@@ -2889,6 +2948,50 @@
             ? 'Game development' : '';
     }
 
+    function assignmentLabel(opp) {
+        // Use an explicit assignment from the hiring sentence or duties.
+        // A portfolio of properties, other shows or past credits isn't enough.
+        const title = opp.title || '';
+        const company = opp.company_name;
+        const has = pattern => postingNotes(opp).lines.some(line => pattern.test(line));
+        if (company === 'NBCUniversal' && /^(?:Sr\.|Senior) Director, Production Operations$/i.test(title) &&
+            has(/^You will oversee (?:a significant slate of )?advertising and marketing productions\b/i)) {
+            return 'Advertising';
+        }
+        if (company === 'Fox Corporation' && /^Hybrid Senior\/Line Producer$/i.test(title) &&
+            has(/^FOX News Media is looking for .{0,70}Hybrid Senior\/Line Producer to help lead the editorial development and production of a weekly, one-on-one talk show\b/i)) {
+            return 'Weekly talk show';
+        }
+        if (company === 'Hearst Magazines' && /^Supervising Producer$/i.test(title) &&
+            has(/^Produce (?:high-volume )?celebrity and editorial video content, primarily for Esquire\b/i)) {
+            return 'Esquire video';
+        }
+        if (company === 'Hearst Magazines' && /^Temporary Video Producer$/i.test(title) &&
+            has(/^As a Temporary Video Producer on the HearstMade team,\s/i) &&
+            has(/^HearstMade is Hearst Magazines’ .*\bbranded content studio\b/i)) {
+            return 'Branded video';
+        }
+        if (company === 'Dow Jones' && /^Senior Booking Producer$/i.test(title) &&
+            has(/^The Senior Booking Producer will help build a booking function for Dow Jones original videos\b/i) &&
+            has(/^Job Description: About the Role Dow Jones is building .*\bbusiness news now\b/i)) {
+            return 'Business news';
+        }
+        if (company === 'Dow Jones' && /^Executive Producer, Original Video$/i.test(title) &&
+            has(/^(?:You Will )?Own a specific show’s editorial planning and rundown through live production\b/i) &&
+            has(/^Shape each show around the news agenda\b/i)) {
+            return 'Live news';
+        }
+        if (company === 'CBS' && /^Senior Social Media Producer$/i.test(title) &&
+            has(/^The Senior Social Media Producer will produce, write, and edit social media content and copy for 60 Minutes\b/i)) {
+            return '60 Minutes';
+        }
+        if (company === 'CBS' && /^WGA Line Producer$/i.test(title) &&
+            has(/^CBS News Streaming is seeking a (?:New York-based )?WGA Line Producer\b/i)) {
+            return 'CBS News Streaming';
+        }
+        return '';
+    }
+
     function shareContext(opp, includeTerms = false) {
         // Only public listing details belong in a message. Show all offices,
         // even if the visitor's preferences hide them on their own feed.
@@ -3288,6 +3391,8 @@
         }
         const specialty = gameWork(opp);
         if (specialty) appendDataCell(dataGrid, 'pp-work-summary', specialty);
+        const assignment = !specialty && !searchExcerpts.get(opp) && assignmentLabel(opp);
+        if (assignment) appendDataCell(dataGrid, 'pp-work-summary summary-only', assignment);
         // If a search found an additional commute area, explain the match
         // until the person opens the employer's full requirement.
         if (searchCity) {
@@ -3879,13 +3984,30 @@
         // Resolve employer names before looking for a city. A query for the
         // New York Post should never match a job that says "post a video".
         const pay = paySearch(value);
-        const literal = searchText(String(pay?.query ?? value ?? '').replace(/\bparamount\s*\+/gi, 'Paramount Plus '));
+        const literal = searchText(String(pay?.query ?? value ?? '')
+            .replace(/\b(nbc(?: news)?|vox(?: media)?|cbs(?: news)?|npr|fox(?: news)?|atlantic|netflix|politico|esquire)['’]s\b/gi, '$1')
+            .replace(/\bparamount\s*\+/gi, 'Paramount Plus '));
         const reference = queryReference(literal);
         // The dates printed on the cards use UTC. "Jobs today" refers to
         // additions, while "posted today" requires a date from the employer.
         const recent = searchDates(literal);
         let text = (recent ? literal.replace(recent.phrase, ' ') : literal).trim().replace(/\bcbs morning show\b/g, 'cbs mornings');
-        const program = text.match(/\b(?:today(?: show)?|pivot|cbs mornings|fox (?:and )?friends)\b/)?.[0]
+        // A station's list of shows is weaker evidence than the job's actual assignment.
+        text = text.replace(/\bcbs (?:news )?streaming(?: network)?\b/g, 'cbs news streaming')
+            .replace(/\bcbs news 60 minutes\b/g, 'cbs 60 minutes')
+            .replace(/\bfox business network\b/g, 'fox business')
+            .replace(/\bindynow\b/g, 'indy now')
+            .replace(/\b(?:on|at|for) (?=(?:npr )?all things considered\b)/g, '')
+            .replace(/\bon (?=(?:nbc(?: news)?|vox(?: media)?|npr|cbs|fox) (?:today|dateline|pivot|america actually|create or destroy|all things considered|cbs mornings|fox friends)\b)/g, '');
+        text = text.replace(/\bnba t2\b/g, 'nbat2')
+            .replace(/\b(pre|post)game\b/g, '$1 game')
+            .replace(/\batlantic rethink\b/g, 'atlantic re think')
+            .replace(/\bny ?mag\b/g, 'new york magazine')
+            .replace(/\bkc royals\b/g, 'kansas city royals')
+            .replace(/\b(?:on|for) (?=royals\b)/g, '')
+            .replace(/\bon (?=(?:telemundo|nbat2|wisdomous)\b)/g, '');
+        const assignment = text.match(/\b(?:60 minutes|cbs news streaming|cbs (?:evening news|saturday morning|sunday morning)|fox (?:business|nation|news digital)|indy now|kansas city royals|esquire|weekly talk show)\b/)?.[0];
+        const program = assignment || text.match(/\b(?:today(?: show)?|pivot|cbs mornings|fox (?:and )?friends)\b/)?.[0]
             .replace('today show', 'today').replace('fox and friends', 'fox friends');
         text = text.replace(/^(?:ep|e p)\b/, 'executive producer')
             .replace(/\b(?:ep|e p)\b(?= |$)/, token => /\bpodcast\b/.test(literal) ? 'executive producer' : token)
@@ -3905,7 +4027,9 @@
             text = text.replace(/\b(?:wfh|work from home|work remotely)\b/g, 'remote');
         }
         if (text.includes('podcast')) text = text.replace(/\bpolitical podcast\b/g, 'politics podcast');
-        if (program) {
+        if (assignment) {
+            text = text.replace(assignment, ' ').replace(/\b(?:on|at|for|the|show)\b/g, ' ');
+        } else if (program) {
             text = text.replace(/\b(?:on|at|for) (?:the )?(?=today(?: show)?\b|pivot\b|cbs mornings\b|fox (?:and )?friends\b)/g, '')
                 .replace(/\b(today|cbs mornings) show\b/g, '$1');
         }
@@ -3924,13 +4048,14 @@
              /^(?:remote|hybrid|onsite|parttime|fulltime|freelance|contract|hourly|temporary|weekend|night|evening|overnight)$/.test(request))) {
             text = request;
         }
-        const publisher = text.match(/\b(?:the )?(?:(?:new york|ny) (?:post|times)|washington post|wall street journal|cbs(?: news| sports)?|fox(?: news(?: media| channel)?| corporation)?|nbc news|nbc sports|nbcuniversal|nbc|espn|cnn|wabc|abc(?! news)|nyt|nytimes|wapo|wsj|wbd|nbcu|disney|hearst(?: magazines)?|npr|vox(?: media)?|netflix|atlantic|politico|dow jones|semafor|business insider|twitch|paramount(?: streaming| plus| sports)?|mlb(?: network)?)\b(?! production\b)/);
+        const publisher = text.match(/\b(?:the )?(?:(?:new york|ny) (?:post|times)|washington post|wall street journal|cbs(?: news| sports)?|fox(?: news(?: media| channel)?| corporation)?|nbc news|nbc sports|nbcuniversal|nbc|espn|cnn|wabc|abc ?7(?:ny)?|abc(?! news)|telemundo|nbat2|wisdomous(?: company)?|new york magazine|nyt|nytimes|wapo|wsj|wbd|nbcu|disney|hearst(?: magazines)?|npr|vox(?: media)?|netflix|atlantic|politico|dow jones|semafor|business insider|twitch|paramount(?: streaming| plus| sports)?|mlb(?: network)?)\b(?! production\b)/);
         let company = '';
         if (publisher) {
             const name = publisher[0].replace(/^the /, '').replace(/^ny /, 'new york ');
             company = ({ nyt: 'new york times', nytimes: 'new york times', wapo: 'washington post',
                 wsj: 'wall street journal', wbd: 'warner bros discovery', nbc: 'nbcuniversal', nbcu: 'nbcuniversal',
-                abc: 'wabc', mlb: 'mlb network', 'fox news media': 'fox news', 'fox news channel': 'fox news' })[name] || name;
+                abc: 'wabc', 'abc 7': 'abc7', abc7ny: 'abc7', 'abc 7ny': 'abc7',
+                'wisdomous company': 'wisdomous', mlb: 'mlb network', 'fox news media': 'fox news', 'fox news channel': 'fox news' })[name] || name;
             text = text.replace(publisher[0], ' ');
             if (/^(?:jobs|jobs at|jobs in)$/.test(text.trim())) text = '';
         }
@@ -3970,7 +4095,7 @@
         const multipleRoles = words.filter(word => roleNames.includes(word)).length > 1;
         const rest = words.filter(term => !conditions.includes(term) && !(multipleRoles && term === 'and')
             && !(hasQualifier && ['in', 'at', 'for', 'and'].includes(term)) && !(city && term === 'near'));
-        return { literal, reference, company, program, recent, pay, city: city?.[0], region, conditions,
+        return { literal, reference, company, program, assignment, recent, pay, city: city?.[0], region, conditions,
             exactOffice: Boolean(market?.city && market.region), query: rest.join(' '), terms: [...new Set(rest)] };
     }
 
@@ -4039,7 +4164,21 @@
                 /(?:^|\n)\s*CBS Sports (?:is |seeking |Digital |Network )/i.test(listingDescription(opp));
         }
         if (name === 'nbc news' && company === 'nbcuniversal' && /\b(?:dateline|today)\b/i.test(title)) return true;
-        if (name === 'cnn' || name === 'espn' || name === 'wabc') {
+        if (name === 'new york magazine') {
+            return containsTerm(title, name) ||
+                /\bNew York Magazine is (?:hiring|seeking|looking for)\b/i.test(listingDescription(opp));
+        }
+        if (name === 'abc7') {
+            return containsTerm(title, 'abc7') ||
+                (containsTerm(title, 'wabc') && /\babc7ny\.com\b/i.test(listingDescription(opp)));
+        }
+        if (name === 'nbat2') {
+            return containsTerm(title, name) || /\bAbout NBAT2\b/i.test(listingDescription(opp));
+        }
+        if (name === 'wisdomous') {
+            return /\bWisdomous Company (?:is|are) (?:hiring|seeking|looking for)\b/i.test(listingDescription(opp));
+        }
+        if (name === 'cnn' || name === 'espn' || name === 'wabc' || name === 'telemundo') {
             return containsTerm(title, name) || containsTerm(department, name);
         }
         if (name === 'fox news' && company === 'fox corporation') {
@@ -4136,6 +4275,28 @@
         return evidence;
     }
 
+    function programAssignment(opp, program) {
+        // The role may name the program only in its hiring sentence or duties.
+        const weekly = program === 'weekly talk show';
+        const phrase = weekly ? 'talk show' : program;
+        if (!containsTerm(searchBody(opp), phrase)) return false;
+        const line = postingNotes(opp).lines.find(item => {
+            if (employerIntro.test(item) || categoryIntro.test(item)) return false;
+            const text = searchText(item);
+            if (!containsTerm(text, phrase)) return false;
+            if (weekly) {
+                return /\b(?:lead|produce|producing|production of|develop|developing|book|edit|host)\b.{0,70}\bweekly (?:one on one )?talk show\b/.test(text);
+            }
+            const at = text.indexOf(program);
+            return /^ (?:network )?is (?:hiring|seeking|looking for)\b/.test(text.slice(at + program.length)) ||
+                /\bproduction of (?:the )?$/.test(text.slice(0, at)) ||
+                /\b(?:produce|write|edit|create|develop)\b.{0,90}\bfor (?:the )?$/.test(text.slice(0, at));
+        });
+        if (!line) return false;
+        searchExcerpts.set(opp, shortExcerpt(line, phrase));
+        return true;
+    }
+
     function searchRank(opp, intent) {
         const { query, terms } = intent;
         if (intent.pay && !matchesPay(opp, intent.pay)) return 0;
@@ -4164,14 +4325,15 @@
         if (!intent.exactOffice && intent.region && intent.region !== (opp.state || '').toLowerCase() &&
             !locationChoices(opp.location_raw || '').some(place => place.toLowerCase().endsWith(', ' + intent.region))) return 0;
         if (intent.company && !employerMatches(opp, intent.company, company, title)) return 0;
-        if (intent.program && !contains(title, intent.program)) return 0;
+        if (intent.program && !contains(title, intent.program) &&
+            (!intent.assignment || !programAssignment(opp, intent.program))) return 0;
         if (intent.city && intent.conditions.includes('remote') && remoteCities && !remoteCities.has(intent.city)) return 0;
         // A word such as "hybrid" can be part of the actual job title.
         // A search for the entire title should still find that posting.
         if (query && (intent.literal === title || intent.literal === company + ' ' + title)) return 6;
         if (intent.conditions.some(term => shiftExclusions.includes(term) ?
             !fitsShiftExclusion(opp, term.slice(2), conditions) : !conditions.includes(term))) return 0;
-        if (!query) return 1;
+        if (!query) return intent.program && contains(title, intent.program) ? 6 : 1;
         // A remote role that involves interviews doesn't establish the skill.
         if (/\bremote interviews?\b/.test(query)) {
             if (!/\bremote interviews?\b/.test(title)) {
