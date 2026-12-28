@@ -12,10 +12,21 @@ async page => {
     await page.context().addCookies([{ name: 'private', value: 'test', url: api, secure: true }]);
     page.on('pageerror', error => errors.push(error.message));
     let mode = 'normal', active = 0, maximum = 0;
+    const date = (id, mode) => {
+        const values = { '56303': '2026-12-23', '54870': '2026-12-10' };
+        if (mode === 'invalid-date') return '2026-02-31';
+        if (mode === 'future-date') return '2099-01-01';
+        if (mode === 'partial-date') return '2026-12';
+        if (mode === 'time') return '2026-12-28T00:00:00Z';
+        if (mode === 'old') return '';
+        return values[id];
+    };
+    await page.addInitScript(() => { Date.now = () => Date.parse('2026-12-28T12:00:00Z'); });
     const preview = (id, url) => `<!doctype html><meta property="og:site_name" content="Producer-Producer">
         <meta property="og:url" content="${url}">
         <meta property="og:title" content="Producer ${id} at Studio &amp; Co">
         <meta property="og:description" content="New York, NY">
+        ${date(id, mode) ? '<meta name="producer-producer:posted-date" content="' + date(id, mode) + '">' : ''}
         <script>window.remoteContent = true;</script><img src="https://example.invalid/image.png">`;
     await page.route('**/*', async route => {
         const req = route.request(), url = new URL(req.url());
@@ -63,6 +74,10 @@ async page => {
         check(requests.join() === '56303,54870,56340', 'Unexpected reads ' + requests);
         check((await links()).join() === '/?job=56303,/?job=54870,/?job=56340', 'Selection order lost');
         check((await rows.first().innerText()).includes('Studio & Co'), 'Preview title was not decoded');
+        const details = await rows.allInnerTexts();
+        check(details[0].includes('New York, NY · Posted Dec 23, 2026') &&
+            details[1].includes('New York, NY · Posted Dec 10, 2026'), 'Missing publication date or day shifted');
+        check(!details[2].includes('Posted'), 'Invented publication date for an undated job');
         check(!await page.evaluate(() => window.remoteContent), 'Content ran inside the shortlist');
         check(await page.getByRole('link', { name: 'Browse all jobs' }).getAttribute('href') === '/', 'No way back to board');
         check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Overflow ' + width);
@@ -76,6 +91,13 @@ async page => {
         await page.goto(path + '?round=' + encodeURIComponent(hash) + hash);
         await page.getByText('This shortlist link is incomplete or invalid.').waitFor();
         check(!requests.length && !await rows.count(), 'Malformed link loaded jobs ' + hash);
+    }
+    for (const variant of ['invalid-date', 'future-date', 'partial-date', 'time', 'old']) {
+        mode = variant;
+        await page.goto(path + '?case=' + variant + '#jobs=56303,54870,56340');
+        await ready();
+        check((await links()).length === 3 && !(await rows.allInnerTexts()).some(text => text.includes('Posted')),
+            'A missing or invalid date changed the shortlist ' + variant);
     }
     for (const variant of ['gone', 'failed', 'wrong-id', 'wrong-domain', 'other-error']) {
         mode = variant;
@@ -106,5 +128,5 @@ async page => {
     check((await links()).length === 5, 'Back did not restore all five');
     check(active === 0, "Preview reads did not settle");
     check(!errors.length && !unexpected.length, JSON.stringify({ errors, unexpected }));
-    return 'One-link shortlist, privacy, two official domains, partial failure, retry, Back and four widths';
+    return 'One-link shortlist, privacy, two official domains, validated UTC posting dates, partial failure, retry, Back and four widths';
 }

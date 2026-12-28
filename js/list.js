@@ -4692,6 +4692,15 @@
             url.searchParams.set('category', 'producer');
             url.searchParams.set('locations', 'remote');
         }
+        // Older shared jobs can fall outside the recent results. A verified
+        // repost may have a new publication date and an older first-seen date.
+        const cutoff = Date.now() - 21 * 86400000;
+        const job = state.sharedJob;
+        const posted = listingTimestamp(job.posted_date);
+        const edited = job.source === 'greenhouse' && listingTimestamp(job.source_updated_at) > posted;
+        if (listingTimestamp(job.first_seen) < cutoff && (!Number.isFinite(posted) || posted < cutoff || edited)) {
+            url.searchParams.set('older', '1');
+        }
         const preview = searchPreviews.get(url.search);
         search.href = location.origin === 'https://producer-producer.com' && preview
             ? '/jobs/' + preview + '/' : url.href;
