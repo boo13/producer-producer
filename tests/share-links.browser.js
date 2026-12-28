@@ -1,6 +1,7 @@
 // Run with playwright-cli run-code --filename tests/share-links.browser.js
 async page => {
     const origin = 'http://localhost:8080';
+    const published = 'https://producer-producer.com';
     const check = (ok, message) => { if (!ok) throw new Error(message); };
     const job = {
         id: 15, title: 'Video Producer', company_name: 'Warner Bros Discovery', department: 'CNN',
@@ -21,6 +22,11 @@ async page => {
     await page.route('**/*', async route => {
         const url = new URL(route.request().url());
         if (url.origin === origin) return route.continue();
+        // Exercise the published origin against this same local checkout.
+        if (url.origin === published) {
+            const response = await route.fetch({ url: origin + url.pathname + url.search, maxRedirects: 0 });
+            return route.fulfill({ response });
+        }
         const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
         const path = url.pathname.replace(/^\/v1/, '');
         if (path === '/health') return json({ status: 'ok' });
@@ -282,5 +288,19 @@ async page => {
     await page.goto(address.href);
     await search.waitFor();
     check(await page.locator('#m-feed .pp-card-wrap').count() === 2, 'Recipient inherited the sender’s passed jobs');
+    // An explicit share must use the public job preview even when the sender
+    // has a different API configured. Ordinary local links still use ?job=.
+    await page.goto(published + '/?job=15&api=local&source=private#private');
+    const publicAction = page.locator('#m-feed .pp-job-link');
+    await publicAction.waitFor();
+    const publishedURL = 'https://api2.producer-producer.com/jobs/15';
+    check(await publicAction.getAttribute('href') === publishedURL, 'Wrong published job preview URL');
+    await publicAction.click();
+    const publicShare = await page.evaluate(() => window.shared[0]);
+    check(publicShare.url === publishedURL && publicShare.title === 'Video Producer at CNN · Producer-Producer',
+        'The public link lost its role or carried the sender’s state');
+    await page.evaluate(() => { window.shareMode = 'blocked'; });
+    await publicAction.click();
+    check(await page.evaluate(() => window.copied[0]) === publishedURL, 'Clipboard lost the public preview');
     check(errors.length === 0, errors.join(' / '));
 }
