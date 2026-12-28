@@ -1361,6 +1361,12 @@ input {
     overflow-wrap: anywhere;
 }
 
+.pp-role-reference {
+    font-family: var(--font-mono);
+    font-size: 0.76rem;
+    color: #695f4e;
+}
+
 .pp-co-tag {
     min-width: 0;
     color: #695f4e;

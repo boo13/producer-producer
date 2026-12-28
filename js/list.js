@@ -687,7 +687,7 @@
 
         // DOMParser documents are inert — unlike a detached div's innerHTML,
         // <img onerror> in ATS-supplied HTML can never execute here.
-        let text = String(rawDescription);
+        let text = String(rawDescription).replace(/\bwork l ong days\b/gi, 'work long days');
         // Greenhouse can return an escaped HTML fragment inside the description.
         // Decode at most twice, and only ever insert the resulting text into the page.
         for (let pass = 0; pass < 2; pass++) {
@@ -905,7 +905,7 @@
 
     function cardLocation(opp, showOffice = false) {
         const record = baseCardLocation(opp, showOffice);
-        if (!record.place) return record;
+        if (!record.place && !record.fullPlace) return record;
         if (opp.is_remote && opp.country === 'US' && record.place === 'Remote (US)') {
             const notes = postingNotes(opp).workplace;
             if (notes.some(line => /^While the position is Remote Eligible, you must live in a state where [^!?]{1,70} has a registered entity\.?$/i.test(line))) {
@@ -915,13 +915,16 @@
                 return { ...record, place: 'Remote · Approved US locations' };
             }
         }
-        if (!opp.is_remote && !/\bremote\b/i.test(opp.location_raw || '') && /Los Angeles, CA/.test(record.place) && locationChoices(opp.location_raw || '').length > 1) {
+        if (!opp.is_remote && !/\bremote\b/i.test(opp.location_raw || '') && /Los Angeles, CA/.test(record.fullPlace || record.place) && locationChoices(opp.location_raw || '').length > 1) {
             const policy = postingNotes(opp).workplace.map(line =>
                 line.match(/^We are open to an? [a-z -]{2,45} working out of our (?:LA|Los Angeles) office for the ([a-z &-]{2,45}) role only\.?$/i)
             ).find(Boolean);
             if (!policy) return record;
             const qualify = text => text.replace('Los Angeles, CA', 'Los Angeles, CA (' + policy[1] + ' only)');
-            return { ...record, place: qualify(record.place), ...(record.fullPlace && { fullPlace: qualify(record.fullPlace) }) };
+            // Suppress a familiar office only when that won't hide its restriction.
+            const place = record.place?.includes('Los Angeles, CA') ? qualify(record.place)
+                : ['LA (' + policy[1] + ' only)', record.place].filter(Boolean).join(' · ');
+            return { ...record, familiar: false, place, ...(record.fullPlace && { fullPlace: qualify(record.fullPlace) }) };
         }
         return record;
     }
@@ -1716,6 +1719,20 @@
         return roleExcerpts(opp);
     }
 
+    function flattenedProducerDuties(opp) {
+        // Some station postings combine every bullet on a single line.
+        // Keep only complete duties before the explicit requirements heading.
+        if (opp.source !== 'workday' || !/\bproducer\b/i.test(opp.title || '')) return [];
+        const text = listingDescription(opp).replace(/\s+/g, ' ');
+        const end = text.search(/\bRequirements(?: & Skills)?:/i);
+        if (end < 0) return [];
+        const boundary = /\s*·\s*|\s+(?=(?:Produces|Writes|Approves|Balances|Edits|Interacts|Uses|Collaborates|Shoots|Finds|Reviews|Gathers|Pitches|Ensures|Builds|Performs|Fluent)\b)/;
+        const parts = text.slice(0, end).split(boundary);
+        const verb = /^(?:Produces|Writes|Approves|Edits|Collaborates|Shoots|Pitches|Assists|Contributes|Execute|Photograph)\b/;
+        return parts.map(s => s.trim()).filter(line => verb.test(line) && line.length <= 110
+            && !/[.!?]\s+\w|\b(?:no|not|preferred|optional|benefits|salary)\b/i.test(line)).slice(0, 3);
+    }
+
     function experienceRequirement(line) {
         // Keep the employer's wording, including any alternatives or specialties.
         const text = line.replace(/^(?:(?:the skills and experience you bring|qualifications(?: & experience)?|you have|(?:[\w&/]+ ){1,4}experience:)\s*[:…-]?\s+)+/i, '');
@@ -1775,7 +1792,11 @@
     }
 
     function cardHighlights(opp) {
-        const bullets = getBullets(opp);
+        let bullets = getBullets(opp);
+        if (bullets.length < 2) {
+            const tasks = flattenedProducerDuties(opp);
+            if (tasks.length >= 2) bullets = [...new Set([...tasks, ...bullets])].slice(0, 3);
+        }
         const requirement = keyQualification(opp);
         if (!requirement || bullets.some(line => line.includes(requirement) || requirement.includes(line))) return bullets;
         // Keep two concrete duties when a qualification also matters.
@@ -2283,6 +2304,46 @@
             ? title + ' at ' + employer : title;
     }
 
+    const referenceCache = new WeakMap();
+
+    function publicWorkdayReference(opp) {
+        if (opp.source !== 'workday') return '';
+        if (!referenceCache.has(opp)) referenceCache.set(opp, referenceInEmployerUrl(opp));
+        return referenceCache.get(opp);
+    }
+
+    function referenceInEmployerUrl(opp) {
+        const id = opp.external_id || '';
+        if (!/^(?:REQ-\d+|R\d{3,})$/i.test(id)) return '';
+        const url = safeExternalUrl(opp.url);
+        if (!url) return '';
+        const { hostname, pathname } = new URL(url);
+        if (hostname.endsWith('.myworkdayjobs.com') &&
+            (pathname.endsWith('_' + id) || pathname.replace(/-\d+$/, '').endsWith('_' + id))) return id;
+        if (hostname === 'careers.wbd.com' && pathname.includes('/job/' + id + '/')) return id;
+        if (hostname === 'www.foxcareers.com' && pathname.includes('/JobDetail/' + id + '/')) return id;
+        return '';
+    }
+
+    // Compare each visible job once. An employer may post two openings with
+    // the same title, pay and cities, including the same cities in a different order.
+    function distinguishReferences(listings) {
+        const groups = new Map();
+        const show = new Set();
+        for (const opp of listings) {
+            if (!publicWorkdayReference(opp)) continue;
+            const offices = splitPlaces(opp.location_raw || '').map(cityKey).sort();
+            const key = JSON.stringify([opp.company_name, opp.title, offices, cardPay(opp)]);
+            if (groups.has(key)) {
+                show.add(groups.get(key));
+                show.add(opp.id);
+            } else groups.set(key, opp.id);
+        }
+        return show;
+    }
+
+    let visibleReferences = new Set();
+
     function shareContext(opp) {
         // Only public listing details belong in a message. Show all offices,
         // even if the visitor's preferences hide them on their own feed.
@@ -2293,10 +2354,8 @@
         if (office && suffix.includes(',') && cityKey(suffix) === cityKey(office)) office = '';
         const pay = cardPay(opp);
         const rate = /^(?:pay|salary) not listed\.?$/i.test(pay) ? '' : pay;
-        // Some newsroom ads have the same title, office and no published rate.
-        // The reference is public only when it is in the employer's job URL.
-        const reference = !rate && opp.source === 'workday' && /^REQ-\d+$/i.test(opp.external_id) &&
-            (opp.url || '').endsWith('_' + opp.external_id) ? opp.external_id : '';
+        // A public requisition distinguishes applications even when title and pay match.
+        const reference = publicWorkdayReference(opp);
         return [title, office, rate, reference, closingLabel(opp)].filter(Boolean).join(' · ');
     }
 
@@ -2553,6 +2612,10 @@
             deadline.dataset.shortDate = closingLabel(opp, true);
             deadline.textContent = deadline.dataset.shortDate;
             coRow.appendChild(deadline);
+        }
+        const reference = publicWorkdayReference(opp);
+        if (reference && (state.sharedId || visibleReferences.has(opp.id))) {
+            appendDataCell(coRow, 'pp-role-reference', reference);
         }
         const status = document.createElement('span');
         status.className = 'pp-card-status';
@@ -2996,10 +3059,15 @@
         return null;
     }
 
+    function queryReference(literal) {
+        return /^(?:req ?\d+|r ?\d{3,})$/.test(literal) ? literal.replace(' ', '') : '';
+    }
+
     function searchIntent(value, listings = []) {
         // Resolve employer names before looking for a city. A query for the
         // New York Post should never match a job that says "post a video".
-        const literal = searchText(value);
+        const literal = searchText(String(value || '').replace(/\bparamount\s*\+/gi, 'Paramount Plus '));
+        const reference = queryReference(literal);
         // The dates printed on the cards use UTC. "Jobs today" refers to
         // additions, while "posted today" requires a date from the employer.
         const recent = literal.match(/\b(posted|added|jobs?) today\b/);
@@ -3023,7 +3091,7 @@
                 .replace(/\b(video|audio) editing (?=jobs?\b)/g, '$1 editor ')
                 .replace(/\bjobs?\b/g, ' ').replace(/\bfor (?:a|an|the) /g, 'for ');
         }
-        const publisher = text.match(/\b(?:the )?(?:(?:new york|ny) (?:post|times)|washington post|wall street journal|cbs(?: news)?|fox(?: news(?: media| channel)?| corporation)?|nbc news|nbc sports|nbcuniversal|nbc|espn|cnn|wabc|abc(?! news)|nyt|nytimes|wapo|wsj|wbd|nbcu|disney|hearst(?: magazines)?|npr|vox(?: media)?|netflix|atlantic|politico|dow jones|semafor|business insider|mlb(?: network)?)\b(?! production\b)/);
+        const publisher = text.match(/\b(?:the )?(?:(?:new york|ny) (?:post|times)|washington post|wall street journal|cbs(?: news| sports)?|fox(?: news(?: media| channel)?| corporation)?|nbc news|nbc sports|nbcuniversal|nbc|espn|cnn|wabc|abc(?! news)|nyt|nytimes|wapo|wsj|wbd|nbcu|disney|hearst(?: magazines)?|npr|vox(?: media)?|netflix|atlantic|politico|dow jones|semafor|business insider|twitch|paramount(?: streaming| plus| sports)?|mlb(?: network)?)\b(?! production\b)/);
         let company = '';
         if (publisher) {
             const name = publisher[0].replace(/^the /, '').replace(/^ny /, 'new york ');
@@ -3057,7 +3125,7 @@
         const multipleRoles = words.filter(word => roleNames.includes(word)).length > 1;
         const rest = words.filter(term => !conditions.includes(term) && !(multipleRoles && term === 'and')
             && !(hasQualifier && ['in', 'at', 'for', 'and'].includes(term)) && !(city && term === 'near'));
-        return { literal, company, program, today, dateField, city: city?.[0], region, conditions, query: rest.join(' '), terms: [...new Set(rest)] };
+        return { literal, reference, company, program, today, dateField, city: city?.[0], region, conditions, query: rest.join(' '), terms: [...new Set(rest)] };
     }
 
     const rolePattern = target => new RegExp('(?:\\b(?:seeking|hiring|looking for|serve as|role for|you(?:ll| will) (?:work|act) as)\\b|^(?:work|act) as\\b|^as (?:a|an|the)\\b)' +
@@ -3082,7 +3150,23 @@
 
     function employerMatches(opp, name, company, title) {
         if (containsTerm(company, name) || containsTerm(searchText(listingEmployer(opp)), name)) return true;
+        if (name === 'paramount' || name.startsWith('paramount ')) {
+            // CBS and The Free Press recruit on Paramount's careers site. A
+            // benefits paragraph mentioning Paramount+ is insufficient on its own.
+            const onBoard = opp.source === 'successfactors' && opp.source_company === 'paramount';
+            if (!onBoard && company !== 'paramount') return false;
+            if (name === 'paramount') return true;
+            if (name === 'paramount sports') return /\b(?:cbs|paramount) sports\b/.test(title);
+            const description = listingDescription(opp);
+            if (/\bParamount Streaming\b/i.test(description)) return true;
+            if (name === 'paramount streaming') return false;
+            return /\b(?:distribut(?:e|ion)|publish|deliver|produce|create|edit)\b[^.!?\n]{0,90}\bParamount\s*\+/i.test(description);
+        }
         const department = searchText(opp.department);
+        if (name === 'cbs sports' && company === 'cbs') {
+            return containsTerm(title, name) || containsTerm(department, name) ||
+                /(?:^|\n)\s*CBS Sports (?:is |seeking |Digital |Network )/i.test(listingDescription(opp));
+        }
         if (name === 'nbc news' && company === 'nbcuniversal' && /\b(?:dateline|today)\b/i.test(title)) return true;
         if (name === 'cnn' || name === 'espn' || name === 'wabc') {
             return containsTerm(title, name) || containsTerm(department, name);
@@ -3102,6 +3186,9 @@
 
     function searchRank(opp, intent) {
         const { query, terms } = intent;
+        if (intent.reference) {
+            return publicWorkdayReference(opp).toLowerCase().replace('-', '') === intent.reference ? 6 : 0;
+        }
         const contains = containsTerm;
         if (intent.dateField) {
             const stamp = listingTimestamp(opp[intent.dateField]);
@@ -3440,6 +3527,8 @@
         updateListingError();
         var filtered = getFilteredListings();
         const showOffices = distinguishOffices(filtered);
+        visibleReferences = queryReference(searchText(state.search))
+            ? new Set(filtered.map(opp => opp.id)) : distinguishReferences(filtered);
         updateResultsCaption(filtered.length);
         if (!state.isMobile) {
             updateSearchLink(filtered.length);
