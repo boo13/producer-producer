@@ -1074,6 +1074,9 @@
         const maximum = /\b(?:or less|up to|maximum)\b/i.test(term);
         const prefix = maximum ? 'Up to ' : approximate.test(term) ? 'About ' : '';
         const duration = prefix + length[1] + (length[1] === '1' ? ' month' : ' months');
+        if (maximum && /\bestimated duration\b/i.test(term) && /\bunless otherwise amended or terminated\b/i.test(term)) {
+            return { term, duration: duration + ' (estimated)' };
+        }
         return { term, duration };
     }
 
@@ -1402,6 +1405,26 @@
         return notes;
     }
 
+    function roleRepresentation(lines) {
+        // Require a statement about this opening, not benefits boilerplate,
+        // references to union crews or a list of protected characteristics.
+        const labels = new Set();
+        for (const line of lines) {
+            if (!/\b(?:union|guild|newsguild|represented)\b/i.test(line)) continue;
+            const status = line.match(/^(?:Business Area: [^.!?]{1,90} Job Category: [^.!?]{1,90} )?Union Status:\s*(Union|Non-Union) role(?:\.?$|(?=\s+Base Pay Range:))/i);
+            if (status) labels.add(/^non/i.test(status[1]) ? 'Non-union role' : 'Union role');
+            if (/^(?:Salary minimum: \$[\d,]+\s+salary maximum: \$[\d,]+\s+)?This is a Guild position\.?$/i.test(line)) labels.add('Guild position');
+            const rep = line.match(/^This (?:position|role) is represented by the (NewsGuild of (?:NY|New York)|WGA East)\.?$/i);
+            if (rep) labels.add('Represented by ' + rep[1].replace(/ of NY$/i, ' of New York'));
+            const agreement = line.match(/^This is a union-represented role covered under the terms of a collective bargaining agreement with (\(select one\): )?(SAG-AFTRA|NABET-CWA DMU)\.?$/i);
+            if (agreement) labels.add(agreement[1] ? 'Union-represented' : 'Represented by ' + agreement[2]);
+            if (/^This role is a part of the Vox Media Union, represented by the Writers Guild of America, East\.?$/i.test(line)) {
+                labels.add('Represented by Writers Guild of America, East');
+            }
+        }
+        return labels.size === 1 ? [...labels][0] : '';
+    }
+
     function postingNotes(opp) {
         if (postingNotesCache.has(opp)) return postingNotesCache.get(opp);
         const allLines = postingLines(opp);
@@ -1552,7 +1575,7 @@
         if (lines.includes('Valid driver’s license, proof of insurance and a clean driving record required.')) {
             apply.push('Valid driver’s license, proof of insurance and a clean driving record required.');
         }
-        const notes = { workplace, apply, lines, schedule, duration, hours, term, shift, onsite, mode, partTime, remoteDay, weekly,
+        const notes = { representation: roleRepresentation(lines), workplace, apply, lines, schedule, duration, hours, term, shift, onsite, mode, partTime, remoteDay, weekly,
             alternative, remoteTravel, travelLimit, offices, possibleRemote, early, occasional, project, contract, time, nights, noBenefits };
         postingNotesCache.set(opp, notes);
         return notes;
@@ -1660,7 +1683,14 @@
             return 'International travel to support reporting teams.';
         }
         if (weeklyHours.test(line)) {
-            return (postingNotes(opp).contract ? 'Contract engagement. ' : '') + weeklyHoursLabel(line) + '.';
+            const { contract, lines } = postingNotes(opp);
+            const agency = contract && lines.some(item => contractEngagement.test(item) && /\bbenefited contract engagement\b/i.test(item))
+                && lines.some(item => /^The individual selected for this role will be an employee of that third-party agency and not the [A-Z]{2,8}\.?$/.test(item))
+                && lines.some(item => /^All compensation, benefits, and other terms and conditions of employment are handled by the agency\.?$/i.test(item))
+                && lines.some(item => /^The assignment to provide services to the [A-Z]{2,8} will be limited in duration but may be extended for an additional period by agreement between the [A-Z]{2,8} and the agency\.?$/.test(item));
+            const terms = agency ? 'Agency contract with benefits. Limited term, possible extension. ' :
+                contract ? 'Contract engagement. ' : '';
+            return terms + weeklyHoursLabel(line) + '.';
         }
         const nights = line.match(studioNights);
         if (nights) return 'In person at ' + nights[1] + ' ' + nights[2].toLowerCase() + (/\b(?:1|one) night\b/i.test(line) ? ' night a week.' : ' nights a week.');
@@ -3008,6 +3038,8 @@
                 && (!remoteTravel || workplace.includes(remoteTravel)) && (!travelLimit || workplace.includes(travelLimit));
             appendDataCell(dataGrid, 'pp-work-summary' + (inDetails ? ' summary-only' : ''), arrangement);
         }
+        const representation = postingNotes(opp).representation;
+        if (representation) appendDataCell(dataGrid, 'pp-data-terms detail-only', representation);
         if (Array.from(dataGrid.children).every(cell => cell.classList.contains('detail-only'))) {
             dataGrid.classList.add('detail-only');
         }
@@ -3266,6 +3298,7 @@
                 || advertised.some(line => pattern.test(line))
                 || (type === 'temporary' && notes.project) || (type === 'contract' && notes.contract)) conditions.push(type);
         }
+        if (notes.noBenefits && !conditions.includes('fixedterm')) conditions.push('fixedterm');
         if (!conditions.includes('temporary') && conditions.some(type => type.endsWith('term'))) conditions.push('temporary');
         const hybrid = /\bhybrid(?:[- ]permitted| (?:position|schedule|work model|work arrangement|workplace)| \d\s*(?:x|days?))\b|#li-hybrid\b/i;
         if (!excludedHybrid.test(text) && (/\bhybrid\b/.test(location) || hybrid.test(text) || hybridSchedule.test(text)
@@ -3328,6 +3361,10 @@
         const conditions = jobConditions(opp, title, location);
         if (pay) conditions.push(pay);
         const metadata = [title, company, employerAlias, location, searchText(opp.department), ...conditions].join(' ');
+        // Keep representation out of the free-text metadata. The words
+        // “union crew” can describe the work rather than the appointment.
+        const representation = postingNotes(opp).representation;
+        if (representation) conditions.push(representation === 'Non-union role' ? 'nonunion' : 'union');
         // A remote option restricted to one state need not apply to every
         // office listed in the same posting.
         const offices = locationChoices(opp.location_raw || '');
@@ -3602,6 +3639,16 @@
         const region = market?.region || text.match(/\b(?:nj|ct|wa|ny)\b/)?.[0];
         if (region && !market?.region) text = text.replace(region, ' ');
         const qualifiers = ['parttime', 'fulltime', 'hybrid', 'onsite', 'hourly', 'weekend', 'night', 'overnight', 'evening', ...appointmentTypes];
+        // Only a role or employment search calls for explicit representation.
+        // Leave searches such as “union relations” as ordinary text searches.
+        const employment = text.replace(/\bnon union\b/g, 'nonunion').trim();
+        if (/\b(?:union|nonunion)\b/.test(employment) && !(/\bunion\b/.test(employment) && /\bnonunion\b/.test(employment)) &&
+            employment.split(/\s+/).every(word =>
+            roleNames.includes(word) || qualifiers.includes(word) ||
+            /^(?:union|nonunion|jobs?|roles?|positions?|senior|executive|associate|assistant|line|supervising|creative|news|sports|broadcast|radio|video|audio|social|digital|podcast|remote|in|at|for|and|near)$/.test(word))) {
+            text = employment.replace(/\b(?:jobs?|roles?|positions?)\b/g, ' ');
+            qualifiers.push('union', 'nonunion');
+        }
         const words = text.replace(/\btemp\b/g, 'temporary').trim().split(/\s+/).filter(Boolean);
         const conditions = words.filter(term => qualifiers.includes(term));
         // "Remote editor" describes the opening. "Remote interviews" is a skill.
@@ -4100,6 +4147,9 @@
         ['?q=live+events+producer&locations=extended', 'event-producers'],
         ['?q=senior+producer&locations=extended', 'senior-producers'],
         ['?q=executive+producer&locations=extended', 'executive-producers'],
+        ['?q=union+producer&locations=extended', 'union-producers'],
+        ['?q=fixed+term+producer&locations=extended', 'fixed-term-producers'],
+        ['?q=producer+%24120k&locations=extended', 'producers-120k'],
     ]);
 
     function hasPublicPreview(opp) {
