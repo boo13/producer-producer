@@ -1140,6 +1140,9 @@
             const later = /\bor later\b/i.test(line) ? ' or later' : '';
             return { shift: line, hours: days + estimate + start + '–' + end + zone + later };
         }
+        const irregular = lines.find(line =>
+            /^(?:This|The) (?:position|role) will at times include early mornings? and late nights? work\.?$/i.test(line));
+        if (irregular) return { shift: irregular, hours: 'Occasional early mornings and late nights' };
         return { shift: null, hours: '' };
     }
 
@@ -1359,6 +1362,9 @@
                 notes.push('Social media reel.');
             }
             if (/\bFlexibility to work any shift\b/i.test(text)) notes.push('Flexibility to work any shift.');
+            else if (/\bRequirements & Skills:?\s+[^.!?]{1,700}\bFlexible to work any shift(?=\s+Flexibility to (?:absorb|perform|work)\b)/i.test(text)) {
+                notes.push('Flexible to work any shift.');
+            }
             if (/\bOccasional weekends, evenings, and holiday shifts will be required\b/i.test(text)) {
                 notes.push('Occasional weekends, evenings and holiday shifts are required.');
             }
@@ -1439,7 +1445,10 @@
             /^(?:the|this) (?:role|position) will at times (?:include|involve) (?:night, early-morning, and weekend|weekend, night, and early-morning) work\.?$/i.test(line)
             || /\bincludes some night and\/or weekend work as needed\.?$/i.test(line));
         const specificHours = lines.find(line =>
-            /^Flexibility to work a schedule that includes regular weekend shifts\.?$/i.test(line)
+            /^Work a variety of shifts, including weekends and evenings\.?$/i.test(line)
+            || /^Must be willing to work overtime, nights, holidays, and weekends, often with short notice\.?$/i.test(line)
+            || /^Flexibility to work extended hours\.?$/i.test(line)
+            || /^Flexibility to work a schedule that includes regular weekend shifts\.?$/i.test(line)
             || /^Available for early mornings, nights, overnights, weekends, holidays\.?$/i.test(line)
             || /^Flexibility to work early mornings and accommodate changing production schedules\.?$/i.test(line));
         const weekends = occasional || specificHours || lines.find(line =>
@@ -1469,7 +1478,7 @@
         addWork(partTime, true);
         addWork(variable, true);
         addWork(lines.find(line =>
-            /^(?:must have the ability to work any shift, any day of the week|(?:flexibility|ability) to work any shift)\.?$/i.test(line)), true);
+            /^(?:must have the ability to work any shift, any day of the week|(?:flexibility|flexible|ability) to work any shift)\.?$/i.test(line)), true);
         const travelLimit = lines.find(line =>
             /^(?:ability|willingness) to travel up to (?:[1-9]\d?|100)%(?: of the time)?\.?$/i.test(line));
         const travel = lines.find(line =>
@@ -3027,6 +3036,19 @@
                 tag.textContent = expanded ? tag.dataset.fullDate : tag.dataset.shortDate;
             });
             toggle.setAttribute('aria-expanded', String(expanded));
+            // Keep the title in view while revealing newly opened actions near the fold.
+            if (expanded && !state.sharedId && state.statusFilter === 'all') {
+                const feed = mode === 'swipe' ? $id('m-feed') : null;
+                const bounds = feed?.getBoundingClientRect();
+                const bottom = bounds?.bottom ?? window.innerHeight;
+                const hidden = body.querySelector('.pp-actions').getBoundingClientRect().bottom - bottom;
+                if (hidden > 0) {
+                    const top = bounds?.top ?? document.querySelector('.header')?.getBoundingClientRect().bottom ?? 0;
+                    const room = toggle.getBoundingClientRect().top - top;
+                    const offset = Math.min(hidden + 8, room - 8);
+                    if (offset > 0) (feed || window).scrollBy(0, offset);
+                }
+            }
         }
         toggle.addEventListener('click', toggleDetails);
         card.appendChild(body);
