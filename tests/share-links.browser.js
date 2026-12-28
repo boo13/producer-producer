@@ -83,6 +83,7 @@ async page => {
     check((await search.boundingBox()).height >= 44, 'The mobile search share control was too small');
     await search.click();
     const selection = await page.evaluate(() => window.shared.pop());
+    check(selection.title === 'NYC area jobs · Producer-Producer', 'Share sheet lost the search location');
     check(selection.url === searchUrl && selection.text.includes('video') && selection.text.includes('70+'),
         'Shared search lost the filters');
     check(await page.evaluate(() => !window.copied.length), 'Sharing a search also copied it');
@@ -98,6 +99,7 @@ async page => {
     check(await action.getAttribute('aria-label') === 'Share job for Video Producer at CNN · New York, NY', 'Missing role-specific share label');
     await action.click();
     const data = await page.evaluate(() => window.shared[0]);
+    check(data.title === 'Video Producer at CNN · Producer-Producer', 'Share sheet lost the title and employer');
     check(data.text === 'Video Producer at CNN · New York, NY' && data.url === link, 'Share sheet lost the role or included unrelated filters');
     check(await page.evaluate(() => window.copied.length === 0), 'A successful native share also copied the link');
     await page.evaluate(() => { window.shareMode = 'cancel'; });
