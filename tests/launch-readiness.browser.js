@@ -102,12 +102,31 @@ async (page) => {
         description: document.querySelector('meta[name="description"]')?.content || '',
         ogCount: document.querySelectorAll('meta[property^="og:"]').length,
         twitterCount: document.querySelectorAll('meta[name^="twitter:"]').length,
+        canonical: document.querySelector('link[rel="canonical"]')?.href,
+        social: Object.fromEntries([...document.querySelectorAll('meta[property^="og:"], meta[name^="twitter:"]')]
+            .map(node => [node.getAttribute('property') || node.name, node.content])),
         favicon: document.querySelector('link[rel="icon"]')?.getAttribute('href') || '',
         manifest: document.querySelector('link[rel="manifest"]')?.getAttribute('href') || '',
     }));
     assert(meta.description.includes('curated board'), 'Missing meta description');
     assert(meta.ogCount >= 6, 'Missing Open Graph metadata');
     assert(meta.twitterCount >= 3, 'Missing Twitter metadata');
+    assert(meta.canonical === 'https://producer-producer.com/' && meta.social['og:url'] === meta.canonical,
+        'The shared page URL included a search or a private filter');
+    for (const key of ['title', 'description', 'image', 'image:alt']) {
+        assert(meta.social['og:' + key] && meta.social['og:' + key] === meta.social['twitter:' + key],
+            'Social preview metadata is missing or inconsistent for ' + key);
+    }
+    const preview = new URL(meta.social['og:image']);
+    assert(preview.origin === new URL(meta.canonical).origin, 'The preview image has the wrong host');
+    const size = await page.evaluate(async path => {
+        const image = new Image();
+        image.src = path;
+        await image.decode();
+        return [image.naturalWidth, image.naturalHeight];
+    }, preview.pathname + preview.search);
+    assert(size.join() === '1200,630' && size.join() === [meta.social['og:image:width'], meta.social['og:image:height']].join(),
+        'The preview image does not match the advertised size');
     assert(meta.favicon === '/favicon.ico', 'Missing favicon link');
     assert(meta.manifest === '/manifest.json', 'Missing manifest link');
 
