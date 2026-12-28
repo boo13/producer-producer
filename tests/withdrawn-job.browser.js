@@ -16,7 +16,7 @@ async page => {
         url: 'https://job-boards.greenhouse.io/nflcareers/jobs/5445002008', first_seen: new Date().toISOString() };
     const other = { ...open, id: 32910, title: 'Cinematographer', company_name: 'Studio',
         url: 'https://example.invalid/jobs/32910' };
-    let current = closed, include = true, posted = '';
+    let current = closed, include = true, posted = '', networkError = false;
     const records = () => [current, open, other];
     page.setDefaultTimeout(5500);
     page.on('pageerror', error => errors.push(error.message));
@@ -50,6 +50,7 @@ async page => {
         }
         const id = Number(path.split('/').pop());
         const job = records().find(item => item.id === id);
+        if (path === '/opportunities/55480' && networkError) return respond({}, 503);
         if (path.startsWith('/opportunities/')) return respond(job || {}, job ? 200 : 404);
         if (url.hostname === 'api2.producer-producer.com' && path.startsWith('/jobs/') && job) {
             const tag = (key, text) => '<meta property="og:' + key + '" content="' + text + '">';
@@ -91,6 +92,25 @@ async page => {
         await page.goto(host + '/?job=55480');
         await page.getByText('This job is no longer available.', { exact: true }).first().waitFor({ state: 'attached' });
         assert(await card(closed.id).count() === 0, 'Shared job link reactivated a withdrawn role');
+        const recovery = page.locator('.pp-browse-all:visible');
+        await page.getByText('← Browse all locations', { exact: true }).waitFor();
+        await recovery.click();
+        await card(open.id).waitFor();
+        assert(new URL(page.url()).searchParams.get('locations') === 'extended' &&
+            !new URL(page.url()).searchParams.has('job'), 'A withdrawn link sent readers to the local feed');
+        await page.goBack();
+        await page.getByText('← Browse all locations', { exact: true }).waitFor();
+        await page.goForward();
+        await card(open.id).waitFor();
+        await page.goto(host + '/?job=invalid');
+        await page.getByText('This job link is invalid.', { exact: true }).first().waitFor({ state: 'attached' });
+        assert((await recovery.innerText()).includes('Browse all jobs'), 'An invalid link changed the browse scope');
+        networkError = true;
+        await page.goto(host + '/?job=55480&test=error');
+        await page.locator('.listing-retry:visible').waitFor();
+        assert((await page.locator('.listing-retry:visible').evaluate(b => b.parentNode.innerText)).includes('Could not load this job.'), 'Missing error notice');
+        assert((await recovery.innerText()).includes('Browse all jobs'), 'A failed request was treated as a withdrawal');
+        networkError = false;
         await page.goto(host + '/jobs/shortlist/#jobs=55480,50860');
         await page.locator('#jobs a').first().waitFor();
         assert(await page.locator('#jobs a').count() === 1 && await page.locator('#jobs a').getAttribute('href') === '/?job=50860',

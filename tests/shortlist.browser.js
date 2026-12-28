@@ -49,6 +49,10 @@ async page => {
         try {
             const body = preview(id, (id === '56303' ? old : api) + id);
             const response = { contentType: 'text/html', headers: { 'access-control-allow-origin': site } };
+            if (variant === 'empty' || (variant === 'mixed' && id !== '54870')) {
+                return route.fulfill({ ...response, body, status: 404 });
+            }
+            if (variant === 'mixed' && id === '54870') return route.fulfill({ ...response, body, status: 503 });
             if (variant === 'gone' && id === '54870') return route.fulfill({ ...response, body, status: 404 });
             if (variant === 'failed' && id === '54870') return route.fulfill({ ...response, body, status: 503 });
             if (variant === 'wrong-id' && id === '54870') return route.fulfill({ ...response, body: preview(id, old + '1') });
@@ -126,6 +130,34 @@ async page => {
     await direct.waitFor();
     check(requests.join() === '54870' && await direct.getAttribute('href') === '/?job=54870', 'Wrong direct fallback');
     check(await retry.evaluate(el => el === document.activeElement), 'Focus lost after failed retry');
+    for (const width of [320, 1440]) {
+        await page.setViewportSize({ width, height: 740 });
+        mode = 'empty';
+        requests.length = 0;
+        await page.goto(path + '?closed=' + width + '#jobs=56303,54870,56340');
+        const closed = page.getByText('These jobs are no longer listed here.', { exact: true });
+        const browse = page.getByRole('link', { name: 'Browse all locations' });
+        await closed.waitFor();
+        check(await rows.count() === 0 && await browse.getAttribute('href') === '/?locations=extended', 'Dead end');
+        check(requests.length === 3 && new Set(requests).size === 3, 'Extra preview requests on unavailable jobs');
+        mode = 'mixed';
+        await page.goto(path + '?mix=' + width + '#jobs=56303,54870,56340');
+        await ready();
+        check((await rows.nth(0).innerText()).startsWith('Job 1') &&
+            (await rows.nth(2).innerText()).startsWith('Job 3'), 'Lost the positions in a mixed list');
+        const retryLast = rows.nth(1).getByRole('button', { name: 'Retry job 54870' });
+        await retryLast.focus();
+        mode = 'empty';
+        requests.length = 0;
+        await page.keyboard.press('Enter');
+        await closed.waitFor();
+        check(requests.join() === '54870' && await browse.evaluate(a => document.activeElement === a), 'Lost focus or retried other jobs');
+        mode = 'normal';
+        await page.evaluate(() => { location.hash = '#jobs=56340,56303'; });
+        await ready();
+        check((await links()).join() === '/?job=56340,/?job=56303' && !await browse.count(), 'Recovery outlived hash change');
+        check(await page.getByRole('link', { name: 'Browse all jobs' }).getAttribute('href') === '/', 'Wrong normal route');
+    }
     check(maximum <= 2, "Too many simultaneous preview requests");
     mode = "slow";
     await page.goto(path + '?case=late#jobs=56303,54870,56340,56633,55693');
