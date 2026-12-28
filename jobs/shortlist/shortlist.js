@@ -4,7 +4,15 @@
     const preview = 'https://api2.producer-producer.com/jobs/';
     // The primary host is still the canonical URL on older preview pages.
     const previous = 'https://api.producer-producer.com/jobs/';
+    const dates = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
     let active;
+
+    function postingLabel(value) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return '';
+        const date = new Date(value);
+        if (!Number.isFinite(date.getTime()) || date.getTime() > Date.now() || date.toISOString().slice(0, 10) !== value) return '';
+        return 'Posted ' + dates.format(date);
+    }
 
     function selection() {
         const fragment = location.hash;
@@ -19,7 +27,7 @@
         });
         if ((!response.ok && response.status !== 404) ||
             !response.headers.get('content-type')?.startsWith('text/html')) throw Error();
-        // Only the public preview's two text fields are displayed. Never insert a remote document.
+        // Only public preview text and a validated calendar date. Never insert a remote document.
         const page = document.createElement('template');
         page.innerHTML = await response.text();
         const meta = name => page.content.querySelector('meta[property="og:' + name + '"]')?.content;
@@ -28,7 +36,8 @@
         if ((canonical !== preview + id && canonical !== previous + id) ||
             meta('site_name') !== 'Producer-Producer' || !title) throw Error();
         if (response.status === 404) return null;
-        return { title, description: meta('description') };
+        const posted = page.content.querySelector('meta[name="producer-producer:posted-date"]')?.content;
+        return { title, description: [meta('description'), postingLabel(posted)].filter(Boolean).join(' · ') };
     }
 
     async function show(id, row, group) {

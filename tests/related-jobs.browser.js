@@ -17,6 +17,13 @@ async page => {
         posted_date: new Date().toISOString(), first_seen: new Date().toISOString(),
         url: 'https://example.invalid/jobs/' + (i + 1),
     }));
+    const past = new Date(Date.now() - 30 * 86400000).toISOString();
+    const archive = [
+        { ...jobs[1], id: 8, first_seen: past, posted_date: past },
+        { ...jobs[3], id: 9, first_seen: past, posted_date: past },
+        { ...jobs[3], id: 10, first_seen: past },
+        { ...jobs[1], id: 11, first_seen: past, posted_date: new Date(Date.now() - 86400000).toISOString(), source_updated_at: new Date().toISOString() },
+    ];
     const calls = [], errors = [], extra = [];
     page.setDefaultTimeout(6000);
     page.on('pageerror', error => errors.push(error.message));
@@ -38,10 +45,13 @@ async page => {
             body: JSON.stringify(data) });
         calls.push(path);
         if (path === '/health') return json({ status: 'ok' });
-        if (path === '/opportunities/feed') return json(url.searchParams.has('filter_status') || url.searchParams.has('window')
-            ? [] : jobs.filter(job => job.is_active));
+        if (path === '/opportunities/feed') {
+            if (url.searchParams.get('filter_status') === 'exception') return json([]);
+            if (url.searchParams.get('window') === 'older') return json([archive[0], archive[1], archive[3]]);
+            return json([...jobs.filter(job => job.is_active), archive[2]]);
+        }
         const id = path.match(/^\/opportunities\/(\d+)$/)?.[1];
-        if (id) return json(jobs[Number(id) - 1]);
+        if (id) return json([...jobs, ...archive][Number(id) - 1]);
         extra.push(url.href);
         return route.abort();
     });
@@ -82,6 +92,21 @@ async page => {
             await browse.waitFor();
             check(page.url() === shared && await link.isVisible(), 'Back lost the original job');
             check(await page.evaluate(() => localStorage.getItem('pp_guest_city')) === 'Private City', 'Changed preference');
+        }
+        for (const [id, path] of [
+            [8, '/?category=producer&locations=remote&older=1'],
+            [9, '/?q=executive+producer&locations=extended&older=1'],
+            [10, '/jobs/executive-producers/'],
+            [11, '/?category=producer&locations=remote&older=1'],
+        ]) {
+            await page.goto(site + '/?job=' + id + '&private=1#secret');
+            await link.waitFor();
+            check(await link.evaluate(a => a.href) === site + path, 'Wrong window for ' + id);
+            if (width !== 320 && width !== 1280) continue;
+            await link.click();
+            await page.locator(root + ' [data-opportunity-id="' + id + '"]').waitFor();
+            const copy = page.locator('.pp-search-link:visible');
+            check(await copy.getAttribute('href') === site + path, 'Wrong public search for ' + id);
         }
     }
     check(!errors.length && !extra.length, JSON.stringify({ errors, extra }));
