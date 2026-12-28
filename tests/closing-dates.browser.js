@@ -9,6 +9,9 @@ async page => {
         title: 'Senior Producer', company_name: 'Studio', city: 'New York', state: 'NY',
         source: 'greenhouse', score: 80, location_raw: 'New York, NY',
         is_active: true, filter_status: 'pass', posted_date: '2026-12-10T21:32:38Z',
+        // These cases advance through July to test deadline formatting independently
+        // of search expiry. The API explicitly marks all except job 18 as current.
+        in_current_feed: true,
         first_seen: '2026-12-11T04:01:28Z', description: 'Book guests and edit interviews.',
     };
     const stated = 'Application Deadline: Sunday, January 3rd at 11:59pm ET.';

@@ -5284,6 +5284,24 @@
         }
     }
 
+    // Older versions of the detail endpoint omit in_current_feed. A job
+    // can still have a direct employer link after its preview expires.
+    // Keep explicit server decisions and leave uncertain dates alone.
+    function directAvailability(job) {
+        if (typeof job.in_current_feed === 'boolean') return job;
+        const now = Date.now();
+        const seen = listingTimestamp(job.first_seen);
+        if (!Number.isFinite(seen) || seen >= now - 21 * 86400000) return job;
+        const posted = listingTimestamp(job.posted_date);
+        const checked = listingTimestamp(job.employer_verified_at);
+        const updated = listingTimestamp(job.source_updated_at);
+        const recentCheck = checked >= now - 48 * 3600000 && checked <= now;
+        const recentUpdate = job.source === 'greenhouse' && updated >= now - 21 * 86400000 &&
+            updated <= now && updated > posted;
+        if ((recentCheck || recentUpdate) && posted >= now - 120 * 86400000 && posted <= now) return job;
+        return { ...job, in_current_feed: false };
+    }
+
     async function findSharedJob(id) {
         if (!Number.isSafeInteger(id)) return null;
         try {
@@ -5296,7 +5314,7 @@
                 if (typeof job.title !== 'string' || !job.title.trim() || typeof job.url !== 'string' || !job.url.trim()) {
                     throw new Error('Could not read the job response.');
                 }
-                return job;
+                return directAvailability(job);
             }
         } catch (error) {
             if (error.status !== 404) throw error;

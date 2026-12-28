@@ -18,10 +18,14 @@ async page => {
         url: 'https://example.invalid/jobs/' + (i + 1),
     }));
     const past = new Date(Date.now() - 30 * 86400000).toISOString();
+    const confirmed = new Date().toISOString();
     const archive = [
-        { ...jobs[1], id: 8, first_seen: past, posted_date: past },
-        { ...jobs[3], id: 9, first_seen: past, posted_date: past },
-        { ...jobs[3], id: 10, first_seen: past },
+        // These are listed in public results, including the recently
+        // republished role in the recent window. Keep the evidence that
+        // makes them eligible even on an older version of the detail API.
+        { ...jobs[1], id: 8, first_seen: past, posted_date: past, employer_verified_at: confirmed },
+        { ...jobs[3], id: 9, first_seen: past, posted_date: past, employer_verified_at: confirmed },
+        { ...jobs[3], id: 10, first_seen: past, employer_verified_at: confirmed },
         { ...jobs[1], id: 11, first_seen: past, posted_date: new Date(Date.now() - 86400000).toISOString(), source_updated_at: new Date().toISOString() },
     ];
     const calls = [], errors = [], extra = [];
