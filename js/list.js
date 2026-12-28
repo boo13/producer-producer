@@ -632,6 +632,8 @@
         return raw || 'Salary not listed';
     }
 
+    const annualOfficeQuote = /\b(?:hiring|salary|pay|compensation|base pay) range for this (?:position|role|job) in ([a-z][a-z .'-]{1,40}), ([A-Z]{2}) is \$([\d,]+(?:\.\d+)?)\s*(?:[-–—]|to)\s*\$?([\d,]+(?:\.\d+)?)\s*(?:per year|annually|a year)\b/i;
+
     function payNotes(opp) {
         if (payNotesCache.has(opp)) return payNotesCache.get(opp);
         let scope = opp.pay_scope || '';
@@ -642,7 +644,7 @@
             commission = /\b(?:annual base(?: salary)?|base salary|base pay)\. (?:This (?:position|role) is )?eligible for commission\b/i.test(text);
             // A separate office's rate is useful context, but it is not a quote
             // for this workplace. Match both amounts before attaching a place.
-            const local = text.match(/\b(?:hiring|salary|pay|compensation|base pay) range for this (?:position|role|job) in ([a-z][a-z .'-]{1,40}), ([A-Z]{2}) is \$([\d,]+(?:\.\d+)?)\s*(?:[-–—]|to)\s*\$?([\d,]+(?:\.\d+)?)\s*(?:per year|annually|a year)\b/i);
+            const local = text.match(annualOfficeQuote);
             if (local && stateCodes.has(local[2].toLowerCase()) &&
                 [opp.salary_min, opp.salary_max].every((value, i) => Math.round(Number(local[i + 3].replace(/,/g, ''))) === Number(value))) {
                 const state = local[2].toUpperCase();
@@ -918,6 +920,10 @@
     function cardLocation(opp, showOffice = false) {
         const record = baseCardLocation(opp, showOffice);
         if (!record.place && !record.fullPlace) return record;
+        if (opp.is_remote && opp.country === 'US' && record.place === 'Phoenix, AZ · Remote (US)' &&
+            postingNotes(opp).workplace.some(line => /^Candidates should be deeply rooted in the Twin Cities or Phoenix\.?$/i.test(line))) {
+            return { ...record, place: 'Remote (US) · Twin Cities or Phoenix roots preferred' };
+        }
         if (opp.is_remote && opp.country === 'US' && record.place === 'Remote (US)') {
             const notes = postingNotes(opp).workplace;
             if (notes.some(line => /^While the position is Remote Eligible, you must live in a state where [^!?]{1,70} has a registered entity\.?$/i.test(line))) {
@@ -958,6 +964,8 @@
             if (other.length === choices.length) return { place };
             if (other.length) return { place: 'Also ' + other.join(' · '), fullPlace: place };
         }
+        // Keep a single workplace visible when a different city's salary is quoted.
+        if (opp.is_remote === false && !choices.length && / range$/i.test(payNotes(opp).scope || '')) return { place };
         const city = place.replace(/ · Hybrid$/, '');
         // A city typed without a state is useful when the feed has only
         // one office of that name. Keep both Portland offices distinct.
@@ -3049,7 +3057,18 @@
     // Only index full descriptions for searches that actually need them.
     function searchBody(opp) {
         if (!searchTextCache.has(opp)) {
-            searchTextCache.set(opp, searchText([opp.requirements, listingDescription(opp)].join(' ')));
+            let description = listingDescription(opp);
+            // A salary disclosure can mention a city with no opening there.
+            // Preserve all other mentions, including a genuine second workplace.
+            if (opp.is_remote === false && opp.country === 'US' && opp.city && opp.state &&
+                !locationChoices(opp.location_raw || '').length && / range$/i.test(payNotes(opp).scope || '')) {
+                description = description.replace(/\s+/g, ' ').replace(annualOfficeQuote, (quote, office, region, low, high) => {
+                    const sameOffice = cityKey(office + ', ' + region) === cityKey(opp.city + ', ' + opp.state);
+                    const matches = [low, high].every((n, i) => Number(n.replace(/,/g, '')) === Number([opp.salary_min, opp.salary_max][i]));
+                    return sameOffice || !matches ? quote : quote.replace(office, '');
+                });
+            }
+            searchTextCache.set(opp, searchText([opp.requirements, description].join(' ')));
         }
         return searchTextCache.get(opp);
     }
