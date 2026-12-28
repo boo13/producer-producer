@@ -2403,6 +2403,13 @@
     function jobLink(opp) {
         const url = new URL('/', window.location.origin);
         url.searchParams.set('job', opp.id);
+        // Only the public board shares a preview. Do not copy a runtime API
+        // override, private filters, or a local preview into a recipient's URL.
+        if (window.location.origin === 'https://producer-producer.com' &&
+            Number.isSafeInteger(opp.id) && opp.id > 0 && opp.id <= 2147483647 &&
+            opp.is_active === true && ['pass', 'exception'].includes(opp.filter_status)) {
+            url.href = 'https://api2.producer-producer.com/jobs/' + opp.id;
+        }
         return shareLink(url, 'job', shareContext(opp), opp.title?.trim() || 'this role', sharedJobLabel(opp));
     }
 
