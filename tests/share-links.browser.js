@@ -77,6 +77,20 @@ async page => {
     });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(origin + '/?q=video&min_score=70#private');
+    const search = page.locator('.pp-search-link');
+    const searchUrl = origin + '/?min_score=70&q=video';
+    check(await search.getAttribute('href') === searchUrl, 'Search link included unrelated URL state');
+    check((await search.boundingBox()).height >= 44, 'The mobile search share control was too small');
+    await search.click();
+    const selection = await page.evaluate(() => window.shared.pop());
+    check(selection.url === searchUrl && selection.text.includes('video') && selection.text.includes('70+'),
+        'Shared search lost the filters');
+    check(await page.evaluate(() => !window.copied.length), 'Sharing a search also copied it');
+    await page.evaluate(() => { window.shareMode = 'cancel'; });
+    await search.click();
+    check(await page.evaluate(() => !window.copied.length && window.shared.pop().url.endsWith('q=video')),
+        'Canceling the search share copied the link');
+    await page.evaluate(() => { window.shareMode = 'native'; });
     const card = page.locator('#m-feed [data-opportunity-id="15"]');
     await card.locator('.pp-card-toggle').click();
     const action = card.locator('.pp-job-link');
@@ -98,6 +112,8 @@ async page => {
 
     // A declined share capability should preserve the ordinary copy control.
     await page.goto(origin + '/');
+    await page.locator('#m-feed [data-opportunity-id="20"]').waitFor();
+    check(await search.count() === 0, 'The unfiltered board showed a search action');
     await page.evaluate(() => { window.shareMode = 'unsupported'; });
     await card.locator('.pp-card-toggle').click();
     check(await action.textContent() === 'Copy job link', 'Unsupported share sheet was advertised');
@@ -239,5 +255,30 @@ async page => {
         localStorage.removeItem('pp_auth_token');
         localStorage.removeItem('pp_user_data');
     });
+    // Personal lists and device preferences must stay out of public links.
+    feedFailed = false;
+    await page.evaluate(() => {
+        localStorage.setItem('pp_guest_city', 'Washington, DC');
+        localStorage.setItem('pp_guest_savedIds', '[15]');
+        localStorage.setItem('pp_guest_passedIds', '[20]');
+    });
+    const filters = '/?q=producer&category=producer&locations=extended&sort=score&older=1&min_score=70';
+    await page.goto(origin + filters + '&source=test#private');
+    await search.waitFor();
+    const address = new URL(await search.getAttribute('href'));
+    check(address.origin === origin && !address.hash && address.searchParams.size === 6 &&
+        [...new URL(origin + filters).searchParams].every(([key, value]) => address.searchParams.get(key) === value),
+        'The search link lost filters or included private state');
+    await page.evaluate(() => { window.shareMode = 'blocked'; });
+    await search.focus();
+    await page.keyboard.press('Space');
+    check(await page.evaluate(() => window.copied[0]) === address.href, 'Blocked sharing did not copy the search');
+    await page.click('#status-filter-group [data-status="saved"]');
+    check(await search.count() === 0, 'A private list appeared shareable');
+    await page.evaluate(() => localStorage.clear());
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(address.href);
+    await search.waitFor();
+    check(await page.locator('#m-feed .pp-card-wrap').count() === 2, 'Recipient inherited the sender’s passed jobs');
     check(errors.length === 0, errors.join(' / '));
 }

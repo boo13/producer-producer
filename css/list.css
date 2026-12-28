@@ -1077,6 +1077,10 @@ input {
 }
 
 #status-filter-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
     margin: 0 0 0.65rem;
 }
 
@@ -1620,6 +1624,7 @@ input {
 }
 
 .pp-job-link,
+.pp-search-link,
 .pp-browse-all {
     font: 500 0.86rem var(--font-sans);
     color: var(--ink-body);
@@ -1637,7 +1642,15 @@ input {
     scroll-margin-top: 1rem;
 }
 
+.pp-search-link {
+    align-self: flex-end;
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+}
+
 .pp-job-link:focus-visible,
+.pp-search-link:focus-visible,
 .pp-browse-all:focus-visible {
     outline: 3px solid var(--accent);
     outline-offset: 2px;
