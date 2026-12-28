@@ -2047,13 +2047,15 @@
 
         for (let page = 0; page < MAX_PAGES; page += 1) {
             const batch = await window.api.getOpportunityFeed({
+                compact: true,
                 filter_status: filterStatus,
                 window: windowName,
                 limit: PAGE_SIZE,
                 offset: items.length,
             });
 
-            if (!Array.isArray(batch) || batch.length === 0) break;
+            if (!Array.isArray(batch)) throw new Error('Could not read the job feed.');
+            if (batch.length === 0) break;
 
             items.push(...batch);
             if (batch.length < PAGE_SIZE) break;

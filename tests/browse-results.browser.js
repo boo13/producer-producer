@@ -137,7 +137,9 @@ async (page) => {
             }
             feedRequests++;
             if (failBase) {
-                await new Promise(resolve => { resumeBase = resolve; });
+                // Keep the first host pending until the loading UI is checked.
+                // The remaining hosts should also fail, without blocking Retry.
+                if (!resumeBase) await new Promise(resolve => { resumeBase = resolve; });
                 return route.fulfill({ status: 503, body: 'Please try again' });
             }
             return json(jobs);

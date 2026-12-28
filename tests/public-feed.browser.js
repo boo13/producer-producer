@@ -1,0 +1,117 @@
+// Full first page, compact records, and connection failures on public reads only.
+async page => {
+    const origin = 'http://localhost:8080';
+    const hosts = ['api.producer-producer.com', 'producer-producer-api.fly.dev', 'api2.producer-producer.com'];
+    const requests = [];
+    const errors = [];
+    const check = (value, reason) => { if (!value) throw new Error(reason); };
+    const record = (id, status = 'pass') => ({
+        id, company_name: 'Studio', title: 'Senior Producer ' + id, city: 'New York', state: 'NY',
+        first_seen: new Date().toISOString(), filter_status: status, is_active: true, score: 80,
+        description_cleaned: 'Book guests and produce the weekly show. Edit interviews for the video team.',
+        description: 'Full employer posting', url: 'https://example.invalid/jobs/' + id,
+    });
+    const jobs = Array.from({ length: 101 }, (_, i) => record(i + 1));
+    jobs[100].description_cleaned = '';
+    jobs[100].description = 'Plan the evening broadcast with the newsroom.';
+    let scenario = 'healthy';
+    page.on('pageerror', error => errors.push(error.message));
+    page.setDefaultTimeout(6500);
+    await page.route('**/*', async route => {
+        const request = route.request();
+        const url = new URL(request.url());
+        if (url.origin === origin) return route.continue();
+        const host = hosts.indexOf(url.hostname);
+        if (host < 0) return route.abort();
+        const path = url.pathname.replace(/^\/v1/, '');
+        const params = url.searchParams;
+        const json = (body, status = 200) => route.fulfill({
+            status, contentType: 'application/json', body: JSON.stringify(body),
+            headers: { 'access-control-allow-origin': '*' },
+        });
+        requests.push({ host, path, compact: params.get('compact'), offset: params.get('offset'),
+            window: params.get('window'), filter: params.get('filter_status'), method: request.method() });
+        if (path === '/health') return json({ status: 'ok' });
+        if (path === '/auth/magic-link') return json({ detail: 'Network unavailable' }, 503);
+        if (scenario === 'blocked') {
+            if (host === 0) return json({ detail: 'Unavailable' }, 503);
+            if (host === 1) return route.abort('blockedbyclient');
+        }
+        if (scenario === 'gateway' && host === 0) return json({ detail: 'Unavailable' }, 502);
+        if (scenario === 'limited') return json({ detail: 'Try later' }, 429);
+        if (scenario === 'broken' || (scenario === 'maintenance' && host === 0)) return route.fulfill({ status: 200, contentType: 'text/html', body: '<html>Maintenance</html>' });
+        if (path === '/opportunities/101') return json(jobs[100]);
+        if (path === '/opportunities/102') return json({ detail: 'Closed' }, 404);
+        if (path !== '/opportunities/feed') return route.abort();
+        const batch = params.get('window') === 'older' ? [record(103)] :
+            params.get('filter_status') === 'exception' ? [record(102, 'exception')] :
+            jobs.slice(Number(params.get('offset') || 0), Number(params.get('offset') || 0) + 100);
+        return json(batch.map(job => params.get('compact') && job.description_cleaned ? { ...job, description: null } : job));
+    });
+    const go = async (query = '') => {
+        requests.length = 0;
+        await page.goto(origin + '/' + query, { waitUntil: 'domcontentloaded' });
+    };
+    const cards = page.locator('#company-list .pp-card-wrap');
+    const show = async count => {
+        try {
+            await page.waitForFunction(n => document.querySelectorAll('#company-list .pp-card-wrap').length === n, count);
+        } catch {
+            throw new Error(scenario + ' expected ' + count + ' got ' + await cards.count() +
+                ' hosts ' + requests.map(r => r.host + r.path).join(' ') + ' errors ' + errors.join(';'));
+        }
+    };
+    const contacted = () => requests.map(r => r.host).join();
+    await page.setViewportSize({ width: 1260, height: 850 });
+    await go('?locations=extended&older=1');
+    await show(103);
+    check(requests.length === 4 && requests.every(r => r.path === '/opportunities/feed' && r.compact === 'true'),
+        'Unexpected public feed or extra health request');
+    check(requests.some(r => r.offset === '100') && requests.some(r => r.window === 'older') &&
+        requests.some(r => r.filter === 'exception'), 'Missing a result window or next page');
+    check((await cards.count()) === 103, 'Missing listings in expanded feed');
+    for (const [id, text] of [[1, 'Book guests'], [101, 'Plan the evening broadcast']]) {
+        const card = page.locator('#company-list [data-opportunity-id="' + id + '"]');
+        await card.locator('.pp-card-toggle').click();
+        check((await card.textContent()).includes(text), 'Lost employer text for ' + id);
+    }
+    scenario = 'blocked';
+    await go();
+    await show(101);
+    check(contacted() === '0,1,2,2', 'Wrong host order for a blocked fallback');
+    check(await page.evaluate(() => window.api.getNetworkDiagnostics().activeBaseUrl) === 'https://' + hosts[2],
+        'Did not remember the working host');
+    scenario = 'gateway';
+    await go('?job=101');
+    await show(1);
+    check(contacted() === '0,1' && requests.every(r => r.path === '/opportunities/101' && r.compact === null),
+        'Direct link probed the API or lost the full record');
+    scenario = 'healthy';
+    await go('?job=102');
+    await page.locator('#company-list .empty-state').filter({ hasText: 'This job is no longer available.' }).waitFor();
+    check(contacted() === '0', 'Retried a closed listing');
+    await page.evaluate(async () => { try { await window.api.requestMagicLink('test@example.invalid'); } catch {} });
+    check(requests.filter(r => r.method === 'POST').length === 1, 'Repeated a rejected write');
+    scenario = 'maintenance';
+    await go();
+    await show(101);
+    check(contacted() === '0,1,1', 'Did not recover from a maintenance page');
+    await go('?job=101');
+    await show(1);
+    check(contacted() === '0,1', 'Mistook a maintenance page for a closed link');
+    scenario = 'limited';
+    await go();
+    await page.locator('#error-banner .listing-retry').waitFor();
+    check(contacted() === '0', 'Retried a rate-limited request');
+    scenario = 'broken';
+    await go();
+    await page.locator('#error-banner .listing-retry').waitFor();
+    check((await cards.count()) === 0, 'Invalid data appeared as a job');
+    scenario = 'healthy';
+    requests.length = 0;
+    await page.locator('#error-banner .listing-retry').click();
+    await show(101);
+    check(contacted() === '0,0', 'Retry did not start from the primary server');
+    check(!errors.length, errors.join(', '));
+    return { checks: 'Compact pages, regional jobs, older posts, blocked hosts, direct links, rate limits and retry' };
+}
