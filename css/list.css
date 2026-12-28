@@ -2459,6 +2459,7 @@ input {
     }
 
     .show-filters {
+        padding-inline: min(1rem, 12px);
         background: var(--card);
         border-color: var(--rule);
         color: var(--ink);
@@ -2528,8 +2529,16 @@ input {
         z-index: 260;
         bottom: calc(0.75rem + env(safe-area-inset-bottom));
         justify-content: space-between;
-        padding: 0.75rem;
+        gap: 8px;
+        padding: 8px;
         overflow-wrap: anywhere;
+    }
+
+    .undo-toast-text {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        overflow: hidden;
     }
 
     .undo-toast-btn {
@@ -2588,8 +2597,25 @@ input {
         width: auto;
     }
 
+    /* Keep all four tabs together when possible. At larger text sizes the
+       count can move below the tabs instead of squeezing them into a column. */
+    .m-callsheet-row {
+        flex-wrap: wrap;
+        row-gap: 0;
+    }
+
     .m-callsheet-row .status-chips {
-        gap: 0.1rem 0.75rem;
+        flex: 100 1 6.8rem;
+        gap: 0.1rem min(0.55rem, 9px);
+    }
+
+    .m-callsheet-label {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0 0.4em;
+        justify-content: flex-end;
+        flex: 1 0 min-content;
+        white-space: nowrap;
     }
 
     .m-filter-categories .m-filter-pill {
@@ -2614,10 +2640,6 @@ input {
 @media (max-width: 389px) {
     .m-callsheet-row {
         padding-inline: 12px;
-    }
-
-    .m-callsheet-row .status-chips {
-        gap: 0.1rem 0.55rem;
     }
 
     .m-callsheet-row .status-chips button {

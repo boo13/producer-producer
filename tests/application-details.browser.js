@@ -13,6 +13,10 @@ async page => {
     const schedule = 'The standard work schedule for this opportunity is Monday through Friday from 2 pm ET - 10pm ET.';
     const prompt = 'What matters most in the evening report? Drawing on a specific example, describe how you chose the lead story. ' +
         'What did you prioritize, and which trade-offs shaped your decision?';
+    const deadline = 'Application Deadline: Sunday, January 3rd at 11:59pm ET.';
+    const letter = 'Materials to Submit: Please submit a cover letter in addition to your resume. ' +
+        'Within your cover letter, please respond to the following prompt: ‘' + prompt + '’';
+    const portfolio = 'Strong portfolio showcasing social-first creative work';
     const jobs = [
         { description: 'Book interviews for the newsroom.\n' + schedule + '\nOn-site: This is an on-site role based in New York, NY.\n' +
             'Materials to Submit: Please submit a cover letter in addition to your resume. ' +
@@ -59,6 +63,12 @@ async page => {
         { title: 'Digital Producer', description: 'Produce the morning news.\nEdit interviews for a broadcast.\n' +
             'Required Qualifications:\nMinimum 2 years of television production experience.\n' +
             'Preferred Qualifications:\nA college degree is preferred.\nA valid passport is a plus.' },
+        { description: 'Produce the evening newscast.\n' + deadline + '\n' + letter },
+        { description: 'Plan the evening news.\n' + deadline + '\n' + letter, closing_at: '2027-01-04T04:59:00Z' },
+        { description: 'Produce short videos.\n' + portfolio + '\nEdit footage for social.' },
+        { description: 'Produce long-form videos.\nProven portfolio showcasing dynamic sports cinematography and storytelling.' },
+        { description: 'Produce a show.\n' + portfolio + ' is optional.' },
+        { description: 'Produce a show.\nOur brands offer a portfolio of social video and audio content.' },
     ].map((row, i) => ({ ...base, ...row, id: i + 1, url: 'https://example.invalid/jobs/' + (i + 1) }));
     await page.route('**/*', route => {
         const u = new URL(route.request().url());
@@ -128,6 +138,20 @@ async page => {
             'Required experience became preferred');
         for (const id of [12, 13, 14, 15, 16, 17]) {
             check(await card(id).locator('.pp-bullets li').count() <= 3, 'More than three highlights');
+        }
+        for (const id of [18, 19]) {
+            const instructions = await read(id, '.pp-apply-tip');
+            check(['résumé and cover letter', 'What matters most', 'specific example', 'trade-offs shaped your decision?']
+                .every(part => instructions.includes(part)), 'Deadline crowded out the writing prompt ' + id);
+            check(instructions.includes(deadline) === (id === 18), 'Lost or repeated the deadline ' + id);
+        }
+        check((await read(19, '.pp-card')).includes('11:59 PM ET'), 'Lost the separate closing time');
+        for (const [id, example] of [[20, portfolio], [21, 'dynamic sports cinematography and storytelling']]) {
+            const instructions = await read(id, '.pp-apply-tip');
+            check(instructions.includes(example) && !/upload|submit|required/i.test(instructions), 'Wrong portfolio guidance ' + id);
+        }
+        for (const id of [22, 23]) {
+            check(!(await read(id, '.pp-apply-tip')).includes('portfolio'), 'A preference or brand description became a requirement');
         }
         const applied = card(1).locator('.pp-action-apply');
         const posting = card(1).locator('.pp-action-link');
