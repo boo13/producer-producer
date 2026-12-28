@@ -600,11 +600,11 @@
         applyBrowseFilters();
     }
 
-    function resetBrowseFilters() {
+    function resetBrowseFilters(scope) {
         state.search = '';
         state.category = 'all';
         state.sort = 'recommended';
-        state.locationScope = 'local';
+        state.locationScope = scope === 'extended' ? scope : 'local';
         state.includeOlder = false;
         commitMinScore(DEFAULT_MIN_SCORE);
     }
@@ -5017,9 +5017,10 @@
         const button = document.createElement('button');
         button.className = 'pp-browse-all';
         button.type = 'button';
-        button.textContent = '← Browse all jobs';
+        const closed = Number.isSafeInteger(state.sharedId) && !state.sharedJob && !loadingListings && !listingLoadFailed;
+        button.textContent = closed ? '← Browse all locations' : '← Browse all jobs';
         button.addEventListener('click', () => {
-            resetBrowseFilters();
+            resetBrowseFilters(closed ? 'extended' : 'local');
             $id(state.isMobile ? 'mobile-browse' : 'desktop-browse')
                 ?.querySelector('.listing-search')?.focus({ preventScroll: true });
         });

@@ -1,6 +1,7 @@
 (() => {
     const notice = document.getElementById('notice');
     const jobs = document.getElementById('jobs');
+    const browse = document.querySelector('.legal-link');
     const preview = 'https://api2.producer-producer.com/jobs/';
     // The primary host is still the canonical URL on older preview pages.
     const previous = 'https://api.producer-producer.com/jobs/';
@@ -46,6 +47,26 @@
         return { title, description: [meta('description'), postingLabel(posted)].filter(Boolean).join(' · ') };
     }
 
+    function showUnavailable() {
+        const closed = jobs.querySelectorAll('[data-unavailable]');
+        if (closed.length !== jobs.childElementCount) {
+            // Keep each unavailable job in its original position beside any good or retryable rows.
+            if (closed.length > 1) {
+                Array.from(jobs.children).forEach((row, index) => {
+                    if (row.hasAttribute('data-unavailable')) row.textContent = 'Job ' + (index + 1) + ' is no longer listed here.';
+                });
+            }
+            return;
+        }
+        const focused = jobs.contains(document.activeElement);
+        jobs.replaceChildren();
+        notice.textContent = 'These jobs are no longer listed here.';
+        notice.hidden = false;
+        browse.href = '/?locations=extended';
+        browse.textContent = 'Browse all locations';
+        if (focused) browse.focus();
+    }
+
     async function show(id, row, group, retried = false) {
         const controller = new AbortController();
         const cancel = () => controller.abort();
@@ -60,7 +81,9 @@
             const job = await read(id, controller.signal);
             if (group.signal.aborted) return;
             if (!job) {
+                row.dataset.unavailable = '';
                 row.textContent = 'This job is no longer available.';
+                if (retried) showUnavailable();
                 return;
             }
             const link = document.createElement('a');
@@ -103,6 +126,8 @@
         const group = active = new AbortController();
         const ids = selection();
         jobs.replaceChildren();
+        browse.href = '/';
+        browse.textContent = 'Browse all jobs';
         notice.hidden = false;
         if (!ids.length) {
             notice.textContent = 'This shortlist link is incomplete or invalid.';
@@ -121,7 +146,10 @@
             }
         }
         await Promise.all([next(), next()]);
-        if (!group.signal.aborted) notice.hidden = true;
+        if (!group.signal.aborted) {
+            notice.hidden = true;
+            showUnavailable();
+        }
     }
 
     window.addEventListener('hashchange', load);
