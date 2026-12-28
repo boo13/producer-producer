@@ -2,6 +2,7 @@
     'use strict';
 
     const DEFAULT_MIN_SCORE = 0;
+    const BOARD_TITLE = document.title;
     const PAGE_SIZE = 100;
     const MAX_PAGES = 50;
     const CATEGORIES = ['all', 'producer', 'news', 'podcast', 'video', 'social'];
@@ -66,6 +67,7 @@
     var listingLoadGeneration = 0;
     var loadingListings = true;
     var listingLoadFailed = false;
+    let sharedFeedUnavailable = false;
     var showingListingError = false;
     var locationLoadGeneration = 0;
     const loadingExtras = new Set();
@@ -449,10 +451,15 @@
         return score;
     }
 
-    function leaveSharedJob() {
+    function leaveSharedJob(reloadFeed = true) {
         if (!state.sharedId) return;
         state.sharedId = state.sharedJob = null;
+        document.title = BOARD_TITLE;
         updateFiltersInUrl();
+        if (reloadFeed && (sharedFeedUnavailable || listingLoadFailed)) {
+            loadListings();
+            return;
+        }
         if (!loadingListings && !listingLoadFailed) loadAdditionalResults();
     }
 
@@ -1643,6 +1650,14 @@
         return link;
     }
 
+    function sharedJobLabel(opp) {
+        const title = opp.title || 'Media job';
+        const employer = listingEmployer(opp);
+        const words = text => ' ' + text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
+        return employer && !words(title).includes(words(employer))
+            ? title + ' at ' + employer : title;
+    }
+
     function jobLink(opp) {
         const url = new URL('/', window.location.origin);
         url.searchParams.set('job', opp.id);
@@ -1655,10 +1670,13 @@
             link.setAttribute('aria-label', text + ' for ' + title);
         };
         label('Job link');
-        if (navigator.clipboard?.writeText) {
-            label('Copy job link');
+        const shareData = { title: 'Producer-Producer', text: sharedJobLabel(opp), url: url.href };
+        let canShare = typeof navigator.share === 'function' && navigator.canShare?.(shareData) !== false;
+        if (canShare || navigator.clipboard?.writeText) {
+            label(canShare ? 'Share job' : 'Copy job link');
             link.setAttribute('role', 'button');
             let reset;
+            let sharing = false;
             link.addEventListener('keydown', event => {
                 if (event.key === ' ' && link.hasAttribute('role')) {
                     event.preventDefault();
@@ -1666,11 +1684,25 @@
                 }
             });
             link.addEventListener('click', async event => {
-                if (!link.hasAttribute('role')) return;
+                if (!link.hasAttribute('role') || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                 event.preventDefault();
+                if (sharing) return;
                 clearTimeout(reset);
                 const status = $id('job-link-status');
                 status.textContent = '';
+                if (canShare) {
+                    sharing = true;
+                    try {
+                        await navigator.share(shareData);
+                        return;
+                    } catch (error) {
+                        // Canceling the share sheet should leave the clipboard untouched.
+                        if (error?.name === 'AbortError') return;
+                        canShare = false;
+                    } finally {
+                        sharing = false;
+                    }
+                }
                 try {
                     await navigator.clipboard.writeText(url.href);
                     label('Copied ✓');
@@ -2633,14 +2665,22 @@
         if (!state.listings.length) renderListings();
 
         try {
-            const listings = await fetchAllListings();
+            const listings = await fetchAllListings().catch(error => {
+                // A shared job can still be opened when the board itself is unavailable.
+                if (!state.sharedId) throw error;
+                return null;
+            });
             if (generation !== listingLoadGeneration) return;
-            state.listings = listings;
+            sharedFeedUnavailable = listings === null;
+            state.listings = listings || [];
             const sharedId = state.sharedId;
             if (sharedId) {
-                const job = await findSharedJob(sharedId, listings);
+                const job = await findSharedJob(sharedId, state.listings);
                 if (generation !== listingLoadGeneration) return;
-                if (sharedId === state.sharedId) state.sharedJob = job;
+                if (sharedId === state.sharedId) {
+                    state.sharedJob = job;
+                    document.title = job ? sharedJobLabel(job) + ' · Producer-Producer' : BOARD_TITLE;
+                }
             }
             loadingListings = false;
             if (state.statusFilter === 'all') {
@@ -2656,7 +2696,13 @@
             if (state.sharedJob) {
                 const view = state.isMobile ? $id('m-feed') : els.companyList;
                 view?.querySelector('.pp-card-toggle')?.focus({ preventScroll: true });
-                if (!state.isMobile) view?.querySelector('.pp-browse-all')?.scrollIntoView({ block: 'start' });
+                const browse = view?.querySelector('.pp-browse-all');
+                if (!state.isMobile && browse) {
+                    // Keep the return action below the sticky header on short screens.
+                    const headerHeight = document.querySelector('.header')?.offsetHeight || 0;
+                    browse.style.scrollMarginTop = 'calc(1rem + ' + headerHeight + 'px)';
+                    browse.scrollIntoView({ block: 'start' });
+                }
             }
             if (state.statusFilter === 'all') renderFeaturedCompanies();
         } catch (error) {
@@ -2681,7 +2727,8 @@
     function setStatusFilter(status) {
         if (!STATUS_FILTERS.some(function(item) { return item.key === status; })) return;
         if (state.sharedId) {
-            leaveSharedJob();
+            // Selecting an authenticated list already reloads it below.
+            leaveSharedJob(status === state.statusFilter || !isAuthenticated());
             if (status === state.statusFilter) {
                 renderListings();
                 return;
