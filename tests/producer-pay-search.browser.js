@@ -1,4 +1,4 @@
-// Verify starting pay against public results, then open the shared query on another screen.
+// Verify pay bounds against public results, then open the shared query on another screen.
 async page => {
     const origin = 'http://localhost:8080';
     const errors = [];
@@ -59,14 +59,40 @@ async page => {
         ['producer hour rate $40', '9,14', 'From $40/hr'],
         ['producer $120k salary minimum', '1,3,12', 'From $120k/yr'],
         ['producer $500k', '', 'From $500k/yr'],
+        ['producer under $120k', '', 'Under $120k/yr'],
+        ['producer no more than $120k', '', 'Up to $120k/yr'],
+        ['up to $120k', '', 'Up to $120k/yr'],
+        ['producer $100k or less', '', 'Up to $100k/yr'],
+        ['producer < $135,000', '', 'Under $135k/yr'],
+        ['producer <=$135k', '1', 'Up to $135k/yr'],
+        ['producer $145k max', '1,2,12', 'Up to $145k/yr'],
+        ['producer $145k or lower', '1,2,12', 'Up to $145k/yr'],
+        ['producer below $145k', '1', 'Under $145k/yr'],
+        ['producer jobs paying under $160k a year', '1,2,12', 'Under $160k/yr'],
+        ['producer up to $160k in Burbank, CA', '3', 'Up to $160k/yr'],
+        ['producer ≤ $150k salary', '1,2,12', 'Up to $150k/yr'],
+        ['remote editor at most $145k', '13', 'Up to $145k/yr'],
+        ['producer day rate under $400', '', 'Under $400/day'],
+        ['producer below 400 dollars per day', '', 'Under $400/day'],
+        ['producer below $500 a day', '', 'Under $500/day'],
+        ['producer up to $500/day', '10', 'Up to $500/day'],
+        ['producer per-day rate of at most $1,200', '10,15', 'Up to $1,200/day'],
+        ['producer under $63 an hour', '9', 'Under $63/hr'],
+        ['producer $63 an hour or less', '9,14', 'Up to $63/hr'],
+        ['producer hourly rate no higher than $88', '8,9,14', 'Up to $88/hr'],
+        ['producer 50 dollars an hour or less', '', 'Up to $50/hr'],
     ];
-    const other = ['producer under $120k', 'producer no more than $120k', 'up to $120k',
+    const other = ['producer salary below $120k+', 'producer under $120k and above',
+        'producer minimum $120k or less', 'producer more than $120k or less', 'producer under $120k minimum',
+        'producer under $100k followers', 'producer under $100k views', 'producer budget of $120k or less',
+        'producer under $130k per episode', 'producer up to $120k CAD', 'producer $120k max per week',
+        'producer under $150k - $160k', 'producer under $150k per month', 'producer less than $150k or lower',
         'producer $120k - $150k', '$120k per month', '$100k CAD', 'producer $120k budget',
-        'producer 100k subscribers', 'producer $100k or less', 'producer $100k per project',
-        'producer day rate under $400', 'producer below 400 dollars per day', 'producer $500 day rate CAD',
+        'producer 100k subscribers', 'producer $100k per project',
+        'producer $500 day rate CAD',
         'producer day rate $400 per hour', 'producer 120k dollars per episode', 'producer 120k dollars per month',
-        'producer 50 dollars an hour or less', 'producer bonus of 400 dollars a day', 'producer 40 dollars an hour EUR',
-        'producer $120k max', 'producer $120k or lower', 'producer budget of $120k', 'hourly $120k a year'];
+        'producer bonus of 400 dollars a day', 'producer 40 dollars an hour EUR',
+        'producer budget of $120k', 'hourly $120k a year'];
     let reads = 0;
     await page.route('**/*', route => {
         const url = new URL(route.request().url());
@@ -116,15 +142,24 @@ async page => {
             await search(input, query);
             check(await active().count() === 0, 'Incorrect minimum for ' + query);
         }
+        await search(input, 'producer up to $145k');
+        const upper = new URL(await share.getAttribute('href'));
+        check(upper.searchParams.get('q') === 'producer up to $145k' && upper.searchParams.get('locations') === 'extended',
+            'Lost salary ceiling on share');
+        check(reads === before, 'Searching pay fetched additional results');
+        await page.goto(upper.href);
+        await active().waitFor();
+        check(await ids(mobile) === '1,2,12' && await active().innerText() === 'Up to $145k/yr', 'Upper limit changed on share');
+        const received = reads;
         await search(input, 'producer $120k+');
+        check(reads === received, 'Repeating a search fetched more results');
         const url = new URL(await share.getAttribute('href'));
         check(url.searchParams.get('q') === 'producer $120k+' && url.searchParams.get('locations') === 'extended', 'Lost share criteria');
-        check(reads === before, 'Searching pay fetched additional results');
         await page.setViewportSize({ width: mobile ? 1440 : 320, height: 840 });
         await page.goto(url.href);
         await active().waitFor();
         check(await ids(!mobile) === '1,3,12' && await active().innerText() === 'From $120k/yr', 'Shared results differ');
     }
     check(!errors.length, errors.join(' / '));
-    return { checks: (cases.length + other.length + 5) * 2, shares: 2, errors };
+    return { checks: (cases.length + other.length + 5) * 2, shares: 4, errors };
 }
