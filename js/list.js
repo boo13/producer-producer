@@ -725,6 +725,19 @@
         return places.length < 2 ? [] : places.map(officeName);
     }
 
+    const stateNames = {
+        alabama: 'al', alaska: 'ak', arizona: 'az', arkansas: 'ar', california: 'ca', colorado: 'co',
+        connecticut: 'ct', delaware: 'de', florida: 'fl', georgia: 'ga', hawaii: 'hi', idaho: 'id',
+        illinois: 'il', indiana: 'in', iowa: 'ia', kansas: 'ks', kentucky: 'ky', louisiana: 'la',
+        maine: 'me', maryland: 'md', massachusetts: 'ma', michigan: 'mi', minnesota: 'mn',
+        mississippi: 'ms', missouri: 'mo', montana: 'mt', nebraska: 'ne', nevada: 'nv',
+        'new hampshire': 'nh', 'new jersey': 'nj', 'new mexico': 'nm', 'north carolina': 'nc',
+        'north dakota': 'nd', ohio: 'oh', oklahoma: 'ok', oregon: 'or', pennsylvania: 'pa',
+        'rhode island': 'ri', 'south carolina': 'sc', 'south dakota': 'sd', tennessee: 'tn', texas: 'tx',
+        utah: 'ut', vermont: 'vt', virginia: 'va', 'west virginia': 'wv', wisconsin: 'wi', wyoming: 'wy',
+    };
+    const stateCodes = new Set(Object.values(stateNames));
+
     // Use the same place names for search and for hiding a familiar office.
     const cityNames = [
         ['new york', /\b(?:(?:nyc|new york(?: city)?)(?: ny| new york)?|ny ny)\b/],
@@ -738,7 +751,10 @@
 
     function cityKey(place) {
         const text = String(place || '').toLowerCase().replace(/\./g, '').replace(/[,\s]+/g, ' ').trim();
-        return cityNames.find(([, pattern]) => text.match(pattern)?.[0] === text)?.[0] || text;
+        const known = cityNames.find(([, pattern]) => text.match(pattern)?.[0] === text);
+        if (known) return known[0];
+        const [city, region] = String(place || '').toLowerCase().split(',').map(value => value.trim());
+        return region && Object.hasOwn(stateNames, region) ? city + ' ' + stateNames[region] : text;
     }
 
     const officeStatement = /\b(?:this|the) (?:job|position|role) is based in ([a-z ]{2,32}) or ([a-z ]{2,32})(?:[.!?]|$)/i;
@@ -861,7 +877,13 @@
             if (other.length) return { place: 'Also ' + other.join(' · '), fullPlace: place };
         }
         const city = place.replace(/ · Hybrid$/, '');
-        if (!choices.length && !familiar.has(cityKey(city))) {
+        // A city typed without a state is useful when the feed has only
+        // one office of that name. Keep both Portland offices distinct.
+        const familiarName = !choices.length && !familiar.has(cityKey(city)) && opp.city && opp.state &&
+            familiar.has(cityKey(opp.city)) &&
+            !availableListings().some(job => job.city && job.state && cityKey(job.city) === cityKey(opp.city) &&
+                (job.state !== opp.state || job.country !== opp.country));
+        if (!choices.length && !familiar.has(cityKey(city)) && !familiarName) {
             // A commute option can be absent from the board's primary address.
             // If it is the chosen city, label the other office just as we do
             // for a listing with multiple addresses.
@@ -2541,6 +2563,14 @@
 
     function additionalMarkets(opp, cities, commuteOnly = false) {
         const areas = new Map();
+        // NBC explicitly requires Los Angeles work for this Universal City
+        // office. A reference to a nearby bureau or a pay region is not enough.
+        if (!opp.is_remote && opp.city === 'Universal City' && opp.state === 'CA' &&
+            opp.company_name === 'NBCUniversal' && opp.source_company === 'NBCUniversal3' &&
+            (opp.url || '').startsWith('https://jobs.smartrecruiters.com/NBCUniversal3/') &&
+            /^[ \t]*(?:[-•]\s*)?willing and able to work in Los Angeles\.?[ \t]*$/im.test(listingDescription(opp))) {
+            areas.set('los angeles', 'Los Angeles area');
+        }
         // An explicit commute or residency requirement can name additional
         // markets. A client, event, salary region or news bureau cannot.
         for (const line of postingNotes(opp).workplace) {
@@ -2565,6 +2595,7 @@
         const location = searchText([place, opp.location_raw, notes.alternative?.city].join(' '))
             .replace(/\bunited states of america\b/g, 'united states');
         const cities = new Set([...(place || '').split(' · '), notes.alternative?.city].map(cityKey));
+        if (opp.city) cities.add(cityKey(opp.city));
         if (cities.has('burbank ca') && notes.mode && hybridOffice.test(notes.mode)
             && /\b(?:newsroom|office) in (?:Washington,? D\.?C\.? or )?Los Angeles\b/i.test(notes.mode)) {
             cities.add('los angeles');
@@ -2641,7 +2672,33 @@
         return applicant ? 4 : 3;
     }
 
-    function searchIntent(value) {
+    function regionalSearch(text, listings) {
+        const qualifier = text.match(/\b(?:in|near) ([a-z ]+)$/);
+        const place = (qualifier?.[1] || text).trim();
+        if (!place) return null;
+        const prefix = qualifier ? text.slice(0, qualifier.index).trim() : '';
+        if (Object.hasOwn(stateNames, place)) return { prefix, region: stateNames[place] };
+        if (stateCodes.has(place) && place !== 'la' && (qualifier || !['in', 'or'].includes(place))) {
+            return { prefix, region: place };
+        }
+        // Prefer a complete office over an abbreviation. In Baton Rouge, LA
+        // the last two letters identify Louisiana. Alone, LA means Los Angeles.
+        for (const opp of listings) {
+            if (!opp.city || !opp.state) continue;
+            const city = searchText(opp.city);
+            const state = opp.state.toLowerCase();
+            if (place !== city && !place.startsWith(city + ' ')) continue;
+            const region = place.slice(city.length).trim();
+            if (region && region !== state && stateNames[region] !== state) continue;
+            const key = cityKey(opp.city);
+            // Named cities already have rules for alternate offices.
+            if (cityNames.some(([name]) => name === key)) return null;
+            return { prefix, city: key, region: region ? state : undefined };
+        }
+        return null;
+    }
+
+    function searchIntent(value, listings = []) {
         // Resolve employer names before looking for a city. A query for the
         // New York Post should never match a job that says "post a video".
         const literal = searchText(value);
@@ -2657,13 +2714,15 @@
             text = text.replace(publisher[0], ' ');
         }
         text = text.replace(/\bd c\b/g, 'dc');
-        const city = cityNames.find(([, pattern]) => pattern.test(text))
+        const market = regionalSearch(text.trim(), listings);
+        if (market) text = market.prefix;
+        const city = market?.city ? [market.city] : cityNames.find(([, pattern]) => pattern.test(text))
             || (/\bwashington\b/.test(text) ? ['washington', /\bwashington\b/] : null);
-        if (city) text = text.replace(new RegExp(city[1], 'g'), ' ');
+        if (city?.[1]) text = text.replace(new RegExp(city[1], 'g'), ' ');
         // A city can be an alternate office described only in the posting.
         // Consume its state with the city before checking for a state alone.
-        const region = text.match(/\b(?:nj|ct)\b/)?.[0];
-        if (region) text = text.replace(region, ' ');
+        const region = market?.region || text.match(/\b(?:nj|ct)\b/)?.[0];
+        if (region && !market?.region) text = text.replace(region, ' ');
         const qualifiers = ['parttime', 'fulltime', 'hybrid', 'onsite', 'hourly', 'weekend', 'night', 'evening', ...appointmentTypes];
         const words = text.replace(/\btemp\b/g, 'temporary').trim().split(/\s+/).filter(Boolean);
         const conditions = words.filter(term => qualifiers.includes(term));
@@ -2836,10 +2895,11 @@
 
     function getFilteredListings(ignoreScore = false) {
         if (state.sharedId) return state.sharedJob ? [state.sharedJob] : [];
-        const query = searchIntent(state.search);
+        const listings = availableListings();
+        const query = searchIntent(state.search, listings);
         const ranks = new Map();
         const tracked = state[currentStatusFilter().store];
-        const matches = availableListings().filter(function(opp) {
+        const matches = listings.filter(function(opp) {
             if (state.statusFilter === 'all' && (state.passedIds.has(opp.id) || opp.is_active === false)) return false;
             if (state.statusFilter === 'all' && state.locationScope === 'remote' && opp.is_remote !== true) return false;
             if (tracked && !tracked.has(opp.id)) return false;
