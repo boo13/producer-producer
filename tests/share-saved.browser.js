@@ -101,6 +101,7 @@ async page => {
     const inputs=page.locator('#share-choices input');
     const labels=page.locator('#share-choices label');
     const submit=page.locator('#share-submit');
+    const one=page.locator('#share-one');
     const fallback=page.locator('#share-copy');
     const close=page.locator('#share-jobs .settings-close');
     let cycle=0;
@@ -123,7 +124,7 @@ async page => {
         await dialog.waitFor({state:'visible'});
         check(await inputs.count()===8,'Closed, filtered or expired row in picker');
         check(await inputs.evaluateAll(nodes=>nodes.every(n=>!n.checked)),'Preselected jobs');
-        check(await submit.isDisabled(),'Enabled before choosing two');
+        check(await submit.isDisabled() && await one.isHidden(),'Enabled before choosing two');
         check((await state()).active==='checkbox','Initial focus outside the picker');
         check(await page.getByRole('dialog',{name:'Share jobs'}).count()===1,'Missing named dialog');
         check(await page.getByRole('checkbox',{name:/REQ-43916/}).count()===1,'Missing requisition 43916');
@@ -165,7 +166,30 @@ async page => {
         await open();
         await choose('Netflix');await choose('NPR');await choose('Patagonia');
 
+        const single = host+'/jobs/shortlist/#jobs=56303,54870,56340';
+        check(await one.isVisible() && await one.isEnabled(),'Single link missing');
+        const awaitHeight=await page.evaluate(()=>innerHeight);
+        const actions = await dialog.locator('.filter-footer button').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().toJSON()));
+        check(actions.every(rect=>rect.height>=44 && rect.width>=44 && rect.bottom<=awaitHeight),'Clipped share action');
+        check(actions[0].right<=actions[1].left,'Share controls overlapped');
         await page.evaluate(()=>window.shareMode='cancel');
+        await one.click();
+        const draft=(await state()).shared.at(-1);
+        check(draft.url===single && draft.text.split('\n').length===3,'Wrong native shortlist');
+        checkPrivate(draft.text);
+        check(draft.text.includes('Closes Jan 3, 2027 at 11:59 PM ET'),'Deadline missing from message');
+        check((await state()).copied.length===0 && await dialog.isVisible(),'Cancellation copied or closed the picker');
+        await page.evaluate(()=>window.shareMode='unsupported');
+        await one.click();
+        await page.waitForFunction(()=>document.querySelector('#share-count').textContent==='Link copied');
+        check((await state()).copied.at(-1)===single,'Single link leaked other fields');
+        await page.evaluate(()=>window.blockCopy=true);
+        await one.click();
+        await fallback.waitFor({state:'visible'});
+        check(await fallback.inputValue()===single && await fallback.evaluate(el=>el.selectionEnd===el.value.length),'Bad single link fallback');
+        await page.keyboard.press('Escape');
+        check(await fallback.isHidden() && (await state()).focus==='share-one','Lost focus from manual shortlist');
+        await page.evaluate(()=>{window.blockCopy=false;window.copied=[];window.shareMode='cancel';});
         await submit.click();
         check(await dialog.isVisible()&&(await state()).copied.length===0,'Cancellation '+width+' '+JSON.stringify(await state()));
         await page.evaluate(()=>window.shareMode='blocked');

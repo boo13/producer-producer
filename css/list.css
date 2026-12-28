@@ -1051,6 +1051,19 @@ input {
     margin-bottom: 0;
 }
 
+.pp-related-nav {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 0.75rem;
+    min-height: 44px;
+}
+
+.pp-related-nav .pp-browse-all {
+    min-height: 44px;
+}
+
 .threshold-form {
     display: block;
 }
@@ -1708,6 +1721,7 @@ input {
 }
 
 .pp-job-link,
+.pp-related-jobs,
 .pp-search-link,
 .pp-browse-all {
     font: 500 0.86rem var(--font-sans);
@@ -1726,6 +1740,7 @@ input {
     scroll-margin-top: 1rem;
 }
 
+.pp-related-jobs,
 .pp-search-link {
     align-self: flex-end;
     display: inline-flex;
@@ -1734,6 +1749,7 @@ input {
 }
 
 .pp-job-link:focus-visible,
+.pp-related-jobs:focus-visible,
 .pp-search-link:focus-visible,
 .pp-browse-all:focus-visible {
     outline: 3px solid var(--accent);
@@ -2735,6 +2751,28 @@ input {
     font: 1rem var(--font-sans);
 }
 
+#share-jobs .filter-footer:has(#share-one:not([hidden])) {
+    flex-wrap: wrap;
+}
+
+#share-jobs .filter-footer:has(#share-one:not([hidden])) #share-count {
+    flex-basis: 100%;
+}
+
+#share-jobs .filter-footer:has(#share-one:not([hidden])) button {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 44px;
+    padding-inline: 0.25rem;
+    overflow-wrap: anywhere;
+}
+
+#share-jobs:has(#share-one:not([hidden])) #share-choices {
+    max-height: min(46dvh, 28rem);
+}
+
+#share-one { background: transparent; color: var(--ink); }
+#share-one:disabled,
 #share-submit:disabled {
     opacity: 0.55;
     cursor: default;

@@ -4204,6 +4204,7 @@
         const choices = $id('share-choices');
         const status = $id('share-count');
         const send = $id('share-submit');
+        const one = $id('share-one');
         const fallback = $id('share-copy');
         const account = activeAccount;
         const selected = new Set();
@@ -4239,21 +4240,24 @@
         function update() {
             for (const { input } of rows) input.disabled = selected.size === 5 && !input.checked;
             send.disabled = selected.size < 2 || busy;
+            one.hidden = selected.size < 2 || location.origin !== 'https://producer-producer.com';
+            one.disabled = send.disabled;
             status.textContent = selected.size + ' selected';
             fallback.hidden = true;
             fallback.value = '';
         }
         choices.replaceChildren(...rows.map(row => row.label));
-        send.textContent = navigator.share ? 'Share jobs' : 'Copy links';
+        send.textContent = navigator.share ? 'Share each job' : 'Copy links';
+        one.textContent = navigator.share ? 'Share one link' : 'Copy one link';
         update();
         const close = () => {
             choices.replaceChildren();
             selected.clear();
             fallback.value = '';
-            send.onclick = null;
+            send.onclick = one.onclick = null;
         };
         dialog.addEventListener('close', close, { once: true });
-        const share = async () => {
+        const share = async (event) => {
             if (busy || selected.size < 2 || selected.size > 5 || !dialog.open) return;
             if (account !== activeAccount || state.statusFilter !== 'saved') return dialog.close();
             const selectedRows = [...selected].map(i => rows[i]);
@@ -4261,10 +4265,17 @@
                 status.textContent = 'Refresh your list and try again.';
                 return;
             }
-            const text = selectedRows.map(row => row.text.textContent + '\n' + publicJobUrl(row.job).href).join('\n\n');
-            const data = { title: selected.size + ' jobs · Producer-Producer', text };
+            const single = event.currentTarget === one;
+            const data = { title: selected.size + ' jobs · Producer-Producer' };
+            if (single) {
+                data.url = location.origin + '/jobs/shortlist/#jobs=' + selectedRows.map(row => row.job.id).join(',');
+                data.text = selectedRows.map(row => row.text.textContent).join('\n');
+            } else {
+                data.text = selectedRows.map(row => row.text.textContent + '\n' + publicJobUrl(row.job).href).join('\n\n');
+            }
+            const text = data.url || data.text;
             busy = true;
-            send.disabled = true;
+            send.disabled = one.disabled = true;
             try {
                 if (navigator.share && navigator.canShare?.(data) !== false) {
                     try {
@@ -4278,20 +4289,22 @@
                 if (send.onclick !== share || !dialog.open || account !== activeAccount) return;
                 try {
                     await navigator.clipboard.writeText(text);
-                    if (send.onclick === share) status.textContent = 'Links copied';
+                    if (send.onclick === share) status.textContent = single ? 'Link copied' : 'Links copied';
                 } catch {
                     if (send.onclick !== share) return;
                     fallback.hidden = false;
                     fallback.value = text;
+                    fallback.dataset.owner = single ? 'share-one' : 'share-submit';
+                    fallback.setAttribute('aria-label', single ? 'Select and copy shortlist link' : 'Select and copy job links');
                     fallback.focus();
                     fallback.select();
                 }
             } finally {
                 busy = false;
-                if (send.onclick === share) send.disabled = selected.size < 2;
+                if (send.onclick === share) send.disabled = one.disabled = selected.size < 2;
             }
         };
-        send.onclick = share;
+        send.onclick = one.onclick = share;
         dialog.showModal();
         rows[0].input.focus();
     }
@@ -4381,6 +4394,16 @@
         }
     }
 
+    function relatedSearch(job) {
+        if (!job?.title || !hasPublicPreview(job) || !/\bproducer\b/i.test(job.title)) return null;
+        const title = job.title.trim();
+        if (/\bfixed[ -]term\b/i.test(title)) return ['Fixed-term producers', 'fixed term producer'];
+        if (job.is_remote === true) return ['Remote producers', ''];
+        const role = title.match(/\b(senior|executive) producer\b/i)?.[1]?.toLowerCase();
+        if (role) return [role[0].toUpperCase() + role.slice(1) + ' producers', role + ' producer'];
+        return null;
+    }
+
     function addBrowseAllButton(container) {
         if (!state.sharedId) return;
         const button = document.createElement('button');
@@ -4392,7 +4415,28 @@
             $id(state.isMobile ? 'mobile-browse' : 'desktop-browse')
                 ?.querySelector('.listing-search')?.focus({ preventScroll: true });
         });
-        container.appendChild(button);
+        const related = relatedSearch(state.sharedJob);
+        if (!related) return container.appendChild(button);
+        const [label, query] = related;
+        const search = document.createElement('a');
+        const url = new URL('/', location.origin);
+        if (query) {
+            url.searchParams.set('q', query);
+            url.searchParams.set('locations', 'extended');
+        } else {
+            url.searchParams.set('category', 'producer');
+            url.searchParams.set('locations', 'remote');
+        }
+        const preview = searchPreviews.get(url.search);
+        search.href = location.origin === 'https://producer-producer.com' && preview
+            ? '/jobs/' + preview + '/' : url.href;
+        search.className = 'pp-related-jobs';
+        search.textContent = label;
+        const nav = document.createElement('nav');
+        nav.className = 'pp-related-nav';
+        nav.setAttribute('aria-label', 'Browse jobs');
+        nav.append(button, search);
+        container.appendChild(nav);
     }
 
     function renderListings() {
@@ -4855,7 +4899,7 @@
             event.preventDefault();
             event.stopPropagation();
             event.currentTarget.hidden = true;
-            $id('share-submit').focus();
+            $id(event.currentTarget.dataset.owner || 'share-submit').focus();
         });
         $id('skip-to-filters')?.addEventListener('click', () => $id('listing-location')?.focus());
         document.querySelectorAll('.location-select').forEach(select => {
