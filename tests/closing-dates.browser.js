@@ -122,6 +122,30 @@ async page => {
         await page.goto(shared.url);
         await label(2).waitFor();
         check(await label(2).textContent() === exact, 'Recipient did not see the precise cutoff');
+        // A tab that was open before the cutoff must still respect the deadline.
+        for (const [id, cutoff] of [[2, '2027-01-04T04:59:00Z'], [21, '2026-12-29T00:00:00Z']]) {
+            if (id === 21) {
+                await page.goto(origin + '/?job=21');
+                await label(id).waitFor();
+            }
+            const row = card(id);
+            const share = row.locator('.pp-job-link');
+            const apply = row.locator('.pp-action-link');
+            await share.waitFor();
+            await apply.waitFor();
+            const count = await page.evaluate(() => window.sent.length);
+            await page.evaluate(value => { window.now = value; }, cutoff);
+            await share.click();
+            check(await page.evaluate(() => window.sent.length) === count, 'An expired job was sent');
+            for (const link of [share, apply]) {
+                if (link === apply) await link.click();
+                check(await link.getAttribute('href') === null && await link.getAttribute('aria-disabled') === 'true',
+                    'An expired link remained active at ' + width);
+                check(await link.innerText() === 'Deadline passed', 'Missing link status');
+            }
+            check(await page.locator('#job-link-status').textContent() === 'The application deadline has passed.',
+                'Missing announcement for the expired action');
+        }
         await page.goto(origin + '/?job=18');
         await card(18).waitFor();
         check((await card(18).innerText()).includes('Outside the current feed'), 'Missing availability notice');

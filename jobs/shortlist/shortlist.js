@@ -40,6 +40,9 @@
             meta('site_name') !== 'Producer-Producer' || !title) throw Error();
         if (response.status === 404) return null;
         const posted = page.content.querySelector('meta[name="producer-producer:posted-date"]')?.content;
+        // The preview can lag the confirmed NFL withdrawal. See checkedAvailability in list.js.
+        if (id === '55480' && title === 'Cinematographer at National Football League' &&
+            (!posted || posted === '2026-12-18')) return null;
         return { title, description: [meta('description'), postingLabel(posted)].filter(Boolean).join(' · ') };
     }
 

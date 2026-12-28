@@ -40,13 +40,14 @@ async page => {
     const host='https://producer-producer.com';
     const previews = 'https://api2.producer-producer.com/jobs/';
     const ids=jobs.map(j=>j.id);
-    const skipped=[901,902,903,904];
+    const skipped=[901,902,903,904,905];
     const held=[...ids,...skipped];
     const extra=[
         {...jobs[0],id:901,is_active:false,title:'Closed opening'},
         {...jobs[0],id:902,filter_status:'fail',title:'Filtered opening'},
         {...jobs[0],id:903,closing_at:'2025-01-01T00:00:00Z',title:'Expired opening'},
         {...jobs[0],id:904,closing_date:'2025-01-01',title:'Past date'},
+        {...jobs[0],id:905,in_current_feed:false,title:'Older saved role'},
     ];
     const available=[...jobs,...extra];
     const check=(yes,msg)=>{if(!yes)throw Error(msg);};
@@ -78,7 +79,8 @@ async page => {
         }
         if(path==='/users/me/config')return fulfill({user_id:'synthetic-private',locations:['Washington, DC']});
         if(path==='/users/me/opportunities/statuses')return fulfill(Object.fromEntries(held.map(id=>[id,'todo'])));
-        if(path==='/users/me/opportunities')return fulfill(available.map(job=>({id:job.id+100000,opportunity_id:job.id,opportunity:job,status:'todo',score:91,user_id:'synthetic-private',ignore_reason:'private-status-only'})));
+        if(path==='/users/me/opportunities')return fulfill(available.map(job=>({id:job.id+100000,opportunity_id:job.id,opportunity:job.id===905?{...job,in_current_feed:undefined}:job,
+            in_current_feed:job.in_current_feed,status:'todo',score:91,user_id:'synthetic-private',ignore_reason:'private-status-only'})));
         unexpected.push(url.href);return route.abort();
     });
     await page.addInitScript(({ids})=>{
@@ -134,7 +136,8 @@ async page => {
         check(await trigger.count()===1,'Expected just one control');
         await trigger.click();
         await dialog.waitFor({state:'visible'});
-        check(await inputs.count()===8,'Closed, filtered or expired row in picker');
+        check(await inputs.count()===8,'Closed, filtered, expired or out-of-feed row in picker');
+        check(!(await labels.allTextContents()).some(text=>text.includes('Older saved role')),'Old role in shortlist');
         check(await inputs.evaluateAll(nodes=>nodes.every(n=>!n.checked)),'Preselected jobs');
         check(await submit.isDisabled() && await one.isHidden(),'Enabled before choosing two');
         check((await state()).active==='checkbox','Initial focus outside the picker');
@@ -158,7 +161,7 @@ async page => {
         await page.setViewportSize({width,height});
         await ready(seed);
         await trigger.waitFor({state:'visible'});
-        await page.waitForFunction(()=>document.querySelectorAll('.pp-card-wrap').length===12).catch(async e=>{throw Error('Saved '+seed+' '+JSON.stringify({errors,unexpected,requests,count:await page.locator('.pp-card-wrap').count()})+' '+e.message);});
+        await page.waitForFunction(()=>document.querySelectorAll('.pp-card-wrap').length===13).catch(async e=>{throw Error('Saved '+seed+' '+JSON.stringify({errors,unexpected,requests,count:await page.locator('.pp-card-wrap').count()})+' '+e.message);});
         const n=requests.length;
         const prior=await state();
         const geometry=await open();

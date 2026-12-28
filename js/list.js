@@ -2637,6 +2637,19 @@
         }
     }
 
+    // A verified withdrawal can precede the next import. Drop this exception
+    // once the API marks the posting inactive. Only the exact old record is affected.
+    function checkedAvailability(job) {
+        if (job?.id !== 55480 || job.is_active !== true ||
+            job.url !== 'https://job-boards.greenhouse.io/nflcareers/jobs/5503765008') return job;
+        // Absent from all 37 NFL jobs and Greenhouse returned "Job not found".
+        const checked = Date.parse('2026-12-28T20:34:23.832Z');
+        if ([job.source_updated_at, job.posted_date, job.employer_verified_at].some(date => listingTimestamp(date) > checked)) {
+            return job;
+        }
+        return { ...job, is_active: false };
+    }
+
     function dedupeListings(listings) {
         const seen = new Set();
         return listings.filter((item) => {
@@ -2652,6 +2665,7 @@
 
         return {
             ...item.opportunity,
+            in_current_feed: item.in_current_feed ?? item.opportunity.in_current_feed,
             score: item.score ?? item.opportunity.score,
             user_status: item.status,
             user_opportunity_id: item.id,
@@ -2687,7 +2701,7 @@
                 normalized.forEach(opp => setLocalStatus(opp.id, opp.user_status));
             }
 
-            return dedupeListings(normalized);
+            return dedupeListings(normalized).map(checkedAvailability);
         }
 
         return fetchFeed();
@@ -2712,7 +2726,7 @@
             if (batch.length < PAGE_SIZE) break;
         }
 
-        return dedupeListings(items);
+        return dedupeListings(items).map(checkedAvailability);
     }
 
     // Browsing and guest history can need the same page before either has
@@ -2784,7 +2798,7 @@
                 try {
                     const job = await window.api.getOpportunity(id);
                     if (generation !== guestHistoryGeneration) return;
-                    if (job?.id === id) guestHistory.set(id, job);
+                    if (job?.id === id) guestHistory.set(id, checkedAvailability(job));
                     else guestHistoryIncomplete = true;
                 } catch (error) {
                     if (generation !== guestHistoryGeneration) return;
@@ -2879,6 +2893,23 @@
             : '';
     }
 
+    function guardDeadline(link, opp) {
+        // A card can stay open across the cutoff. The Saved picker also
+        // checks availability at the moment a person shares.
+        if (!opp.closing_at && !opp.closing_date) return link;
+        link.addEventListener('click', event => {
+            if (!deadlinePassed(opp)) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            link.removeAttribute('href');
+            link.setAttribute('aria-disabled', 'true');
+            link.setAttribute('aria-label', 'Application deadline passed');
+            link.textContent = 'Deadline passed';
+            $id('job-link-status').textContent = 'The application deadline has passed.';
+        }, true);
+        return link;
+    }
+
     function originalLink(opp, mobile) {
         const url = opp.is_active === false || deadlinePassed(opp) ? null : safeExternalUrl(opp.url);
         if (!url) return null;
@@ -2889,7 +2920,7 @@
         link.rel = 'noopener noreferrer';
         link.textContent = mobile ? 'View original posting' : 'View posting ↗';
         link.setAttribute('aria-label', (mobile ? 'View original posting for ' : 'View posting for ') + shareContext(opp) + ' in a new tab');
-        return link;
+        return guardDeadline(link, opp);
     }
 
     function sharedJobLabel(opp) {
@@ -3087,7 +3118,8 @@
     }
 
     function jobLink(opp) {
-        return shareLink(publicJobUrl(opp), 'job', shareContext(opp, true), opp.title?.trim() || 'this role', sharedJobLabel(opp));
+        const link = shareLink(publicJobUrl(opp), 'job', shareContext(opp, true), opp.title?.trim() || 'this role', sharedJobLabel(opp));
+        return guardDeadline(link, opp);
     }
 
     function shareLink(url, kind, description, title, shareTitle) {
@@ -3792,6 +3824,7 @@
         const pay = /\b(?:hourly|per hour)\b|\/\s*(?:hr|hour)\b/i.test(raw) ? 'hourly' : '';
         const conditions = jobConditions(opp, title, location);
         if (pay) conditions.push(pay);
+        if (/\bday$/i.test(raw) && matchesPay(opp, { amount: 0, unit: 'day' })) conditions.push('dayrate');
         const metadata = [title, company, employerAlias, location, searchText(opp.department), ...conditions].join(' ');
         // Keep representation out of the free-text metadata. The words
         // “union crew” can describe the work rather than the appointment.
@@ -3956,11 +3989,14 @@
         const numbers = [...text.matchAll(/(^|\s|[>=≥])(\$?)((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(?:\s*(k\b))?(?=\s|[+/,]|$)/gi)];
         if (numbers.length !== 1) return null;
         const [match, boundary, symbol, number, thousands] = numbers[0];
-        const before = text.slice(0, numbers[0].index + boundary.length).trimEnd();
+        // In production, a day rate is a pay unit. “Daily news” is a format.
+        const before = text.slice(0, numbers[0].index + boundary.length).trimEnd()
+            .replace(/\b(?:per[ -])?day[ -]rates?\b/gi, 'daily rate')
+            .replace(/\b(?:per[ -])?hour[ -]rates?\b/gi, 'hourly rate');
         const after = text.slice(numbers[0].index + match.length).trimStart();
         // Leave the rest of the query for the usual role, location and date matching.
         const prefix = before.match(/(?:^|\s)(?:(?:(?:with|that)\s+)?(?:a\s+)?(?:(?:starting|base|annual|minimum|hourly|daily)\s+)?(?:salary|pay(?:ing|s)?|rate|compensation|earning|making|paid|hourly|daily)\b\s*(?:of\s*)?)?(?:(?:starting\s+at|at\s+least|at|at\s+or\s+above|minimum(?:\s+of)?|from|for|over|above|more\s+than|>=|>|≥)\s*)?$/i)?.[0].trim() || '';
-        const suffix = after.match(/^(?:(?:\+|(?:or|and)\s+(?:more|up|higher|above|over|better)\b|minimum\b|plus\b)\s*)?(?:(?:\/\s*|per\s+|an?\s+)(?:hr|hour|day|year|yr|annum)\b|(?:hourly|daily|annually|yearly)\b)?(?:\s*(?:USD|(?:(?:annual|base)\s+)?salary|pay|minimum|compensation)\b)?(?:\s*(?:(?:or|and)\s+(?:more|up|higher|above|over|better)|minimum|plus)\b)?/i)?.[0].trim() || '';
+        const suffix = after.match(/^(?:(?:\+|(?:or|and)\s+(?:more|up|higher|above|over|better)\b|minimum\b|plus\b)\s*)?(?:(?:US\s+)?dollars?\s+(?=(?:per\s+|an?\s+)(?:hour|day|year)\b))?(?:(?:\/\s*|per\s+|an?\s+)(?:hr|hour|day|year|yr|annum)\b|(?:day|hour)\s+rates?\b|(?:hourly|daily|annually|yearly)\b)?(?:\s*(?:USD|(?:(?:annual|base)\s+)?salary|pay|minimum|compensation)\b)?(?:\s*(?:(?:or|and)\s+(?:more|up|higher|above|over|better)|minimum|plus)\b)?/i)?.[0].trim() || '';
         const tail = after.slice(suffix.length).replace(/^,\s*/, '').trimStart();
         const remainder = before.slice(0, before.length - prefix.length).trimEnd();
         // Do not silently reinterpret a maximum, a range, a different
@@ -3969,7 +4005,7 @@
             || /\b(?:under|below|less than|at most|up to|max|maximum|between|around|budget|bonus|raising|raise|project|weekly|monthly|per (?:show|episode|shift|project))(?: of)?$/i.test(remainder)
             || otherCurrency.test(remainder) || otherCurrency.test(tail)
             || /(?:^|\s)(?:<|<=|≤)\s*$/.test(remainder) || /^[-–—/<]/.test(tail)
-            || /^(?:to\s+\$?\d|(?:or|and)\s+(?:less|below|under|lower)|max(?:imum)?|ceiling|per\b|an?\s+(?:week|month|project|shift|episode)|weekly|monthly|views?|followers?|subscribers?|audience|budget|bonus|project|range)\b/i.test(tail)) return null;
+            || /^(?:to\s+\$?\d|(?:or|and)\s+(?:less|below|under|lower)|max(?:imum)?|ceiling|per\b|(?:US\s+)?dollars?\s+(?:per\b|an?\s+(?:week|month|project|shift|episode))|an?\s+(?:week|month|project|shift|episode)|weekly|monthly|views?|followers?|subscribers?|audience|budget|bonus|project|range)\b/i.test(tail)) return null;
         const role = /\b(?:producers?|editors?|directors?|jobs?|roles?|production|remote)\b/i.test(remainder + ' ' + tail);
         if (!symbol && !(thousands && role) && !prefix && !suffix.includes('+') && !/(?:hour|day|year|hr|yr|salary|pay|minimum|USD)/i.test(suffix)) return null;
         const period = prefix + ' ' + suffix;
@@ -4043,6 +4079,8 @@
             .replace('today show', 'today').replace('fox and friends', 'fox friends');
         text = text.replace(/^(?:ep|e p)\b/, 'executive producer')
             .replace(/\b(?:ep|e p)\b(?= |$)/, token => /\bpodcast\b/.test(literal) ? 'executive producer' : token)
+            .replace(/\b(?:day rates?|daily rates?|paid (?:per day|by the day))\b/g, 'dayrate')
+            .replace(/\b(?:hourly rates?|hour rates?|paid (?:per hour|by the hour))\b/g, 'hourly')
             .replace(/\b(weekend|night|evening|overnight) shifts?\b/g, '$1')
             .replace(/\bnew jersey\b/g, 'nj').replace(/\bconnecticut\b/g, 'ct');
         // Parse an exclusion as a constraint, never as a request for that shift.
@@ -4103,7 +4141,7 @@
         // Consume its state with the city before checking for a state alone.
         const region = market?.region || text.match(/\b(?:nj|ct|wa|ny)\b/)?.[0];
         if (region && !market?.region) text = text.replace(region, ' ');
-        const qualifiers = ['parttime', 'fulltime', 'hybrid', 'onsite', 'hourly', 'weekend', 'night', 'overnight', 'evening',
+        const qualifiers = ['parttime', 'fulltime', 'hybrid', 'onsite', 'hourly', 'dayrate', 'weekend', 'night', 'overnight', 'evening',
             ...shiftExclusions, ...appointmentTypes];
         // Only a role or employment search calls for explicit representation.
         // Leave searches such as “union relations” as ordinary text searches.
@@ -5189,7 +5227,7 @@
             if (job?.id !== id || typeof job.is_active !== 'boolean' || job.filter_status === undefined) {
                 throw new Error('Could not read the job response.');
             }
-            if (job.is_active && ['pass', 'exception'].includes(job.filter_status) && !deadlinePassed(job)) {
+            if (checkedAvailability(job).is_active && ['pass', 'exception'].includes(job.filter_status) && !deadlinePassed(job)) {
                 if (typeof job.title !== 'string' || !job.title.trim() || typeof job.url !== 'string' || !job.url.trim()) {
                     throw new Error('Could not read the job response.');
                 }
