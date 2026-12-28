@@ -299,11 +299,10 @@ async (page) => {
         'A remote work requirement was dropped when combined with pay, hours or a city');
     check(await search('temporary') === '3' && await search('temp producer') === '3',
         'A short-term position was missed or managing temporary staff counted as temporary work');
-    check(await search('video editors') === '2,1,6', 'Title, direct skill and collaborator mentions were not ranked in order');
+    check(await search('video editors') === '2,1', 'Expected the title and direct editing work without the collaborator');
     check((await card(1).locator('.pp-search-excerpt').textContent()).includes('Edit video'), 'Direct editing duty was hidden');
     check(!(await card(2).locator('.pp-search-excerpt').count()), 'Redundant excerpt for the exact role title');
-    check((await card(6).locator('.pp-search-excerpt').textContent()).includes('Work with the video editor'),
-        'A collaborator mention was presented without context');
+    check((await search('work with the video editor')).split(',').includes('6'), 'A specific collaboration search lost the role');
     check(await search('NYC Sony') === '1', 'City alias did not combine with a skill');
     check(await search('part time') === '6', 'Benefits or department boilerplate matched part-time work');
     check(await search('part-time') === '6', 'Hyphenated part-time search changed the results');
@@ -737,12 +736,12 @@ async (page) => {
         'A publisher matched a job in the same city');
     check(await search('CBS News') === '23', 'A different division matched the newsroom');
     check(await search('producer') === '21,22,26', 'A colleague was mistaken for the advertised role');
-    check(await search('New York City video editors') === '23,21,22', 'Location displaced the exact title or matched a market');
-    check(await search('NYC video editor') === '23,21,22', 'Location aliases changed the ranking');
+    check(await search('New York City video editors') === '23,21', 'Location displaced the exact title or matched a market');
+    check(await search('NYC video editor') === '23,21', 'Location aliases changed the ranking');
     check(await search('producer in New York City') === '21,22,26', 'A second office was ignored');
     check(await search('New York, NY producer') === '21,22,26' && await search('NYC, NY producers') === '21,22,26',
         'A state abbreviation changed the role search');
-    check(await search('New York, New York video editor') === '23,21,22', 'The city changed the ranking of editing work');
+    check(await search('New York, New York video editor') === '23,21', 'The city changed the ranking of editing work');
     check(await search('Washington, D.C.') === '26' && await search('DC') === '26',
         'A pay region matched a city search or a second office was missed');
     check(await search('Washington') === '26', 'A newsroom bureau was mistaken for a workplace');

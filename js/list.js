@@ -1527,37 +1527,61 @@
         return null;
     }
 
+    const categoryDuties = {
+        podcast: /\b(?:podcasts? (?:episodes?|videos?|production|shows?|hosted|recordings?)|(?:production|recording|editing) (?:of|for) (?:[\w-]+ ){0,5}podcasts?|(?:produce|record|edit|develop|oversee|manage|pitch|host)(?:s|ing)? (?:[\w-]+ ){0,4}podcasts?|(?:branded|social) video, (?:and )?podcasts?|podcasts?, video series|(?:audio|digital), (?:digital, )?podcast, newsletter|politics podcast)\b/i,
+        video: /\b(?:video (?:series|shoots?|production|editing|content|podcast|producers?)|(?:tv|television) (?:production|news|traffic)|(?:launch|produce|develop)(?:ing)? (?:new )?video efforts|(?:full[- ]length|on[- ]air) (?:video|segments?)|live video (?:storytelling|coverage)|(?:sports?|remote) broadcasts?|camera operation|(?:edit|produce|shoot|direct|create|deliver|oversee|manage|distribute)(?:s|ing)? (?:[\w-]+ ){0,3}(?:videos?|films?|trailers)|(?:oversee|manage) (?:all aspects of )?post[- ]production)\b/i,
+        news: /\b(?:news (?:coverage|programming|podcast|stories|desk|show|bulletin)|(?:assign|edit|produce|write|cover) (?:[\w-]+ ){0,3}news|reporting on (?:hollywood|business|politics|government|sports|the economy)|(?:join|lead|manage) (?:the |our )?newsroom|(?:hire|manage|work with|supervise) (?:a team of )?(?:staff )?reporters|reporting teams .{0,48}publish .{0,25}articles|politics podcast|focus on political analysis|FOX News (?:Media|Channel) is (?:seeking|hiring|looking for))\b/i,
+        social: /\b(?:social (?:videos?|clips?|posts?|channels?|campaigns?|strategy|media accounts)|short[- ]form (?:vertical )?video clips?|(?:instagram|youtube|tiktok) (?:strategy|shorts|reels|series|surfaces)|(?:edit|write|publish|distribute|create|adapt|produce|post|optimize|translate|manage)(?:s|ing|ed)? .{0,65}\b(?:social media|social platforms|youtube|tiktok|instagram)|(?:caption|headline) copy for .{0,45}(?:social|youtube)|distribution (?:of|across) .{0,65}(?:social media|social platforms)|(?:social media programming|social-first video)|(?:engage audiences|audience engagement|packaging|segments work) .{0,64}(?:social platforms|social feeds|social formats))\b/i,
+    };
+    const nonMediaRole = /\b(?:software (?:engineer|developer)|(?:it|technical|technology|end user) support|accounting|general ledger|financial analyst|human resources|sales|subscriptions|client partnerships|media relations|data strategy|production technologies|product design|business development|game|games)\b/i;
+    const mediaRole = /\b(?:producer|production|editor|editorial|reporter|journalist|writer|showrunner|programming|creative|video|social|content|digital|broadcast|anchor|multimedia|audio|podcast|news|film|photo)\b/i;
+    const categoryIntro = /\b(?:the wall street journal engages readers|the washington post, you[’']ll help reinvent news|(?:our|the) (?:company|team) (?:publishes|produces|creates|runs|offers)|about (?:our|the) company|netflix is one of|we are a company|world-renowned newsroom|global news organization|(?:our|the) (?:network|publisher|organization|business|company) (?:is|offers|operates|publishes|produces|distributes)|(?:our|the) (?:channels?|brands?|portfolio) (?:include|span)|we (?:offer|publish|broadcast|produce|distribute) (?:a |an |the )?(?:wide range|variety|weekly|daily)|most watched television news channel|podcast stakeholders|status reporting|expense reporting|financial reporting|reporting configuration|(?:report|reporting) to (?:a|the|our) [^,.!?]{1,55}(?=[.!?]|$| while )|(?:support|assist) (?:the |a |our )?(?:video|podcast|social media) (?:department|team|staff) with (?:administrative|design|technical|software) (?:tasks?|tools?|support|requests?))\b/i;
+
     function matchesCategory(opp, cat) {
         if (cat === 'all') return true;
-        if (cat === 'producer') return /\bproducers?\b/i.test(opp.title || '');
-        var structuredCategory = categoryFromStructuredFields(opp);
-        if (structuredCategory === 'other') return false;
-        var map = {
-            news: ['news', 'editorial'],
-            podcast: ['podcast'],
-            video: ['video', 'television', 'film', 'streaming'],
-            social: ['social'],
+        const title = opp.title || '';
+        if (cat === 'producer') {
+            return /\bproducers?\b/i.test(title) ||
+                mediaRole.test(title) && !nonMediaRole.test(title) &&
+                /\b(?:seeking|looking for|hiring|serve as|act as|work as|take on the role of) (?:a |an |the )?(?:(?:senior|executive|creative|line|field|digital|video|on[- ]air|social|lead|associate) ){0,2}producer\b/i.test(listingDescription(opp).slice(0, 2100));
+        }
+        const category = categoryFromStructuredFields(opp);
+        if (category === 'other') return false;
+        const map = { news: ['news', 'editorial'], podcast: ['podcast'], video: ['video', 'television', 'film', 'streaming'], social: ['social'] };
+        if (map[cat]?.includes(category)) return true;
+        if (/\b(?:software (?:engineer|developer)|(?:it|technical|technology|end user) support)\b/i.test(title)) return false;
+        if (cat === 'video' && /\bvideo games?\b/i.test(title)) return false;
+        if (cat === 'social' && /\bsocial (?:impact|responsibility|worker|and environmental)\b/i.test(title)) return false;
+        const text = title + ' ' + (opp.department || '');
+        const direct = {
+            news: /\b(?:news|newsroom|journalis[mt]|reporters?|assignment editor|anchor|(?:investigative|local|community|regional|political) reporting|editorial|cnn|fox & friends|cbs mornings|dateline|60 minutes|meet the press|nightly news|today show|foia editor|opinion|newsletter (?:managing )?editor|local newsletters|reporting network|open source reporting|price reporting)\b/i,
+            podcast: /\b(?:podcasts?|podcasting|vodcasts?)\b/i,
+            video: /\b(?:videos?|videography|videographer|film(?:ing)?|tv|television|showrunner|cinematographer|director of photography|vodcasts?|camera(?:s| operator)?|youtube|vod|streaming|animation|trailer editor)\b/i,
+            social: /\b(?:social|tiktok|instagram|youtube|audience editor)\b/i,
         };
-        var categories = map[cat] || [];
-
-        if (structuredCategory && categories.includes(structuredCategory)) return true;
-
-        var text = ((opp.title || '') + ' ' + (opp.department || '')).toLowerCase();
-        if (cat === 'news' && /\b(?:dateline|60 minutes|meet the press|nightly news|today show)\b/.test(text)) return true;
-        if (cat === 'news' && /\b(?:crash|field|segment|show) producer\b/.test(text) && /\btoday\b/.test(text)) return true;
-        if (cat === 'news' && /\b(?:cbs news|nbc news|abc news|bbc news|cnn)\b/i.test(listingEmployer(opp))) return true;
-        const fallback = {
-            news: /\b(?:news|newsroom|journalis[mt]|report(?:er|ing)|assignment editor|anchor|broadcast|investigative reporting)\b/i,
-            podcast: /\b(?:podcasts?|podcasting|vodcasts?|audio producer|radio producer)\b/i,
+        if (direct[cat]?.test(text)) return true;
+        if (cat === 'news' && /\b(?:crash|field|segment|show) producer\b/i.test(text) && /\btoday\b/i.test(text)) return true;
+        if (nonMediaRole.test(title)) return false;
+        if (!categoryCache.has(opp)) {
+            const highlights = getBullets(opp).filter(line => !categoryIntro.test(line)).join(' ');
+            const duties = mediaRole.test(title) ? listingDescription(opp).slice(0, 4500)
+                .split(/\n+|[•●▪]+|(?<=[.!?])\s+(?=[A-Z0-9])/)
+                .filter(line => !employerIntro.test(line) && !categoryIntro.test(line))
+                .map(line => line.replace(/\b(?:video editing tools|video production, program management)\b/ig, ''))
+                .join('\n') : '';
+            categoryCache.set(opp, { highlights, duties, matches: {} });
+        }
+        const { highlights, duties, matches } = categoryCache.get(opp);
+        if (matches[cat] !== undefined) return matches[cat];
+        if (cat === 'social' && /\bsocial media feeds and other sources\b/i.test(highlights)) return categoryDuties.social.test(duties);
+        const summary = {
+            news: /\b(?:news|newsroom|journalis[mt]|reporters?|assignment editor|anchor|(?:investigative|local|community|regional|political) reporting)\b/i,
             video: /\b(?:videos?|videography|videographer|film(?:ing)?|television|showrunner|cinematographer|director of photography|vodcasts?|camera(?:s| operator)?|shoot(?:ing)? interviews?)\b/i,
-            social: /\b(?:social|tiktok|instagram|short-form|audience editor)\b/i,
+            podcast: direct.podcast,
+            social: /\b(?:social|tiktok|instagram|short[- ]form (?:vertical |social )?videos?|audience editor)\b/i,
         };
-        if (fallback[cat]?.test(text)) return true;
-        if (/\b(?:it|technical|technology|end user) support\b/i.test(text)) return false;
-        // Use the role-specific highlights, avoiding boilerplate about the
-        // employer's other brands, benefits and social channels.
-        if (!categoryCache.has(opp)) categoryCache.set(opp, getBullets(opp).join(' '));
-        return Boolean(fallback[cat]?.test(categoryCache.get(opp)));
+        matches[cat] = Boolean(summary[cat]?.test(highlights) || categoryDuties[cat]?.test(duties));
+        return matches[cat];
     }
 
     const postingHeadings = new Set([
@@ -2431,7 +2455,10 @@
             .replace(/[’']/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
             .replace(/\b(part|full) time\b/g, '$1time').replace(/\bon site\b/g, 'onsite')
             .replace(/\b(fixed|short|limited) term\b/g, '$1term')
-            .replace(/\b(producer|editor|director|journalist|videographer|photographer|sample|weekend|night|evening)s\b/g, '$1');
+            .replace(/\b(producer|editor|director|journalist|videographer|photographer|podcast|sample|weekend|night|evening)s\b/g, '$1')
+            .replace(/\bsr (?=(?:[a-z]+ ){0,2}(?:producer|editor|director|journalist)\b)/g, 'senior ')
+            .replace(/\bexec (?=producer\b)/g, 'executive ')
+            .replace(/\btv\b/g, 'television');
     }
 
     function shiftConditions(opp, title) {
@@ -2525,7 +2552,8 @@
         const company = searchText(opp.company_name);
         const notes = postingNotes(opp);
         const place = getLocation(opp);
-        const location = searchText([place, opp.location_raw, notes.alternative?.city].join(' '));
+        const location = searchText([place, opp.location_raw, notes.alternative?.city].join(' '))
+            .replace(/\bunited states of america\b/g, 'united states');
         const cities = new Set([...(place || '').split(' · '), notes.alternative?.city].map(cityKey));
         if (cities.has('burbank ca') && notes.mode && hybridOffice.test(notes.mode)
             && /\b(?:newsroom|office) in (?:Washington,? D\.?C\.? or )?Los Angeles\b/i.test(notes.mode)) {
@@ -2578,9 +2606,15 @@
     function matchingExcerpt(opp, phrase, requireDuty) {
         const needle = ' ' + phrase + ' ';
         const lines = postingNotes(opp).lines.filter(line => (' ' + searchText(line) + ' ').includes(needle));
-        const duty = lines.find(line => !employerIntro.test(line) && (
+        if (phrase === 'podcast') {
+            const opening = lines.find(line => !employerIntro.test(line) &&
+                /\b(?:hiring|seeking|looking for)\b.{0,100}\b(?:producer|editor|director)\b/i.test(line));
+            if (opening) return shortExcerpt(opening, phrase);
+        }
+        const duty = lines.find(line => !employerIntro.test(line) &&
+            !(requireDuty && /\b(?:operates the|portfolio includes|our brands include|video games?|video producers?)\b/i.test(line)) && (
             /\b(?:edit|cut|produce|shoot|create|make|deliver|assemble|oversee|manage|develop|direct|publish|write)(?:s|ing|ed)?\b/i.test(line)
-            || /\b(?:video production|video editing|video journalism|video content|video storytelling)\b/i.test(line)
+            || /\b(?:video production|video editing|video journalism|video content|video storytelling|video clips?|video programming|video packaging|select compelling video)\b/i.test(line)
         ));
         const line = duty || (!requireDuty && lines.find(item => !employerIntro.test(item)));
         return shortExcerpt(line, phrase);
@@ -2589,29 +2623,37 @@
     function videoEditingRank(opp) {
         const lines = postingNotes(opp).lines.filter(line => !employerIntro.test(line));
         const applicant = lines.find(line => /\b(?:candidate|you(?:'ll|’ll| will| are)|seeking|looking for|as (?:a|an))\b.{0,55}\bvideo (?:producer\/)?editors?\b/i.test(line));
-        const skill = lines.find(line => /\b(?:video[- ]editing|(?:edit(?:ing|s)?|cut)\s+(?:[a-z-]+\s+){0,2}videos?|edit and (?:publish|produce|deliver) (?:[a-z-]+\s+){0,2}videos?)\b/i.test(line));
-        const mention = lines.find(line => /\bvideo editors?\b/i.test(line));
-        const line = applicant || skill || mention;
+        const skill = lines.find(line => !/\b(?:video editing tools|video editing and production platforms|motion design, video editing, or data visualization|feedback on story edits)\b/i.test(line) &&
+            /\b(?:video[- ]editing|(?:edit(?:ing|s)?|cut)\s+(?:[a-z-]+\s+){0,2}videos?|edit and (?:publish|produce|deliver) (?:[a-z-]+\s+){0,2}videos?)\b/i.test(line));
+        const line = applicant || skill;
         if (!line) return 0;
         searchExcerpts.set(opp, shortExcerpt(line, 'video'));
-        return applicant ? 4 : skill ? 3 : 1;
+        return applicant ? 4 : 3;
     }
 
     function searchIntent(value) {
         // Resolve employer names before looking for a city. A query for the
         // New York Post should never match a job that says "post a video".
         const literal = searchText(value);
-        let text = literal;
-        const publisher = text.match(/\b(?:the )?(?:(?:new york|ny) (?:post|times)|washington post|cbs news)\b(?! production\b)/);
+        let text = literal.replace(/^(?:ep|e p)\b/, 'executive producer')
+            .replace(/\bnew jersey\b/g, 'nj').replace(/\bconnecticut\b/g, 'ct');
+        const publisher = text.match(/\b(?:the )?(?:(?:new york|ny) (?:post|times)|washington post|wall street journal|cbs(?: news)?|fox(?: news(?: media| channel)?| corporation)?|nbc news|nbc sports|nbcuniversal|nbc|espn|cnn|wabc|abc(?! news)|nyt|nytimes|wapo|wsj|wbd|nbcu|disney|hearst(?: magazines)?|npr|vox(?: media)?|netflix|atlantic|politico|dow jones|semafor)\b(?! production\b)/);
         let company = '';
         if (publisher) {
-            company = publisher[0].replace(/^the /, '').replace(/^ny /, 'new york ');
+            const name = publisher[0].replace(/^the /, '').replace(/^ny /, 'new york ');
+            company = ({ nyt: 'new york times', nytimes: 'new york times', wapo: 'washington post',
+                wsj: 'wall street journal', wbd: 'warner bros discovery', nbc: 'nbcuniversal', nbcu: 'nbcuniversal',
+                abc: 'wabc', 'fox news media': 'fox news', 'fox news channel': 'fox news' })[name] || name;
             text = text.replace(publisher[0], ' ');
         }
         text = text.replace(/\bd c\b/g, 'dc');
         const city = cityNames.find(([, pattern]) => pattern.test(text))
             || (/\bwashington\b/.test(text) ? ['washington', /\bwashington\b/] : null);
         if (city) text = text.replace(new RegExp(city[1], 'g'), ' ');
+        // A city can be an alternate office described only in the posting.
+        // Consume its state with the city before checking for a state alone.
+        const region = text.match(/\b(?:nj|ct)\b/)?.[0];
+        if (region) text = text.replace(region, ' ');
         const qualifiers = ['parttime', 'fulltime', 'hybrid', 'onsite', 'hourly', 'weekend', 'night', 'evening', ...appointmentTypes];
         const words = text.replace(/\btemp\b/g, 'temporary').trim().split(/\s+/).filter(Boolean);
         const conditions = words.filter(term => qualifiers.includes(term));
@@ -2620,14 +2662,14 @@
             words.some(word => roleNames.includes(word)))) {
             conditions.push('remote');
         }
-        const hasQualifier = city || company || conditions.length;
+        const hasQualifier = city || company || region || conditions.length || words.some(term => roleNames.includes(term)) && words.includes('television');
         const multipleRoles = words.filter(word => roleNames.includes(word)).length > 1;
         const rest = words.filter(term => !conditions.includes(term) && !(multipleRoles && term === 'and')
-            && !(hasQualifier && ['in', 'at', 'for', 'and'].includes(term)));
-        return { literal, company, city: city?.[0], conditions, query: rest.join(' '), terms: [...new Set(rest)] };
+            && !(hasQualifier && ['in', 'at', 'for', 'and'].includes(term)) && !(city && term === 'near'));
+        return { literal, company, city: city?.[0], region, conditions, query: rest.join(' '), terms: [...new Set(rest)] };
     }
 
-    const rolePattern = target => new RegExp('\\b(?:seeking|hiring|looking for|serve as|as (?:a|an|the)|role for)\\b' +
+    const rolePattern = target => new RegExp('(?:\\b(?:seeking|hiring|looking for|serve as|role for|you(?:ll| will) (?:work|act) as)\\b|^(?:work|act) as\\b|^as (?:a|an|the)\\b)' +
         '(?: [a-z]+){0,5} ' + target + '\\b');
     const advertisedRoles = new Map(roleNames.map(name => [name, rolePattern(name)]));
 
@@ -2647,10 +2689,30 @@
         return (' ' + text + ' ').includes(' ' + word + ' ');
     }
 
+    function employerMatches(opp, name, company, title) {
+        if (containsTerm(company, name) || containsTerm(searchText(listingEmployer(opp)), name)) return true;
+        const department = searchText(opp.department);
+        if (name === 'nbc news' && company === 'nbcuniversal' && /\b(?:dateline|today)\b/i.test(title)) return true;
+        if (name === 'cnn' || name === 'espn' || name === 'wabc') {
+            return containsTerm(title, name) || containsTerm(department, name);
+        }
+        if (name === 'fox news' && company === 'fox corporation') {
+            return /\b(?:overview of the company|job description)\s+fox news (?:media|channel)\b/i.test(listingDescription(opp).slice(0, 1300));
+        }
+        if (name === 'wall street journal' && company === 'dow jones') {
+            return /\b(?:wsj|wall street journal)\b/i.test(listingDescription(opp).slice(0, 1200));
+        }
+        if (name === 'cbs news' || name === 'nbc news' || name === 'nbc sports') {
+            return company.startsWith(name.slice(0, 3)) &&
+                (containsTerm(title, name) || containsTerm(searchBody(opp), name));
+        }
+        return false;
+    }
+
     function searchRank(opp, intent) {
         const { query, terms } = intent;
         const contains = containsTerm;
-        if (!intent.city && !intent.company && !intent.conditions.length) {
+        if (!intent.city && !intent.region && !intent.company && !intent.conditions.length) {
             if (!query) return 1;
             if (advertisedRoles.has(query)) {
                 // A role alone needs neither a location index nor a scan of every benefit and policy.
@@ -2661,15 +2723,18 @@
         }
         const { title, company, metadata, cities, conditions, remoteCities } = searchFields(opp);
         if (intent.city && !cities.has(intent.city)) return 0;
-        const cbsNews = intent.company === 'cbs news' && company === 'cbs'
-            && (contains(title, 'cbs news') || contains(searchBody(opp), 'cbs news'));
-        if (intent.company && !contains(company, intent.company) && !cbsNews) return 0;
+        if (intent.region && intent.region !== (opp.state || '').toLowerCase() &&
+            !locationChoices(opp.location_raw || '').some(place => place.toLowerCase().endsWith(', ' + intent.region))) return 0;
+        if (intent.company && !employerMatches(opp, intent.company, company, title)) return 0;
         if (intent.city && intent.conditions.includes('remote') && remoteCities && !remoteCities.has(intent.city)) return 0;
         // A word such as "hybrid" can be part of the actual job title.
         // A search for the entire title should still find that posting.
         if (query && (intent.literal === title || intent.literal === company + ' ' + title)) return 6;
         if (intent.conditions.some(term => !conditions.includes(term))) return 0;
         if (!query) return 1;
+        // A media chip already establishes the format, including video podcasts.
+        if (query === 'podcast' && state.category === 'podcast') return contains(title, query) ? 6 : 3;
+        if (query === 'podcast' && /\bvodcasts?\b/i.test(opp.title || '')) return 4;
         // Interviewing someone remotely does not make the opening remote.
         if (terms.includes('remote') && !opp.is_remote && !contains(searchBody(opp), query)) return 0;
         if (contains(title, query)) return 6;
@@ -2684,14 +2749,31 @@
             return 2;
         }
         if (terms.every(term => contains(title, term))) return 4;
+        if (terms.includes('producer') && (terms.includes('video') || terms.includes('audio')) &&
+            /\bgames?\b/.test(title) && !terms.some(term => /^games?$/.test(term))) return 0;
         // Searching for a role should find the person being hired. "Work
         // with producers" is useful context, but isn't a producer opening.
         const missing = terms.filter(term => !contains(metadata, term));
         const roles = terms.filter(term => roleNames.includes(term));
         const roleInBody = roles.find(term => !contains(title, term));
-        // "In line with company policy" is not evidence of a line producer.
-        if (contains(query, 'line producer') && !contains(title, 'line producer') && !contains(searchBody(opp), 'line producer')) {
-            return 0;
+        // A reader can ask for collaboration as a duty. Match the whole phrase
+        // without turning an adjacent colleague's title into the advertised job.
+        if (roles.length && /^(?:work|partner|collaborate) with (?:the |a |an )?/.test(query)) {
+            const line = postingLines(opp).find(item => !employerIntro.test(item) && contains(searchText(item), query));
+            if (!line) return 0;
+            searchExcerpts.set(opp, shortExcerpt(line, query));
+            return 2;
+        }
+        // A role that the applicant manages or reports to is not this opening.
+        const qualified = query.match(/\b(?:executive|associate|assistant|senior|line|supervising|managing|field|booking|segment|creative) (?:producer|editor|director)\b/);
+        // "Senior Staff Editor" satisfies "senior editor" even when the
+        // employer inserts another word in the title.
+        if (qualified && !qualified[0].split(' ').every(term => contains(title, term))) {
+            const advertised = rolePattern(qualified[0]);
+            const line = postingNotes(opp).lines.find(item => !employerIntro.test(item) && advertised.test(searchText(item)));
+            if (!line || missing.some(term => !contains(searchText(line), term))) return 0;
+            searchExcerpts.set(opp, shortExcerpt(line, qualified[0]));
+            return 2;
         }
         // A producer who edits video is relevant even without "editor" in
         // the title. Keep the existing distinction between work and a colleague.
@@ -2701,8 +2783,19 @@
         }
         if (roleInBody) return advertisedRoleRank(opp, roleInBody, roles, missing);
         if (!missing.length) return 3;
+        if (roles.length && missing.length === 1 && missing[0] === 'podcast' && /\bvodcasts?\b/i.test(opp.title || '')) return 3;
+        if (roles.length && missing.length === 1 && missing[0] === 'television') {
+            if (/\b(?:dateline|cbs mornings|fox friends|cnn vod|cnn visual investigations|wabc|today)\b/i.test(title)) return 3;
+            const line = postingLines(opp).find(item => !employerIntro.test(item) &&
+                !/\b(?:our brands|network includes|our company|our portfolio|entertainment services|NBA TV|tv series, films, games)\b/i.test(item) &&
+                /\b(?:television (?:production|programming|audience|producer)|tv (?:producer|traffic producer|news producer)|(?:morning|broadcast) television|(?:cable|network) news (?:show|program)|(?:studio|live) broadcasts?|(?:fox news (?:media|channel) is (?:seeking|looking for|hiring))|on[- ]air segments?)\b/i.test(item) && !/\bradio\b/i.test(item));
+            if (!line || /\bradio\b/i.test(listingDescription(opp).slice(0, 850)) && !/\b(?:tv|television)\b/i.test(line)) return 0;
+            searchExcerpts.set(opp, shortExcerpt(line, 'television'));
+            return 2;
+        }
         const body = searchBody(opp);
-        if (contains(body, query)) {
+        if (contains(body, query) && !(roles.length && missing.length === 1 &&
+            ['video', 'audio', 'photo'].includes(missing[0]))) {
             const excerpt = matchingExcerpt(opp, query, false);
             if (excerpt) searchExcerpts.set(opp, excerpt);
             return 2;
