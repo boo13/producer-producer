@@ -7,11 +7,15 @@ async page => {
         source: 'workday', city: 'New York', state: 'NY', first_seen: new Date().toISOString(),
         url: 'https://example.com/jobs/15', is_active: true, filter_status: 'pass',
         description: 'Produce video interviews for the evening broadcast.', score: 84,
+        match_reasons: ['The title points to video work.'],
     };
     const other = { ...job, id: 20, title: 'Audio Producer', department: 'Audio', url: 'https://example.com/jobs/20' };
     const errors = [];
     let feedFailed = false;
+    let feeds = 0;
     let details = 0;
+    let retryAvailable = false;
+    let slowResponse;
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', async route => {
         const url = new URL(route.request().url());
@@ -19,7 +23,10 @@ async page => {
         const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
         const path = url.pathname.replace(/^\/v1/, '');
         if (path === '/health') return json({ status: 'ok' });
-        if (path === '/opportunities/feed') return feedFailed ? json({ detail: 'Unavailable' }, 503) : json([job, other]);
+        if (path === '/opportunities/feed') {
+            feeds++;
+            return feedFailed ? json({ detail: 'Unavailable' }, 503) : json([job, other]);
+        }
         if (path === '/opportunities/15') {
             details++;
             return json(job);
@@ -29,6 +36,15 @@ async page => {
         if (path === '/opportunities/23') return json({}, 404);
         if (path === '/opportunities/24') return json({}, 503);
         if (path === '/opportunities/25') return json(job);
+        if (path === '/opportunities/26') {
+            if (!retryAvailable) return json({}, 503);
+            await new Promise(resolve => { slowResponse = resolve; });
+            return json({ ...job, id: 26 });
+        }
+        if (path === '/opportunities/27') {
+            await new Promise(resolve => { slowResponse = resolve; });
+            return json({}, 503);
+        }
         return route.abort();
     });
     await page.addInitScript(() => {
@@ -76,20 +92,30 @@ async page => {
     await action.click();
     check(await action.textContent() === 'Open job link' && await action.getAttribute('role') === null,
         'A browser without clipboard access lost its ordinary job link');
+    const previousFeeds = feeds;
     await action.click();
     await card.locator('.pp-action-link').waitFor();
     check(page.url() === link && await page.title() === 'Video Producer at CNN · Producer-Producer', 'Shared page title or URL is wrong');
-    check(details === 0, 'An available role was fetched twice');
+    check(details === 1 && feeds === previousFeeds, 'The direct link requested more than the shared job');
+    check((await card.locator('.pp-match summary').textContent()).includes('84/100'), 'Shared job lost its public score');
     const boardTitle = await page.evaluate(() => document.querySelector('meta[property="og:title"]').content);
     await page.click('#m-feed .pp-browse-all');
+    await page.locator('#m-feed [data-opportunity-id="20"]').waitFor();
     check(await page.title() === boardTitle, 'Leaving a shared job kept the old tab title');
     check(await page.locator('#m-feed .pp-card-wrap').count() === 2, 'Browse all failed after sharing');
+    check(feeds === previousFeeds + 1, 'Browsing did not load exactly one feed');
+    await page.goBack();
+    await card.locator('.pp-action-link').waitFor();
+    check(page.url() === link && feeds === previousFeeds + 1, 'Back did not restore just the shared job');
+    await page.goForward();
+    await page.locator('#m-feed [data-opportunity-id="20"]').waitFor();
+    check(!page.url().includes('job='), 'Forward did not restore the board');
 
     // The direct route must still work when the list is down. Browsing all retries the list.
     feedFailed = true;
     await page.goto(link);
     await card.locator('.pp-action-link').waitFor();
-    check(details === 1 && await page.locator('#m-feed .pp-card-wrap').count() === 1, 'Direct lookup failed');
+    check(details === 3 && await page.locator('#m-feed .pp-card-wrap').count() === 1, 'Direct lookup failed');
     check(await card.locator('.pp-data-loc').textContent() === 'New York, NY', 'The recipient lost the job location');
     check(await page.locator('#m-error').isHidden(), 'Feed errors overshadowed a working job link');
     feedFailed = false;
@@ -106,7 +132,41 @@ async page => {
             document.elementFromPoint(rect.left + 12, rect.top + rect.height / 2) === button;
     }), 'The sticky header covered Browse all jobs');
     await browse.click();
+    await page.locator('#company-list [data-opportunity-id="20"]').waitFor();
     check(await page.locator('#company-list .pp-card-wrap').count() === 2, 'The desktop return action was blocked');
+    await page.setViewportSize({ width: 1360, height: 844 });
+    await page.goto(link);
+    await page.locator('#company-list .pp-action-link').waitFor();
+    check(await page.evaluate(() => document.querySelector('h1').getBoundingClientRect().top >=
+        document.querySelector('.header').getBoundingClientRect().bottom), 'The header cut through the heading');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(origin + '/?job=26');
+    await page.locator('#m-error .listing-retry').waitFor();
+    const beforeRetry = feeds;
+    retryAvailable = true;
+    await page.click('#m-error .listing-retry');
+    await page.locator('#m-feed .m-empty-title').filter({ hasText: 'Loading job' }).waitFor();
+    check(await page.locator('#m-error').isHidden(), 'A stale error remained visible during retry');
+    slowResponse();
+    await page.locator('#m-feed [data-opportunity-id="26"] .pp-action-link').waitFor();
+    check(feeds === beforeRetry, 'Retry downloaded the full board');
+    slowResponse = undefined;
+    await page.goto(origin + '/?job=27');
+    await page.locator('#m-feed .pp-browse-all').waitFor();
+    await page.locator('#mobile-browse .listing-search').fill('audio');
+    await page.keyboard.press('Enter');
+    await page.locator('#m-feed [data-opportunity-id="20"]').waitFor();
+    slowResponse();
+    await page.waitForResponse(response => response.url().endsWith('/opportunities/27'));
+    check(await page.locator('#m-error').isHidden(), 'The abandoned job showed an error on the board');
+    await page.setViewportSize({ width: 1024, height: 540 });
+    const beforeInvalid = feeds;
+    for (const invalid of ['abc', '0', '-1', '999999999999999999999999']) {
+        await page.goto(origin + '/?job=' + invalid);
+        await page.locator('.empty-state').filter({ hasText: 'invalid' }).waitFor();
+        check(feeds === beforeInvalid && await page.locator('.pp-action-link').count() === 0,
+            'A malformed link silently opened the board');
+    }
     feedFailed = true;
     for (const id of [21, 22, 23, 25]) {
         await page.goto(origin + '/?job=' + id);
