@@ -13,6 +13,13 @@ async page => {
         salary_min: 191300, salary_max: 256500, salary_raw: '$191,300 - $256,500',
     };
     const hiring = 'The hiring range for this position in Anaheim, CA is $191,300 - $256,500 per year.';
+    const weekly = 'The hiring range for this position in Bristol, CT is $78,640 to $108,130 per year ' +
+        'based on a 40 hour work week. The amount of hours scheduled per week may vary based on business needs.';
+    const editor = {
+        title: 'Video Editor', company_name: 'Disney', department: 'ESPN', city: 'Bristol', state: 'CT',
+        location_raw: 'Bristol, Connecticut, United States of America', description: weekly,
+        salary_min: 78640, salary_max: 108130, salary_raw: '$78,640 - $108,130',
+    };
     const jobs = [
         { company_name: 'Disney', description: hiring, posted_date: ago(50), source_updated_at: ago(6) },
         { description: hiring.replace('Anaheim', 'Burbank'), first_seen: ago(3), posted_date: ago(3) },
@@ -25,6 +32,9 @@ async page => {
         { description: 'Work on a contract basis.', salary_raw: '$40 to $60 per hour',
             salary_min: 83200, salary_max: 124800 },
         { description: 'Book guests.', salary_min: null, salary_max: null, salary_raw: null },
+        editor,
+        { ...editor, description: weekly.replace('40 hour work week', '40 hour work week elsewhere') },
+        { ...editor, description: weekly.replace('78,640', '87,640') },
     ].map((job, i) => ({ ...base, id: i + 1, url: 'https://example.com/jobs/' + (i + 1), ...job }));
     await page.addInitScript(() => {
         window.sent = [];
@@ -58,6 +68,8 @@ async page => {
         check(await pay(3) === '$165k–$190k · Commission eligible', 'Base and commission were conflated');
         check((await pay(4)).endsWith('Varies by location'), 'The compensation range varies by location');
         check(await pay(5) === '$65k–$80k', 'An ordinary variable offer was treated as a scoped range');
+        check(await pay(9) === '$78,640–$108,130/yr · 40 hr/week basis', 'Lost the weekly pay basis');
+        check(!(await pay(10)).includes('basis') && !(await pay(11)).includes('basis'), 'Guessed the weekly basis');
         check((await date(1).textContent()).startsWith('Updated '), 'Default date lost the recent employer update');
         const sort = page.locator(filter + ' .listing-sort');
         const selectSort = async value => {
@@ -78,7 +90,7 @@ async page => {
         await page.waitForFunction(selector =>
             document.querySelector(selector + ' .pp-card-wrap')?.dataset.opportunityId === '2', root);
         const ids = await page.locator(root + ' .pp-card-wrap').evaluateAll(cards => cards.map(c => c.dataset.opportunityId));
-        check(ids.join() === '2,3,5,1,4,6,7,8', 'Unconfirmed or nonannual pay outranked known annual rates: ' + ids);
+        check(ids.join() === '2,3,9,10,11,5,1,4,6,7,8', 'Unconfirmed or nonannual pay outranked known annual rates: ' + ids);
         await card(1).locator('.pp-card-toggle').click();
         const dates = await date(1).allTextContents();
         check(dates.length === 3 && dates[0].startsWith('Posted ') && dates[1].startsWith('Updated ') && dates[2].startsWith('Added '),
@@ -90,6 +102,12 @@ async page => {
         await page.goto(origin + '/?job=1');
         await card(1).locator('.pp-data-sal').waitFor();
         check((await pay(1)).endsWith('Anaheim range'), 'Shared card dropped the pay qualifier');
+        await page.goto(origin + '/?job=9');
+        await card(9).locator('.pp-work').waitFor();
+        check((await card(9).locator('.pp-work').innerText()).includes('Weekly hours may vary'), 'Hours looked guaranteed');
+        await card(9).locator('.pp-job-link').click();
+        const weeklyShare = await page.evaluate(() => window.sent.at(-1));
+        check(weeklyShare.text.includes('40 hr/week basis'), 'Shared pay lost its weekly basis');
     }
     check(!errors.length, errors.join('\n'));
 }

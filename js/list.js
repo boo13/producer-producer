@@ -636,6 +636,7 @@
         if (payNotesCache.has(opp)) return payNotesCache.get(opp);
         let scope = opp.pay_scope || '';
         let commission = false;
+        let hourBasis = 0;
         if (!scope && opp.salary_min && opp.salary_max) {
             const text = listingDescription(opp).replace(/\s+/g, ' ');
             commission = /\b(?:annual base(?: salary)?|base salary|base pay)\. (?:This (?:position|role) is )?eligible for commission\b/i.test(text);
@@ -648,12 +649,19 @@
                 const sameOffice = cityKey(opp.city) === cityKey(local[1]) && opp.state?.toUpperCase() === state;
                 if (!sameOffice || opp.is_remote || locationChoices(opp.location_raw || '').length) {
                     scope = local[1] + (opp.state?.toUpperCase() === state ? '' : ', ' + state) + ' range';
+                } else {
+                    // The employer's calculation basis need not be the hours actually scheduled.
+                    const basis = text.slice(local.index + local[0].length).match(
+                        /^ based on a ([1-9]\d?)[ -]hour work ?week\. The amount of hours scheduled per week may vary based on business needs\.?/i);
+                    if (basis && Number(basis[1]) <= 60 && !nonAnnualRate.test(opp.salary_raw || '')) {
+                        hourBasis = Number(basis[1]);
+                    }
                 }
             } else if (/\b(?:compensation|salary|pay) range (?:will |may )?var(?:y|ies) (?:based on|by) location\b/i.test(text)) {
                 scope = 'Varies by location';
             }
         }
-        const notes = { scope, commission };
+        const notes = { scope, commission, hourBasis };
         payNotesCache.set(opp, notes);
         return notes;
     }
@@ -677,8 +685,12 @@
             if (annual) label += '/yr';
         }
         // Keep qualifications with the amount on cards, overlays and shared links.
-        const { scope, commission } = payNotes(opp);
+        const { scope, commission, hourBasis } = payNotes(opp);
         if (scope) return label + ' · ' + scope;
+        if (hourBasis) {
+            const unit = /\b(?:annual|yearly|per year)\b|\/yr\b/i.test(label) ? '' : '/yr';
+            return label + unit + ' · ' + hourBasis + ' hr/week basis';
+        }
         return commission ? label + ' · Commission eligible' : label;
     }
 
@@ -1446,6 +1458,7 @@
         if (lines.some(line => /^No relocation assistance will be provided\.?$/i.test(line))) {
             workplace.push('No relocation assistance.');
         }
+        if (payNotes(opp).hourBasis) workplace.push('Weekly hours may vary with business needs.');
         const noBenefits = lines.find(line => /^This is a non-staff, fixed term position without benefits based in [a-z ,.'-]{2,54}\.?$/i.test(line));
         if (noBenefits) workplace.push(noBenefits);
         const apply = applicationDetails(lines, allLines, opp.closing_at && closingLabel(opp));
@@ -2367,6 +2380,10 @@
 
     let visibleReferences = new Set();
 
+    function regularTravelLabel(line) {
+        return line?.replace(/^remote (?:ok|allowed|permitted) with regular travel to /i, 'Regular travel to ').replace(/\.$/, '');
+    }
+
     function shareContext(opp) {
         // Only public listing details belong in a message. Show all offices,
         // even if the visitor's preferences hide them on their own feed.
@@ -2379,7 +2396,8 @@
         const rate = /^(?:pay|salary) not listed\.?$/i.test(pay) ? '' : pay;
         // A public requisition distinguishes applications even when title and pay match.
         const reference = publicWorkdayReference(opp);
-        return [title, office, rate, reference, closingLabel(opp)].filter(Boolean).join(' · ');
+        const travel = regularTravelLabel(postingNotes(opp).remoteTravel);
+        return [title, office, travel, rate, reference, closingLabel(opp)].filter(Boolean).join(' · ');
     }
 
     function jobLink(opp) {
@@ -2676,8 +2694,7 @@
         const office = attendance || (familiar && !hours ? place || (weekly ? 'Weekly office attendance' : onsite ? 'On-site' : '') : '');
         const policy = policyLine && !office && !/\bhybrid\b/i.test(place || '') ? workMode(policyLine) : '';
         const part = partTime && !/\bpart[- ]time\b/i.test(opp.title || '') ? 'Part-time' : '';
-        const secondary = alternative ? remoteOfficeLabel(alternative) :
-            remoteTravel?.replace(/^remote (?:ok|allowed|permitted) with regular travel to /i, 'Regular travel to ').replace(/\.$/, '');
+        const secondary = alternative ? remoteOfficeLabel(alternative) : regularTravelLabel(remoteTravel);
         const travel = travelLimit ? 'Travel up to ' + travelLimit.match(/\d+%/)[0] :
             workplace.some(line => /^Ability to travel with short notice both domestically and internationally\.?$/i.test(line)) ?
                 'Travel on short notice' : '';
