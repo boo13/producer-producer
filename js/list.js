@@ -2333,11 +2333,11 @@
         loadExtraJobs('olderJobs', 'eligible', 'older');
     }
 
-    function sortListings(listings) {
-        if (state.sort === 'recommended') return listings;
+    function sortListings(listings, sort = state.sort) {
+        if (sort === 'recommended') return listings;
         const value = (opp) => {
-            if (state.sort === 'score') return opp.score ?? -1;
-            if (state.sort === 'pay') {
+            if (sort === 'score') return opp.score ?? -1;
+            if (sort === 'pay') {
                 const raw = listedPay(opp);
                 // Keep quoted rates ahead of missing pay without annualizing
                 // a freelance day, hour or other incomparable amount.
@@ -2349,7 +2349,7 @@
                 }
                 return /\d/.test(raw) || opp.salary_max > 0 || opp.salary_min > 0 ? -1 : -2;
             }
-            return listingTimestamp(state.sort === 'posted' ? opp.posted_date : opp.first_seen) || 0;
+            return listingTimestamp(sort === 'posted' ? opp.posted_date : opp.first_seen) || 0;
         };
         // Compute each pay or date key once, including when several jobs tie.
         const keys = new Map();
@@ -2669,7 +2669,7 @@
         card.querySelectorAll('[data-status-action]').forEach(button => updateStatusButton(button, status));
     }
 
-    function createListingCard(opp, mode, showOffice) {
+    function createListingCard(opp, mode, showOffice, dateSort) {
         var wrap = document.createElement('div');
         wrap.className = 'pp-card-wrap';
         wrap.setAttribute('data-opportunity-id', opp.id);
@@ -2729,7 +2729,7 @@
         const checkedAfterUpdate = shared && updated && checked > listingTimestamp(opp.source_updated_at) &&
             fmtDate(opp.employer_verified_at) !== fmtDate(opp.source_updated_at);
         const verified = (!updated || checkedAfterUpdate) && Number.isFinite(checked) && checked <= Date.now() && opp.is_active !== false;
-        const sort = state.sharedId ? '' : state.sort;
+        const sort = state.sharedId ? '' : dateSort || state.sort;
         // When sorting by a date, show that same date even if the employer
         // updated an old post. Keep the original chronology in the details.
         const older = jobAge(opp) > 21 || listingTimestamp(opp.posted_date) < Date.now() - 21 * 86400000;
@@ -3246,6 +3246,18 @@
         return /^(?:req ?\d+|r ?\d{3,})$/.test(literal) ? literal.replace(' ', '') : '';
     }
 
+    function searchDates(literal) {
+        // The seven-day window matches the board's count of recently added jobs.
+        const match = literal.match(/\b(?:new jobs|recently (?:posted|added)(?: jobs)?|(?:posted|added|jobs?) today)\b/);
+        if (!match) return null;
+        const now = Date.now();
+        const today = match[0].endsWith(' today');
+        const start = today ? new Date(now).setUTCHours(0, 0, 0, 0) : now - 7 * 86400000;
+        const field = match[0].includes('posted') ? 'posted_date' : 'first_seen';
+        return { phrase: match[0], field, start, end: today ? start + 86400000 : now + 1,
+            sort: field === 'posted_date' ? 'posted' : 'newest' };
+    }
+
     function searchIntent(value, listings = []) {
         // Resolve employer names before looking for a city. A query for the
         // New York Post should never match a job that says "post a video".
@@ -3253,10 +3265,8 @@
         const reference = queryReference(literal);
         // The dates printed on the cards use UTC. "Jobs today" refers to
         // additions, while "posted today" requires a date from the employer.
-        const recent = literal.match(/\b(posted|added|jobs?) today\b/);
-        const dateField = recent && (recent[1] === 'posted' ? 'posted_date' : 'first_seen');
-        const today = recent && new Date().toISOString().slice(0, 10);
-        let text = (recent ? literal.replace(recent[0], ' ') : literal).trim().replace(/\bcbs morning show\b/g, 'cbs mornings');
+        const recent = searchDates(literal);
+        let text = (recent ? literal.replace(recent.phrase, ' ') : literal).trim().replace(/\bcbs morning show\b/g, 'cbs mornings');
         const program = text.match(/\b(?:today(?: show)?|pivot|cbs mornings|fox (?:and )?friends)\b/)?.[0]
             .replace('today show', 'today').replace('fox and friends', 'fox friends');
         text = text.replace(/^(?:ep|e p)\b/, 'executive producer')
@@ -3274,6 +3284,15 @@
                 .replace(/\b(video|audio) editing (?=jobs?\b)/g, '$1 editor ')
                 .replace(/\bjobs?\b/g, ' ').replace(/\bfor (?:a|an|the) /g, 'for ');
         }
+        // Request syntax such as “jobs in LA” is not a duty or skill.
+        const request = text.trim().replace(/^jobs (?:in|at) /, '')
+            .replace(/ jobs(?= (?:in|at) |$)/g, '').trim();
+        if (request && request !== text.trim() &&
+            (cityNames.some(([, pattern]) => pattern.test(request)) ||
+             regionalSearch(request, listings) ||
+             /^(?:remote|hybrid|onsite|parttime|fulltime|freelance|contract|hourly|temporary|weekend|night|evening|overnight)$/.test(request))) {
+            text = request;
+        }
         const publisher = text.match(/\b(?:the )?(?:(?:new york|ny) (?:post|times)|washington post|wall street journal|cbs(?: news| sports)?|fox(?: news(?: media| channel)?| corporation)?|nbc news|nbc sports|nbcuniversal|nbc|espn|cnn|wabc|abc(?! news)|nyt|nytimes|wapo|wsj|wbd|nbcu|disney|hearst(?: magazines)?|npr|vox(?: media)?|netflix|atlantic|politico|dow jones|semafor|business insider|twitch|paramount(?: streaming| plus| sports)?|mlb(?: network)?)\b(?! production\b)/);
         let company = '';
         if (publisher) {
@@ -3282,6 +3301,7 @@
                 wsj: 'wall street journal', wbd: 'warner bros discovery', nbc: 'nbcuniversal', nbcu: 'nbcuniversal',
                 abc: 'wabc', mlb: 'mlb network', 'fox news media': 'fox news', 'fox news channel': 'fox news' })[name] || name;
             text = text.replace(publisher[0], ' ');
+            if (/^(?:jobs|jobs at|jobs in)$/.test(text.trim())) text = '';
         }
         text = text.replace(/\bd c\b/g, 'dc')
             .replace(/\b(?:washington state|state of washington|wa state)\b/g, 'wa')
@@ -3308,7 +3328,7 @@
         const multipleRoles = words.filter(word => roleNames.includes(word)).length > 1;
         const rest = words.filter(term => !conditions.includes(term) && !(multipleRoles && term === 'and')
             && !(hasQualifier && ['in', 'at', 'for', 'and'].includes(term)) && !(city && term === 'near'));
-        return { literal, reference, company, program, today, dateField, city: city?.[0], region, conditions, query: rest.join(' '), terms: [...new Set(rest)] };
+        return { literal, reference, company, program, recent, city: city?.[0], region, conditions, query: rest.join(' '), terms: [...new Set(rest)] };
     }
 
     const rolePattern = target => new RegExp('(?:\\b(?:seeking|hiring|looking for|serve as|role for|you(?:ll| will) (?:work|act) as)\\b|^(?:work|act) as\\b|^as (?:a|an|the)\\b)' +
@@ -3373,9 +3393,9 @@
             return publicWorkdayReference(opp).toLowerCase().replace('-', '') === intent.reference ? 6 : 0;
         }
         const contains = containsTerm;
-        if (intent.dateField) {
-            const stamp = listingTimestamp(opp[intent.dateField]);
-            if (!Number.isFinite(stamp) || new Date(stamp).toISOString().slice(0, 10) !== intent.today) return 0;
+        if (intent.recent) {
+            const stamp = listingTimestamp(opp[intent.recent.field]);
+            if (!(stamp >= intent.recent.start && stamp < intent.recent.end)) return 0;
         }
         if (!intent.city && !intent.region && !intent.company && !intent.program && !intent.conditions.length) {
             if (!query) return 1;
@@ -3577,6 +3597,7 @@
             return rank > 0;
         });
         if (state.search.trim() && state.sort === 'recommended') {
+            if (query.recent) return sortListings(matches, query.recent.sort);
             return matches.sort((a, b) => ranks.get(b) - ranks.get(a));
         }
         return sortListings(matches);
@@ -3610,6 +3631,7 @@
             }
         }
         if (status === 'all' && state.search.trim() && state.locationScope !== 'extended') {
+            if (wantsRemoteScope()) return { title: 'No matches in the NYC area.', body: '', expandRemote: true };
             const place = state.locationScope === 'local' ? 'the NYC area' : 'remote jobs';
             return { title: 'No matches for ' + place + '.', body: '', expandSearch: true };
         }
@@ -3654,15 +3676,21 @@
         if (feed) feed.innerHTML = '';
     }
 
+    function wantsRemoteScope() {
+        return state.locationScope === 'local' && searchIntent(state.search).conditions.includes('remote');
+    }
+
     function addSearchAction(container, copy) {
-        if (!copy.expandSearch && !copy.expandOlder) return;
+        if (!copy.expandSearch && !copy.expandOlder && !copy.expandRemote) return;
         const button = document.createElement('button');
-        button.className = 'pp-browse-all ' + (copy.expandOlder ? 'pp-search-older' : 'pp-search-everywhere');
+        button.className = 'pp-browse-all ' + (copy.expandOlder ? 'pp-search-older' :
+            copy.expandRemote ? 'pp-search-remote' : 'pp-search-everywhere');
         button.type = 'button';
-        button.textContent = copy.expandOlder ? 'Include older posts' : 'Search all locations';
+        button.textContent = copy.expandOlder ? 'Include older posts' :
+            copy.expandRemote ? 'Remote only' : 'Search all locations';
         button.addEventListener('click', () => {
             if (copy.expandOlder) toggleOlderPosts();
-            else changeLocationScope('extended');
+            else changeLocationScope(copy.expandRemote ? 'remote' : 'extended');
             focusListing();
         });
         container.appendChild(button);
@@ -3671,6 +3699,7 @@
     function updateSearchLink(count) {
         const container = state.isMobile ? $id('m-feed') : $id('status-filter-group');
         document.querySelector('.pp-search-link')?.remove();
+        document.querySelector('.pp-search-options')?.remove();
         if (!container || !count || state.sharedId || state.statusFilter !== 'all' ||
             loadingListings || loadingMoreJobs() || listingLoadFailed || failedAdditionalResults().length) return;
         if (!browsingIsFiltered() && state.locationScope === 'local' && state.sort === 'recommended') return;
@@ -3688,7 +3717,16 @@
             state.includeOlder && 'Includes older posts',
         ].filter(Boolean).join(' · ');
         const searchTitle = [category, scope[state.locationScope]].filter(Boolean).join(' · ');
-        container.appendChild(shareLink(url, 'search', text, '', searchTitle));
+        const share = shareLink(url, 'search', text, '', searchTitle);
+        if (wantsRemoteScope()) {
+            const options = document.createElement('div');
+            options.className = 'pp-search-options';
+            addSearchAction(options, { expandRemote: true });
+            options.appendChild(share);
+            container.appendChild(options);
+        } else {
+            container.appendChild(share);
+        }
     }
 
     function addBrowseAllButton(container) {
@@ -3710,6 +3748,7 @@
         document.body.classList.toggle('is-shared-job', Boolean(state.sharedId));
         updateListingError();
         var filtered = getFilteredListings();
+        const dateSort = state.sort === 'recommended' && state.search ? searchDates(searchText(state.search))?.sort : '';
         const showOffices = distinguishOffices(filtered);
         visibleReferences = queryReference(searchText(state.search))
             ? new Set(filtered.map(opp => opp.id)) : distinguishReferences(filtered);
@@ -3746,7 +3785,7 @@
             }
 
             const cards = document.createDocumentFragment();
-            filtered.forEach(opp => cards.appendChild(createListingCard(opp, 'swipe', showOffices.has(opp.id))));
+            filtered.forEach(opp => cards.appendChild(createListingCard(opp, 'swipe', showOffices.has(opp.id), dateSort)));
             feed.appendChild(cards);
             updateMobileCounts();
             return;
@@ -3774,7 +3813,7 @@
 
         const cards = document.createDocumentFragment();
         filtered.forEach(function(opp, index) {
-            var card = createListingCard(opp, 'feed', showOffices.has(opp.id));
+            var card = createListingCard(opp, 'feed', showOffices.has(opp.id), dateSort);
             if (index < 6) card.style.animationDelay = index * 25 + 'ms';
             cards.appendChild(card);
         });
