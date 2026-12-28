@@ -40,6 +40,25 @@ async page => {
             'Available for early mornings, nights, overnights, weekends, holidays.' },
         { description: 'The show airs early mornings, nights, overnights, weekends, holidays.\n' +
             'No relocation assistance will be provided for guests.\nA writing test is optional. A portfolio is a plus.' },
+        { title: 'Video Producer', description: 'Produce a daily technology show.\nEdit recorded interviews.\n' +
+            '3+ years’ experience in podcast or video production, with significant experience in news, politics, or policy.\n' +
+            'The ideal candidate is a strong video editor; experience with audio editing is a strong plus.\n' +
+            'Please note your skillset in your application.' },
+        { title: 'Social Producer', description: 'Produce social videos for a weekly broadcast.\n' +
+            'Please note your skillset in your application.\nExperience editing video is not required.' },
+        { title: 'Associate Director', description: 'Coordinate live camera feeds.\nPrepare the broadcast rundown.\n' +
+            'Required Qualifications:\nValid Driver’s License.\nPreferred Qualifications:\n' +
+            'A minimum of five years of production experience or network equivalent.' },
+        { title: 'Senior Producer', description: 'Book guests for the evening show.\nCoordinate graphic elements.\n' +
+            '5+ years of television production experience, preferably in a senior producer, line producer, or similar role, ' +
+            'or an equivalent combination of skills and demonstrated experience.' },
+        { title: 'Social Media Producer', description: 'The Senior Social Media Producer will produce, write, and edit social media content ' +
+            'and copy for a weekly show across Instagram and YouTube.\nThe Senior Social Media Producer will film with talent, ' +
+            'screen show footage and select clips for social media.\nPlease request a reasonable accommodation if needed.\n' +
+            'A minimum of 6-10 years of TV news experience.' },
+        { title: 'Digital Producer', description: 'Produce the morning news.\nEdit interviews for a broadcast.\n' +
+            'Required Qualifications:\nMinimum 2 years of television production experience.\n' +
+            'Preferred Qualifications:\nA college degree is preferred.\nA valid passport is a plus.' },
     ].map((row, i) => ({ ...base, ...row, id: i + 1, url: 'https://example.invalid/jobs/' + (i + 1) }));
     await page.route('**/*', route => {
         const u = new URL(route.request().url());
@@ -91,6 +110,25 @@ async page => {
         check((await read(10, '.pp-work')).includes('overnights'), 'Missing overnight availability');
         check(!/overnights|No relocation assistance/.test(await read(11, '.pp-work')), 'Show hours or guest rules became requirements');
         check(!/writing test|portfolio/.test(await read(11, '.pp-apply-tip')), 'An optional qualification became mandatory');
+        const video = await read(12, '.pp-apply-tip');
+        check(video.includes('Describe your video editing skills and any audio editing experience'), 'Missed the application prompt');
+        check((await read(12, '.pp-bullets')).includes('3+ years’ experience in podcast or video production'), 'Missing experience');
+        check(!(await read(13, '.pp-apply-tip')).includes('audio editing'), 'Invented an editing requirement');
+        const preferred = await read(14, '.pp-bullets');
+        check(preferred.includes('Preferred: A minimum of five years') && preferred.includes('Valid Driver’s License'),
+            'Preference or separate license lost ' + preferred);
+        const equivalent = await read(15, '.pp-bullets');
+        check(equivalent.includes('preferably in a senior producer') && equivalent.includes('equivalent combination of skills'),
+            'Misleading experience threshold ' + equivalent);
+        const role = await read(16, '.pp-bullets');
+        check(role.includes('weekly show') && role.includes('film with talent') && role.includes('6-10 years') &&
+            !role.includes('accommodation'), 'Generic text displaced the actual role ' + role);
+        const requiredYears = await read(17, '.pp-bullets');
+        check(requiredYears.includes('Minimum 2 years') && !requiredYears.includes('Preferred: Minimum'),
+            'Required experience became preferred');
+        for (const id of [12, 13, 14, 15, 16, 17]) {
+            check(await card(id).locator('.pp-bullets li').count() <= 3, 'More than three highlights');
+        }
         const applied = card(1).locator('.pp-action-apply');
         const posting = card(1).locator('.pp-action-link');
         check(await applied.textContent() === 'Mark applied' && await applied.getAttribute('aria-pressed') === 'false',

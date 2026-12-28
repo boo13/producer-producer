@@ -50,7 +50,10 @@ async page => {
     await page.addInitScript(() => {
         window.copied = [];
         Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
-        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: value => window.copied.push(value) } });
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: value => {
+            if (window.copyDenied) throw Error('Clipboard denied');
+            window.copied.push(value);
+        } } });
     });
     const cases = [
         ['jobs in Los Angeles', 'Los Angeles', '4'], ['Los Angeles jobs', 'Los Angeles', '4'],
@@ -113,11 +116,26 @@ async page => {
         check(bounds.height >= 44 && shareBounds.height >= 44 && bounds.x + bounds.width <= shareBounds.x &&
             shareBounds.x + shareBounds.width <= width && await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
             'Actions collided or overflowed at ' + width);
+        await page.evaluate(() => { window.copyDenied = true; });
+        await share.click();
+        const manual = page.locator('.pp-manual-share');
+        await manual.waitFor();
+        check(await manual.inputValue() === origin + '/?q=remote+producer' && await manual.evaluate(field =>
+            field.readOnly && document.activeElement === field && field.selectionStart === 0 &&
+            field.selectionEnd === field.value.length && field.getBoundingClientRect().right <= innerWidth &&
+            document.documentElement.scrollWidth <= innerWidth), 'Search could not be copied manually at ' + width);
+        check(await action.isVisible(), 'Lost Remote only in the copy fallback');
+        await page.keyboard.press('Escape');
+        check(!await manual.count() && await share.evaluate(el => document.activeElement === el), 'Lost focus after copy');
+        await share.click();
+        await manual.waitFor();
+        await page.evaluate(() => { window.copyDenied = false; });
         await action.focus();
         await page.keyboard.press('Enter');
         await page.locator(feed + ' [data-opportunity-id="4"]').waitFor();
         await share.waitFor();
         check(await ids() === '4,5,9' && !await action.count(), 'The office-only candidate was mixed into Remote only');
+        check(!await manual.count(), 'An obsolete search was still available to copy');
         await share.click();
         const url = await page.evaluate(() => window.copied.at(-1));
         check(url === origin + '/?q=remote+producer&locations=remote', 'Lost remote scope on share');

@@ -474,6 +474,8 @@
 
     function leaveSharedJob(reloadFeed = true) {
         if (!state.sharedId) return;
+        const linkStatus = $id('job-link-status');
+        if (linkStatus) linkStatus.textContent = '';
         // A delayed response for the shared URL no longer belongs on the board.
         listingLoadGeneration++;
         loadingListings = false;
@@ -1235,6 +1237,10 @@
         if (demo >= 0 && /^Candidates should include a link when submitting their application, if available\.?$/i.test(lines[demo + 1] || '')) {
             instructions.push('Portfolio or demo reel strongly encouraged. Include a link if available.');
         }
+        const skills = lines.findIndex(line => /^Please note your skill[ -]?set in your application\.?$/i.test(line));
+        if (skills > 0 && /^The ideal candidate is a strong video editor; experience with audio editing is a strong plus\.?$/i.test(lines[skills - 1])) {
+            instructions.push('Describe your video editing skills and any audio editing experience in your application.');
+        }
         const test = lines.find(line => /^Must pass (?:a )?(?:comprehensive )?(?:[A-Z][\w-]+ ){0,4}writing test\.?$/i.test(line));
         if (test) instructions.push(test.replace(/\.?$/, '.'));
         const exercise = lines.find(line =>
@@ -1708,7 +1714,7 @@
         for (const original of lines) {
             const line = original.replace(roleHeading, '');
             if (line.length < 24 || line.length > 245 || employerIntro.test(line)) continue;
-            if (/\b(?:vaccinat(?:ed|ion)|reference checks?|background checks?)\b/i.test(line)) continue;
+            if (/\b(?:vaccinat(?:ed|ion)|reference checks?|background checks?|request (?:a )?reasonable accommodation)\b/i.test(line)) continue;
             if (/\b(?:years?|yrs)\b/i.test(line) && optionalQualification.test(line)) continue;
             if (apply.includes(original) || workplace.includes(original) || genericIntro.test(line)) continue;
             if (/\$\s*\d|\b(?:salary range|pay range|base pay|compensation package|estimate of what we expect to pay)\b/i.test(line)) continue;
@@ -1719,6 +1725,12 @@
                 || (cleanDuty !== line && roleVerb.test(cleanDuty))) {
                 supplemental.push(cleanDuty);
             }
+            // Named assignments can follow a job title instead of starting with a verb.
+            if (/^the (?:[a-z]+ ){0,4}producer (?:will (?:produce|film|record|write|edit|develop)|crafts)\b/i.test(line)) {
+                duties.push(line);
+                if (highlights.length < 3 && !highlights.includes(line)) highlights.push(line);
+                continue;
+            }
             if (!roleVerb.test(line) && !roleContext.test(line)
                 && !/\b(?:seeks? (?:a|an) |this (?:producer|editor|reporter) (?:will|must|is) )/i.test(line)) continue;
             if (roleVerb.test(line) && !duties.includes(line)) duties.push(line);
@@ -1727,6 +1739,15 @@
         }
         // Prefer the employer's task list when it follows a long introduction.
         if (duties.length >= 2) return [...new Set([...duties, ...highlights])].slice(0, 3);
+        // Two introductory sentences about the same job can crowd out an actual task.
+        if (/^this role is for a\b/i.test(highlights[1] || '')) {
+            const task = supplemental[0] || highlights.find(line => /^you[’']ll (?:develop|produce|write|edit|book|lead|manage|build)\b/i.test(line));
+            if (task) {
+                const context = /\b(?:studio|team|show|series|department|unit|desk|division) [A-Z]/.test(highlights[1])
+                    ? highlights[1] : highlights[0];
+                return [task, context, ...highlights.filter(line => line !== task && line !== context)].slice(0, 3);
+            }
+        }
         if (highlights.length < 3) {
             for (const raw of postingLines(opp)) {
                 if (raw.length <= 320) continue;
@@ -1772,10 +1793,10 @@
     function experienceRequirement(line) {
         // Keep the employer's wording, including any alternatives or specialties.
         const text = line.replace(/^(?:(?:the skills and experience you bring|qualifications(?: & experience)?|you have|(?:[\w&/]+ ){1,4}experience:)\s*[:…-]?\s+)+/i, '');
-        if (text.length > 175 || /\b(?:years old|years of age|years in business|no experience|experience is not required)\b/i.test(text)) return;
-        const years = /^(?:(?:a )?minimum(?: of)? |at least |(?:you |candidates )?must have )?(?:\d{1,2}(?:\s*[-–]\s*\d{1,2})?\s*\+?|(?:one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen)(?: \(\d{1,2}\+?\))?)\s*(?:or more )?(?:years?|yrs)\b/i;
+        if (text.length > 210 || /\b(?:years old|years of age|years in business|no experience|experience is not required)\b/i.test(text)) return;
+        const years = /^(?:(?:a )?minimum(?: of)? |at least |(?:you |candidates )?must have )?(?:\d{1,2}(?:\s*(?:[-–]|to)\s*\d{1,2})?\s*\+?|(?:one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen)(?: \(\d{1,2}\+?\))?)\s*(?:or more )?(?:years?|yrs)\b/i;
         if (!years.test(text)) return;
-        if (/\bexperience\b|\b(?:years|yrs) (?:producing|editing|reporting|writing|shooting|managing|as (?:a|an))\b/i.test(text)) return text;
+        if (/\bexperience\b|\b(?:years|yrs) (?:producing|editing|reporting|writing|shooting|managing|working (?:within|in)|as (?:a|an))\b/i.test(text)) return text;
         if (/\b(?:years|yrs) in (?:digital news|editorial|journalism|newsrooms?|broadcast|video|creative\/brand strategy|operating social media)\b/i.test(text)) return text;
     }
 
@@ -1793,6 +1814,27 @@
         if (item) return match[1].toLowerCase() === 'ideal' ? 'Ideally, ' + item : item;
     }
 
+    function additionalExperience(opp, lines) {
+        // Keep the full qualifier when only a specialty is preferred, or the
+        // employer describes what is typical. Avoid guessing a minimum.
+        const optional = /\b(?:not required|optional|not necessary|a bonus|a plus|nice to have|not needed|no experience)\b/i;
+        const genericPreference = /\byears?[’']? (?:of )?(?:(?:editing|production|professional|relevant|related|prior) )?experience (?:is )?preferred\b/i;
+        for (const line of lines) {
+            const text = line.replace(/^(?:·\s*|(?:creative leadership|you have)\s*:?\s+)/i, '');
+            const item = text.replace(/^(?:typically, |(?:a )?bachelor[’']s degree and |a college degree and )/i, '');
+            if (text.length <= 210 && !optional.test(text) && !genericPreference.test(text) &&
+                experienceRequirement(item)) return text;
+        }
+        // Flattened lists can hide the first experience item beyond the line cap.
+        // Only use explicit qualification headings and known item boundaries.
+        const text = listingDescription(opp).replace(/\s+/g, ' ');
+        const degree = text.match(/\b(?:experience requirements|qualifications):\s*((?:a )?bachelor[’']s degree in [^.!?]{5,85}?(?:required|equivalent experience))\s+(\d{1,2}\+? years? (?:of )?[^.!?]{5,95}?(?:leadership|preferred))\s+(?=demonstrated success|commitment to)/i);
+        if (degree && !/\b(?:no|not|optional)\b/i.test(degree[1])) return degree[1] + '. ' + degree[2] + '.';
+        const match = text.match(/\b(?:you have|what you bring|what you[’']ll need|qualifications)\s*:?\s*(?:-\s*)?(\d{1,2}(?:[-–]\d{1,2})?\+? years?\b.{1,191}?)(?=\.\s|\s+(?:you have a|strong (?:editorial|editing)|deep knowledge|exceptional writing|sound editorial)\b|$)/i);
+        if (!match || optional.test(match[1]) || genericPreference.test(match[1])) return;
+        return experienceRequirement(match[1]);
+    }
+
     function keyQualification(opp) {
         const { lines, workplace, apply } = postingNotes(opp);
         const candidates = lines.filter(line => !workplace.includes(line) && !apply.includes(line) && !employerIntro.test(line)
@@ -1807,6 +1849,20 @@
             return license || portfolio;
         });
         const experience = candidates.map(experienceRequirement).filter(Boolean);
+        if (!experience.length) {
+            const eligible = lines.filter(line => !workplace.includes(line) && !apply.includes(line) && !employerIntro.test(line));
+            const item = additionalExperience(opp, eligible);
+            if (item) experience.push(item);
+        }
+        // A minimum under Preferred Qualifications is still a preference.
+        if (experience.length) {
+            const index = lines.findIndex(line => line.includes(experience[0]));
+            const heading = lines.slice(0, Math.max(index, 0)).reverse().find(line =>
+                /^(?:preferred|required|basic|minimum) (?:qualifications|education|experience|skills):?$/i.test(line));
+            if (heading && /^preferred /i.test(heading) && !optionalQualification.test(experience[0])) {
+                experience[0] = 'Preferred: ' + experience[0];
+            }
+        }
         if (essential) {
             const evidence = experience[0];
             if (evidence && !evidence.includes(essential) && !essential.includes(evidence)) {
@@ -1829,6 +1885,10 @@
 
     function cardHighlights(opp) {
         let bullets = getBullets(opp);
+        if (bullets.length === 1) {
+            const skill = postingNotes(opp).lines.find(line => /^Experience (?:interviewing|writing|editing|producing) [^.]{1,105} required\.?$/i.test(line));
+            if (skill) bullets = [...bullets, skill];
+        }
         if (bullets.length < 2) {
             const tasks = flattenedProducerDuties(opp);
             if (tasks.length >= 2) bullets = [...new Set([...tasks, ...bullets])].slice(0, 3);
@@ -2417,6 +2477,7 @@
     }
 
     let visibleReferences = new Set();
+    let repeatedTitles = new Set();
 
     function regularTravelLabel(line) {
         return line?.replace(/^remote (?:ok|allowed|permitted) with regular travel to /i, 'Regular travel to ').replace(/\.$/, '');
@@ -2488,11 +2549,11 @@
         };
         label(name + ' link');
         const shareData = { title: shareTitle + ' · Producer-Producer', text: description, url: url.href };
-        // A public preview redirects to the board. Keep the original URL
-        // available to copy even when the browser blocks both share APIs.
-        const preview = kind === 'job' && url.origin !== window.location.origin;
+        // Keep the original search or public preview available when the
+        // recipient's browser redirects, or the sender cannot use either API.
+        const manualCopy = kind === 'search' || url.origin !== window.location.origin;
         let canShare = typeof navigator.share === 'function' && navigator.canShare?.(shareData) !== false;
-        if (canShare || navigator.clipboard?.writeText || preview) {
+        if (canShare || navigator.clipboard?.writeText || manualCopy) {
             label(canShare ? 'Share ' + kind : 'Copy ' + kind + ' link');
             link.setAttribute('role', 'button');
             let reset;
@@ -2501,7 +2562,7 @@
             const hideField = () => {
                 field.remove();
                 field = null;
-                label('Copy job link');
+                label('Copy ' + kind + ' link');
                 link.focus();
             };
             link.addEventListener('keydown', event => {
@@ -2541,21 +2602,21 @@
                             // Clipboard permission may be denied even when the method exists.
                         }
                     }
-                    if (preview) {
+                    if (manualCopy) {
                         if (!link.isConnected) return;
                         field = document.createElement('input');
                         field.className = 'pp-manual-share';
                         field.type = 'text';
                         field.readOnly = true;
                         field.value = url.href;
-                        field.setAttribute('aria-label', 'Select and copy the job link' + subject);
+                        field.setAttribute('aria-label', 'Select and copy the ' + kind + ' link' + subject);
                         field.addEventListener('keydown', event => {
                             if (event.key !== 'Escape') return;
                             event.preventDefault();
                             event.stopPropagation();
                             hideField();
                         });
-                        label('Hide job link');
+                        label('Hide ' + kind + ' link');
                         link.after(field);
                         field.focus();
                         field.select();
@@ -2791,6 +2852,16 @@
         appendDataCell(dataGrid, payClass, missingPay ? 'Pay not listed' : sal);
         const { place, familiar, fullPlace } = cardLocation(opp, showOffice);
         if (fullPlace) toggle.setAttribute('aria-description', fullPlace);
+        if (opp.title?.trim()) {
+            const label = sharedJobLabel(opp);
+            if (repeatedTitles.has(opp.title)) {
+                const req = visibleReferences.has(opp.id) ? reference : '';
+                const office = familiar ? '' : place;
+                toggle.setAttribute('aria-label', [label, office, missingPay ? '' : sal, req].filter(Boolean).join(' · '));
+            } else {
+                toggle.setAttribute('aria-label', label);
+            }
+        }
         if (!familiar) {
             appendDataCell(dataGrid, 'pp-data-loc', place || 'Location not listed');
             if (!place) dataGrid.lastElementChild.classList.add('detail-only');
@@ -3711,6 +3782,7 @@
 
     function updateSearchLink(count) {
         const container = state.isMobile ? $id('m-feed') : $id('status-filter-group');
+        document.querySelector('.pp-search-link + .pp-manual-share')?.remove();
         document.querySelector('.pp-search-link')?.remove();
         document.querySelector('.pp-search-options')?.remove();
         if (!container || !count || state.sharedId || state.statusFilter !== 'all' ||
@@ -3769,6 +3841,12 @@
         var filtered = getFilteredListings();
         const dateSort = state.sort === 'recommended' && state.search ? searchDates(searchText(state.search))?.sort : '';
         const showOffices = distinguishOffices(filtered);
+        const seenTitles = new Set();
+        repeatedTitles = new Set();
+        for (const opp of filtered) {
+            if (seenTitles.has(opp.title)) repeatedTitles.add(opp.title);
+            else seenTitles.add(opp.title);
+        }
         visibleReferences = queryReference(searchText(state.search))
             ? new Set(filtered.map(opp => opp.id)) : distinguishReferences(filtered);
         updateResultsCaption(filtered.length);
@@ -3954,6 +4032,8 @@
 
         var generation = ++listingLoadGeneration;
         const sharedId = state.sharedId;
+        const linkStatus = $id('job-link-status');
+        if (linkStatus) linkStatus.textContent = '';
         resetGuestHistory();
         loadingListings = true;
         listingLoadFailed = false;
@@ -3970,6 +4050,7 @@
                 loadingListings = false;
                 renderListings();
                 if (job) focusSharedJob();
+                else if (linkStatus) linkStatus.textContent = getEmptyStateCopy().title;
                 return;
             }
             const listings = await fetchAllListings();

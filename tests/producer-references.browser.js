@@ -72,11 +72,19 @@ async page => {
         };
         await page.setViewportSize({ width, height: 820 });
         await page.goto(root + '/');
+        await page.evaluate(() => localStorage.removeItem('pp_guest_city'));
+        await page.reload();
+        await card(1).locator('.pp-card-toggle').waitFor();
+        const localLabel = await card(1).locator('.pp-card-toggle').getAttribute('aria-label');
+        check(localLabel.includes('Nexstar') && !localLabel.includes('New York'), 'Unnecessary home office ' + width + ' ' + localLabel);
         await page.evaluate(() => localStorage.setItem('pp_guest_city', 'Los Angeles, CA'));
         await page.reload();
         await cards.first().waitFor();
         for (const id of [1, 2, 3, 4]) {
             check(await card(id).locator('.pp-role-reference').innerText() === jobs[id - 1].external_id, 'Missing reference ' + id);
+            const label = await card(id).locator('.pp-card-toggle').getAttribute('aria-label');
+            check(label.startsWith(jobs[id - 1].title) && label.includes(jobs[id - 1].external_id), 'Ambiguous card ' + id);
+            if (id <= 2) check(label.includes('Nexstar') && label.includes('New York'), 'Missing unfamiliar office ' + id);
         }
         for (const id of [5, 6, 7, 8, 9, 10]) {
             check(!await card(id).locator('.pp-role-reference').count(), 'Unexpected reference ' + id);
