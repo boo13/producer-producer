@@ -126,8 +126,13 @@ class APIClient {
         this.baseUrls = getApiBaseUrls();
         this.baseUrl = this.baseUrls[0];
         this.baseUrlResolved = false;
-        this.token = localStorage.getItem(TOKEN_KEY);
-        this.user = this.loadUser();
+        try {
+            this.token = localStorage.getItem(TOKEN_KEY);
+            this.user = this.loadUser();
+        } catch {
+            this.token = null;
+            this.user = null;
+        }
     }
 
     /**
@@ -295,7 +300,8 @@ class APIClient {
 
             const url = `${activeBaseUrl}${endpoint}`;
             const headers = {
-                'Content-Type': 'application/json',
+                // A JSON header on public reads triggers an unnecessary CORS preflight.
+                ...(options.body == null ? {} : { 'Content-Type': 'application/json' }),
                 ...options.headers,
             };
 

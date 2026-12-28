@@ -1871,7 +1871,7 @@
         if (els.refreshBtn) els.refreshBtn.disabled = isLoading;
         if (!els.skeletonList) return;
 
-        if (isLoading && !state.isMobile) {
+        if (isLoading && !state.isMobile && !state.sharedId && !state.listings.length) {
             els.skeletonList.classList.remove('is-hidden');
         } else {
             els.skeletonList.classList.add('is-hidden');
@@ -3221,8 +3221,12 @@
 
         if (!els.companyList) return;
         clearMobileFeed();
-        if (els.skeletonList) els.skeletonList.classList.add('is-hidden');
         clearListingList();
+        if (loadingListings && !state.sharedId && !filtered.length && els.skeletonList) {
+            els.skeletonList.classList.remove('is-hidden');
+            return;
+        }
+        if (els.skeletonList) els.skeletonList.classList.add('is-hidden');
         addBrowseAllButton(els.companyList);
 
         if (!filtered.length) {
@@ -3254,7 +3258,7 @@
         const caption = count === total ? fmtInteger(count) : fmtInteger(count) + ' of ' + fmtInteger(total);
         const countText = caption + ' ' + (total === 1 && label === 'jobs' ? 'job' : label);
         const score = status === 'all' && state.minScore ? ` · Score ${state.minScore}+` : '';
-        const locations = status !== 'all' || state.locationScope === 'local' ? '' :
+        const locations = status !== 'all' ? '' : state.locationScope === 'local' ? ' · NYC area' :
             state.locationScope === 'remote' ? ' · Remote only' :
             state.extraJobs?.length === 0 ? ' · No additional matches today' : ' · All locations';
         const older = status !== 'all' || !state.includeOlder || !state.olderJobs ? '' :
@@ -3459,6 +3463,8 @@
             select.disabled = state.statusFilter !== 'all';
             select.setAttribute('aria-busy', String(loadingExtras.has('extraJobs')));
         });
+        const skipToFilters = $id('skip-to-filters');
+        if (skipToFilters) skipToFilters.hidden = state.statusFilter !== 'all';
         document.querySelectorAll('.listing-updates').forEach(button => {
             button.disabled = state.statusFilter !== 'all';
             button.setAttribute('aria-pressed', String(state.includeOlder));
@@ -3573,7 +3579,6 @@
             if (!root || !template) return;
             root.appendChild(template.content.cloneNode(true));
             const search = root.querySelector('.listing-search');
-            if (id === 'mobile-browse') search.placeholder = 'Search jobs';
             search.addEventListener('input', () => {
                 state.search = search.value;
                 clearTimeout(searchTimer);
@@ -3607,6 +3612,7 @@
         });
         els.minScoreInput?.addEventListener('input', event => commitMinScore(event.target.value));
         els.thresholdForm?.addEventListener('submit', event => event.preventDefault());
+        $id('skip-to-filters')?.addEventListener('click', () => $id('listing-location')?.focus());
         document.querySelectorAll('.location-select').forEach(select => {
             select.addEventListener('change', () => changeLocationScope(select.value));
         });

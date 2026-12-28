@@ -1077,11 +1077,32 @@ input {
 }
 
 #status-filter-group {
+    position: relative;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     margin: 0 0 0.65rem;
+}
+
+#skip-to-filters {
+    position: absolute;
+    right: 0;
+    z-index: 1;
+    background: var(--card);
+    color: var(--ink);
+    padding: 0.4rem 0.8rem;
+    border: 1px solid var(--ink);
+    font: 500 0.88rem var(--font-sans);
+}
+
+#skip-to-filters:not(:focus) {
+    clip-path: inset(50%);
+}
+
+#skip-to-filters:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
 }
 
 .status-chips {
