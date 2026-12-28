@@ -4965,8 +4965,14 @@
         if (!Number.isSafeInteger(id)) return null;
         try {
             const job = await window.api.getOpportunity(id);
-            if (job?.id === id && job.is_active === true && ['pass', 'exception'].includes(job.filter_status)
-                && !deadlinePassed(job)) {
+            // A malformed response cannot establish that the requested job is gone.
+            if (job?.id !== id || typeof job.is_active !== 'boolean' || job.filter_status === undefined) {
+                throw new Error('Could not read the job response.');
+            }
+            if (job.is_active && ['pass', 'exception'].includes(job.filter_status) && !deadlinePassed(job)) {
+                if (typeof job.title !== 'string' || !job.title.trim() || typeof job.url !== 'string' || !job.url.trim()) {
+                    throw new Error('Could not read the job response.');
+                }
                 return job;
             }
         } catch (error) {

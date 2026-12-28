@@ -42,7 +42,12 @@ async page => {
         if (scenario === 'gateway' && host === 0) return json({ detail: 'Unavailable' }, 502);
         if (scenario === 'limited') return json({ detail: 'Try later' }, 429);
         if (scenario === 'broken' || (scenario === 'maintenance' && host === 0)) return route.fulfill({ status: 200, contentType: 'text/html', body: '<html>Maintenance</html>' });
-        if (path === '/opportunities/101') return json(jobs[100]);
+        if (path === '/opportunities/101') {
+            if (scenario === 'wrong-id' && host === 0) return json(jobs[0]);
+            if (scenario === 'partial' && host === 0) return json({ id: 101 });
+            if (scenario === 'empty-404' && host === 0) return json({}, 404);
+            return json(jobs[100]);
+        }
         if (path === '/opportunities/102') return json({ detail: 'Closed' }, 404);
         if (path !== '/opportunities/feed') return route.abort();
         const batch = params.get('window') === 'older' ? [record(103)] :
@@ -88,6 +93,12 @@ async page => {
     await show(1);
     check(contacted() === '0,1' && requests.every(r => r.path === '/opportunities/101' && r.compact === null),
         'Direct link probed the API or lost the full record');
+    for (const failure of ['wrong-id', 'partial', 'empty-404']) {
+        scenario = failure;
+        await go('?job=101');
+        await show(1);
+        check(contacted() === '0,1', 'Did not recover from ' + failure);
+    }
     scenario = 'healthy';
     await go('?job=102');
     await page.locator('#company-list .empty-state').filter({ hasText: 'This job is no longer available.' }).waitFor();

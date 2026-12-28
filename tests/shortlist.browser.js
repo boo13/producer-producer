@@ -112,8 +112,20 @@ async page => {
             await rows.nth(1).getByRole('button', { name: 'Retry job 54870' }).click();
             await rows.nth(1).locator('a').waitFor();
             check(requests.join() === '54870', 'Retry reloaded unrelated jobs');
+            check(await rows.nth(1).locator('a').evaluate(el => el === document.activeElement), 'Focus lost after retry');
         }
     }
+    mode = 'failed';
+    await page.goto(path + '?case=persistent#jobs=56303,54870,56340');
+    await ready();
+    requests.length = 0;
+    const retry = rows.nth(1).getByRole('button', { name: 'Retry job 54870' });
+    await retry.focus();
+    await page.keyboard.press('Enter');
+    const direct = rows.nth(1).getByRole('link', { name: /Open job directly/ });
+    await direct.waitFor();
+    check(requests.join() === '54870' && await direct.getAttribute('href') === '/?job=54870', 'Wrong direct fallback');
+    check(await retry.evaluate(el => el === document.activeElement), 'Focus lost after failed retry');
     check(maximum <= 2, "Too many simultaneous preview requests");
     mode = "slow";
     await page.goto(path + '?case=late#jobs=56303,54870,56340,56633,55693');

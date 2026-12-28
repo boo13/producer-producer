@@ -21,10 +21,13 @@
         return new Set(ids).size === ids.length && ids.every(id => Number(id) <= 2147483647) ? ids : [];
     }
 
+    class PreviewUnavailable extends Error {}
+
     async function read(id, signal) {
         const response = await fetch(preview + id, {
             credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', signal,
         });
+        if ([500, 502, 503, 504].includes(response.status)) throw new PreviewUnavailable();
         if ((!response.ok && response.status !== 404) ||
             !response.headers.get('content-type')?.startsWith('text/html')) throw Error();
         // Only public preview text and a validated calendar date. Never insert a remote document.
@@ -40,11 +43,15 @@
         return { title, description: [meta('description'), postingLabel(posted)].filter(Boolean).join(' · ') };
     }
 
-    async function show(id, row, group) {
+    async function show(id, row, group, retried = false) {
         const controller = new AbortController();
         const cancel = () => controller.abort();
         group.signal.addEventListener('abort', cancel, { once: true });
         const timer = setTimeout(cancel, 6500);
+        if (row.contains(document.activeElement)) {
+            row.tabIndex = -1;
+            row.focus({ preventScroll: true });
+        }
         row.textContent = 'Loading job…';
         try {
             const job = await read(id, controller.signal);
@@ -62,16 +69,27 @@
                 detail.textContent = job.description;
                 row.append(detail);
             }
-        } catch {
+        } catch (error) {
             if (group.signal.aborted) return;
             const retry = document.createElement('button');
             retry.type = 'button';
             retry.textContent = 'Retry';
             retry.setAttribute('aria-label', 'Retry job ' + id);
-            retry.onclick = () => show(id, row, group);
-            row.textContent = 'Could not load this job. ';
+            retry.onclick = () => show(id, row, group, true);
+            row.textContent = 'Could not load this preview. ';
             row.append(retry);
+            // A preview outage need not affect the board's independent detail lookup.
+            if (retried && (error instanceof PreviewUnavailable || error instanceof TypeError || error.name === 'AbortError')) {
+                const open = document.createElement('a');
+                open.href = '/?job=' + id;
+                open.textContent = 'Open job directly';
+                open.setAttribute('aria-label', 'Open job directly (job ' + id + ')');
+                row.append(open);
+            }
         } finally {
+            if (!group.signal.aborted && document.activeElement === row) {
+                row.querySelector('button, a')?.focus({ preventScroll: true });
+            }
             clearTimeout(timer);
             group.signal.removeEventListener('abort', cancel);
         }

@@ -342,17 +342,19 @@ class APIClient {
                 }
 
                 const data = await this.parseResponseBody(response);
-                if (initialRead && response.status === 404 && !isFeed) {
-                    // Only an API response can establish that a job is missing.
-                    // A static host might return a generic HTML 404 during failover.
-                    if (typeof data === 'string' && !/opportunity not found/i.test(data)) {
+                if (response.status === 404 && options.method === 'GET' && /^\/opportunities\/\d+$/.test(endpoint)) {
+                    // Only a specific job response establishes that a posting is missing.
+                    const detail = typeof data === 'string' ? data : data?.detail;
+                    if (typeof detail !== 'string' || !/^(?:Opportunity not found|Closed)\.?$/i.test(detail.trim())) {
+                        if (initialRead && this.switchToNextBaseUrl(activeBaseUrl)) continue;
                         throw new Error('Could not read the job response.');
                     }
-                    this.baseUrlResolved = true;
+                    if (initialRead) this.baseUrlResolved = true;
                 }
                 if (initialRead && response.ok) {
                     // A gateway can return a maintenance page with HTTP 200.
-                    const valid = isFeed ? Array.isArray(data) : data?.id != null;
+                    const valid = isFeed ? Array.isArray(data) : data?.id === Number(endpoint.split('/').pop()) &&
+                        typeof data.is_active === 'boolean' && data.filter_status !== undefined;
                     if (!valid) {
                         if (this.switchToNextBaseUrl(activeBaseUrl)) continue;
                         throw new Error('Could not read the job response.');
