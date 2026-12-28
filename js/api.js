@@ -292,9 +292,10 @@ class APIClient {
     async request(endpoint, options = {}) {
         // The initial public request can select a working server itself.
         // Keep the health probe for authenticated calls and writes.
-        const initialRead = !this.baseUrlResolved && !this.token && options.method === 'GET' &&
+        const publicRead = !this.token && options.method === 'GET' &&
             DEFAULT_PRODUCTION_API_BASE_URLS.includes(this.baseUrl) &&
             /^\/opportunities\/(?:feed(?:\?.*)?|\d+)$/.test(endpoint);
+        const initialRead = !this.baseUrlResolved && publicRead;
         const isFeed = endpoint.startsWith('/opportunities/feed');
         if (!initialRead) await this.resolveBaseUrl();
 
@@ -369,7 +370,7 @@ class APIClient {
             } catch (err) {
                 const networkError = !err.status && isNetworkError(err);
                 if (networkError && this.switchToNextBaseUrl(activeBaseUrl)) continue;
-                if (initialRead && (isFeed || err.status !== 404)) {
+                if ((initialRead && (isFeed || err.status !== 404)) || (publicRead && networkError)) {
                     // A user-initiated retry should start from the first host again.
                     this.baseUrl = this.baseUrls[0];
                     this.baseUrlResolved = false;

@@ -33,6 +33,8 @@ async page => {
             window: params.get('window'), filter: params.get('filter_status'), method: request.method() });
         if (path === '/health') return json({ status: 'ok' });
         if (path === '/auth/magic-link') return json({ detail: 'Network unavailable' }, 503);
+        if (scenario === 'interrupted' && params.get('offset') === '100') return route.abort('internetdisconnected');
+        if (scenario === 'offline' || (scenario === 'primary' && host !== 0)) return route.abort('internetdisconnected');
         if (scenario === 'blocked') {
             if (host === 0) return json({ detail: 'Unavailable' }, 503);
             if (host === 1) return route.abort('blockedbyclient');
@@ -112,6 +114,36 @@ async page => {
     await page.locator('#error-banner .listing-retry').click();
     await show(101);
     check(contacted() === '0,0', 'Retry did not start from the primary server');
+
+    // A successful first page has already selected a server. Lose the
+    // connection midway through the feed, then restore only the primary.
+    // Use the production host list without localhost development fallbacks.
+    scenario = 'interrupted';
+    await go('?api=prod');
+    const retry = page.locator('#error-banner .listing-retry');
+    await retry.waitFor();
+    check(contacted() === '0,0,1,2', 'Wrong host order after a connection drop');
+    scenario = 'primary';
+    requests.length = 0;
+    await retry.click();
+    await show(101);
+    check(contacted() === '0,0', 'Stuck on a fallback after the second page failed');
+
+    // A shared job can load before the same outage affects the browse view.
+    await go('?api=prod&job=101');
+    await show(1);
+    scenario = 'offline';
+    await page.locator('#company-list .pp-browse-all').click();
+    await retry.waitFor();
+    check(contacted() === '0,0,1,2', 'Unexpected requests after leaving a shared job');
+    scenario = 'primary';
+    requests.length = 0;
+    await retry.click();
+    await show(101);
+    check(contacted() === '0,0', 'Could not recover the board after opening a shared job');
+    await page.goBack();
+    await show(1);
+    check(await cards.getAttribute('data-opportunity-id') === '101', 'Back lost the original job');
     check(!errors.length, errors.join(', '));
-    return { checks: 'Compact pages, regional jobs, older posts, blocked hosts, direct links, rate limits and retry' };
+    return { checks: 'Compact pages, regional jobs, older posts, blocked hosts, direct links, rate limits and recovery after a connection drop' };
 }
