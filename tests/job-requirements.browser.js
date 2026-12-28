@@ -76,6 +76,11 @@ async page => {
         { description: 'We are seeking a producer for our newsroom.\nYou will coordinate daily coverage with the news desk.\nQualifications:\nYou will manage a portfolio of clips for your application.\nProduce a short sample as part of your application.\nYou will write and refine headlines for the team.' },
         { description: 'Edit short documentaries and supervise field recording teams.\nBook interviews and collect rights clearances.\nYou will lead post-production on the syndicated series.\nYou will write scripts for the weekly newsletter.' },
         { description: 'We are looking for an experienced podcast producer to join the studio team.\nKey Responsibilities:\nLead a production team and schedule interviews with the guests.\nProduction Lead on Our Show: Direct weekly in-studio and remote recording sessions, manage technical setups and guide guest talent through tapings.\nRequired Qualifications:\n3+ years of experience in video podcast production, digital video journalism, or multimedia content creation, preferably within a fast-paced media network or business publication.\nPreferred Qualifications:\nHands-on production proficiency: Practical experience with video and audio editing software (e.g., Adobe Premiere Pro, Audition, or Descript) and remote recording tools (e.g., Riverside.fm).' },
+        { description: 'Full-time position.\nEdit the daily news podcast.' },
+        { description: 'Part-time position.\nFull-time position.\nAsk about the hours.' },
+        { description: 'A part-time schedule is preferred. The team works full-time in the office.' },
+        { description: 'Employees working full-time may be eligible for benefits.' },
+        { description: 'This is a full-time, exempt position.\nCoordinate coverage.' },
     ].map((job, index) => ({ ...base, id: index + 1, url: 'https://example.com/jobs/' + (index + 1), ...job }));
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -154,12 +159,16 @@ async page => {
         check(await text(id, 'data-loc') === place, 'Missing location restriction for ' + id);
     }
     const search = page.locator('#desktop-browse .listing-search');
-    for (const [query, ids] of [['temporary', [7, 17]], ['contract', [8]], ['full-time', [6]], ['on-site', [6, 12, 20, 21]], ['evening', [5]]]) {
+    for (const [query, ids] of [
+        ['temporary', [7, 17]], ['contract', [8]], ['full-time', [40, 44]], ['part-time', [17]],
+        ['on-site', [6, 12, 20, 21]], ['evening', [5]],
+    ]) {
         await search.fill(query);
         await search.press('Enter');
         await card(ids[0]).waitFor();
         const shown = await page.locator('#company-list [data-opportunity-id]').evaluateAll(rows => rows.map(row => Number(row.dataset.opportunityId)));
         check(ids.every(id => shown.includes(id)) && !shown.includes(10) && !shown.includes(18), query + ' misclassified ' + shown);
+        if (query.endsWith('-time')) check(shown.length === ids.length, 'Inferred employment type from other wording: ' + shown);
         if (query === 'on-site') check(!shown.includes(22), 'A possible office requirement became mandatory');
     }
     await page.setViewportSize({ width: 320, height: 702 });
