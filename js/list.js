@@ -419,8 +419,7 @@
         return CATEGORIES.includes(category) ? category : 'all';
     }
 
-    function updateFiltersInUrl(push = false) {
-        const url = new URL(window.location.href);
+    function setBrowseParams(url) {
         const filters = {
             job: state.sharedId,
             min_score: state.minScore || null,
@@ -434,6 +433,11 @@
             if (value) url.searchParams.set(key, String(value));
             else url.searchParams.delete(key);
         });
+    }
+
+    function updateFiltersInUrl(push = false) {
+        const url = new URL(window.location.href);
+        setBrowseParams(url);
         if (url.href === window.location.href) return;
         if (push) window.history.pushState({ fromSharedJob: true }, '', url);
         else window.history.replaceState(window.history.state, '', url);
@@ -2003,19 +2007,24 @@
     function jobLink(opp) {
         const url = new URL('/', window.location.origin);
         url.searchParams.set('job', opp.id);
+        return shareLink(url, 'job', sharedJobLabel(opp), opp.title || 'this role');
+    }
+
+    function shareLink(url, kind, text, title) {
         const link = document.createElement('a');
-        link.className = 'pp-job-link';
+        link.className = 'pp-' + kind + '-link';
         link.href = url.href;
-        const title = opp.title || 'this role';
+        const name = kind === 'job' ? 'Job' : 'Search';
+        const subject = title ? ' for ' + title : '';
         const label = text => {
             link.textContent = text;
-            link.setAttribute('aria-label', text + ' for ' + title);
+            link.setAttribute('aria-label', text + subject);
         };
-        label('Job link');
-        const shareData = { title: 'Producer-Producer', text: sharedJobLabel(opp), url: url.href };
+        label(name + ' link');
+        const shareData = { title: 'Producer-Producer', text, url: url.href };
         let canShare = typeof navigator.share === 'function' && navigator.canShare?.(shareData) !== false;
         if (canShare || navigator.clipboard?.writeText) {
-            label(canShare ? 'Share job' : 'Copy job link');
+            label(canShare ? 'Share ' + kind : 'Copy ' + kind + ' link');
             link.setAttribute('role', 'button');
             let reset;
             let sharing = false;
@@ -2048,12 +2057,12 @@
                 try {
                     await navigator.clipboard.writeText(url.href);
                     label('Copied ✓');
-                    status.textContent = 'Job link copied for ' + title;
-                    reset = setTimeout(() => label('Copy job link'), 3000);
+                    status.textContent = name + ' link copied' + subject;
+                    reset = setTimeout(() => label('Copy ' + kind + ' link'), 3000);
                 } catch {
                     link.removeAttribute('role');
-                    label('Open job link');
-                    status.textContent = 'Copy unavailable. Open the job link for ' + title;
+                    label('Open ' + kind + ' link');
+                    status.textContent = 'Copy unavailable. Open the ' + kind + ' link' + subject;
                 }
             });
         }
@@ -2926,6 +2935,28 @@
         container.appendChild(button);
     }
 
+    function updateSearchLink(count) {
+        const container = state.isMobile ? $id('m-feed') : $id('status-filter-group');
+        document.querySelector('.pp-search-link')?.remove();
+        if (!container || !count || state.sharedId || state.statusFilter !== 'all' ||
+            loadingListings || loadingMoreJobs() || listingLoadFailed || failedAdditionalResults().length) return;
+        if (!browsingIsFiltered() && state.locationScope === 'local' && state.sort === 'recommended') return;
+
+        const url = new URL('/', window.location.origin);
+        setBrowseParams(url);
+        const scope = { local: 'NYC area jobs', remote: 'Remote jobs', extended: 'Jobs in all locations' };
+        const query = state.search.trim();
+        const category = state.category !== 'all' ? CATEGORY_LABELS[state.category] : '';
+        const text = [
+            scope[state.locationScope],
+            category && category.toLowerCase() !== query.toLowerCase() ? category : '',
+            query && '“' + query + '”',
+            state.minScore && state.minScore + '+ match score',
+            state.includeOlder && 'Includes older posts',
+        ].filter(Boolean).join(' · ');
+        container.appendChild(shareLink(url, 'search', text));
+    }
+
     function addBrowseAllButton(container) {
         if (!state.sharedId) return;
         const button = document.createElement('button');
@@ -2947,7 +2978,10 @@
         var filtered = getFilteredListings();
         const showOffices = distinguishOffices(filtered);
         updateResultsCaption(filtered.length);
-        if (!state.isMobile) renderVisibleCounts(filtered);
+        if (!state.isMobile) {
+            updateSearchLink(filtered.length);
+            renderVisibleCounts(filtered);
+        }
 
         if (state.isMobile) {
             clearListingList();
@@ -2955,6 +2989,7 @@
             if (!feed) return;
             feed.innerHTML = '';
             addBrowseAllButton(feed);
+            updateSearchLink(filtered.length);
 
             if (!filtered.length) {
                 var emptyCopy = getEmptyStateCopy();
