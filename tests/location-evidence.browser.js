@@ -67,6 +67,12 @@ async page => {
                 for (const id of [3, 4, 5, 6, 7]) check(await card(id).count() === 1, 'Lost a valid mention ' + id);
             }
         }
+        for (const q of ['jobs in Anaheim', 'Director in Anaheim', 'Anaheim, CA', 'Anaheim, California']) {
+            await page.fill(input, q);
+            await page.press(input, 'Enter');
+            check(await card(5).count() === 1 && await card(3).count() === 0 && await card(6).count() === 0,
+                'Workplace request included a travel or title reference for ' + q);
+        }
         await page.fill(input, 'Burbank');
         await page.press(input, 'Enter');
         await card(1).waitFor();

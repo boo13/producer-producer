@@ -192,6 +192,7 @@
         const dialog = $id('city-dialog');
         const field = $id('work-city');
         field.value = state.workCity;
+        updateCitySearch();
         const { saved } = cityPreferences();
         field.placeholder = saved.length === 1 ? saved[0] : 'City, state';
         const options = $id('city-options');
@@ -205,6 +206,26 @@
         dialog.showModal();
         field.focus();
         field.select();
+    }
+
+    function updateCitySearch() {
+        const city = $id('work-city').value.trim();
+        const button = $id('city-search');
+        // A preference alone must never enter the public URL. Offer this
+        // separate action only for an explicit city and an empty search.
+        button.hidden = !city || state.sharedId || state.statusFilter !== 'all' || Boolean(state.search.trim());
+        button.setAttribute('aria-label', 'Find jobs in ' + city);
+    }
+
+    function searchCity() {
+        const city = $id('work-city').value.trim();
+        if (!city || state.sharedId || state.statusFilter !== 'all' || state.search.trim()) return;
+        $id('city-dialog').close();
+        if ($id('m-filter-dialog').open) $id('m-filter-dialog').close();
+        state.search = city;
+        changeLocationScope('extended');
+        $id(state.isMobile ? 'mobile-browse' : 'desktop-browse')
+            ?.querySelector('.listing-search')?.focus({ preventScroll: true });
     }
 
     function setWorkCity(value) {
@@ -1710,11 +1731,17 @@
         const highlights = [];
         const duties = [];
         const supplemental = [];
+        let followingExamples = false;
         const directDuty = /^(?:this person|they|the (?:creative director|selected editor|[^.]{1,50} managing editor)) will (?:research|oversee|produce|create|manage|write|edit|guide|play a (?:central|key|critical|integral) role|also work|lead|coordinate|design)\b/i;
         const flatHeading = /^(?:(?:key )?responsibilities(?:(?: will)? include)?|(?:newsletter|content|copy) editing)\s*:\s*/i;
         for (const original of lines) {
             const line = original.replace(roleHeading, '');
             if (line.length < 24 || line.length > 245 || employerIntro.test(line)) continue;
+            // A heading with no example or action is not a useful highlight.
+            if (/:\s*$/.test(line)) {
+                followingExamples = /\b(?:examples of (?:the )?(?:kinds of )?stories|following responsibilities)\b/i.test(line);
+                if (followingExamples || roleVerb.test(line)) continue;
+            }
             if (/\b(?:vaccinat(?:ed|ion)|reference checks?|background checks?|request (?:a )?reasonable accommodation)\b/i.test(line)) continue;
             if (/\b(?:years?|yrs)\b/i.test(line) && optionalQualification.test(line)) continue;
             if (apply.includes(original) || workplace.includes(original) || genericIntro.test(line)) continue;
@@ -1730,6 +1757,10 @@
             if (/^the (?:[a-z]+ ){0,4}producer (?:will (?:produce|film|record|write|edit|develop)|crafts)\b/i.test(line)) {
                 duties.push(line);
                 if (highlights.length < 3 && !highlights.includes(line)) highlights.push(line);
+                continue;
+            }
+            if (followingExamples && /^(?:analy[sz]e|generate|work across)\b/i.test(line)) {
+                duties.push(line);
                 continue;
             }
             if (!roleVerb.test(line) && !roleContext.test(line)
@@ -1826,9 +1857,26 @@
             if (text.length <= 210 && !optional.test(text) && !genericPreference.test(text) &&
                 experienceRequirement(item)) return text;
         }
+        // A required specialty need not specify a number of years.
+        const heading = lines.findIndex(line => /^(?:basic|required) qualifications:?$/i.test(line));
+        if (heading !== -1) {
+            const first = lines[heading + 1] || '';
+            if (/^Experience (?:producing|in) [^.!?]{15,155}\.?$/i.test(first) && !optional.test(first)) return first;
+        }
         // Flattened lists can hide the first experience item beyond the line cap.
         // Only use explicit qualification headings and known item boundaries.
         const text = listingDescription(opp).replace(/\s+/g, ' ');
+        // Preserve the alternative to a degree and the station's market caveat.
+        const news = text.match(/\bRequirements & Skills:\s*(Bachelor[’']s degree in [^.!?]{5,65}? or an equivalent combination of education and work-related experience)\s+Fluency in English Excellent communication skills, both oral and written\s+(Minimum (?:\d{1,2}|two|three) years[’']? experience in news operations \(Depending on market size\))/i);
+        if (news && !optional.test(news[1])) return news[1] + '. ' + news[2] + '.';
+        // Some employer feeds repeat the title after a requirements heading.
+        // Retain a complete requirement only when the next item is identifiable.
+        const required = text.match(/\bbasic requirements:\s*([^.!?]{3,85}?)\s+(\d{1,2}(?:[-–]\d{1,2})?\+? years? experience [^.!?]{12,150}? required)(?=\s+Strong [a-z-]+ (?:video )?editing\b)/i);
+        if (required && searchText(required[1]) === searchText(opp.title) && !optional.test(required[2])) {
+            return required[2].replace(/\bpersonel\b/i, 'personnel') + '.';
+        }
+        const combined = text.match(/\bEducation:\s*((?:a )?Bachelor[’']s degree,? or equivalent education and experience)\s+Experience:\s*(\d{1,2}[-–]\d{1,2} years as [^.!?]{7,145}?)(?=\s+Specific Knowledge, Skills and Abilities:)/i);
+        if (combined && !optional.test(combined[2])) return combined[1] + '. ' + combined[2] + '.';
         const degree = text.match(/\b(?:experience requirements|qualifications):\s*((?:a )?bachelor[’']s degree in [^.!?]{5,85}?(?:required|equivalent experience))\s+(\d{1,2}\+? years? (?:of )?[^.!?]{5,95}?(?:leadership|preferred))\s+(?=demonstrated success|commitment to)/i);
         if (degree && !/\b(?:no|not|optional)\b/i.test(degree[1])) return degree[1] + '. ' + degree[2] + '.';
         const match = text.match(/\b(?:you have|what you bring|what you[’']ll need|qualifications)\s*:?\s*(?:-\s*)?(\d{1,2}(?:[-–]\d{1,2})?\+? years?\b.{1,191}?)(?=\.\s|\s+(?:you have a|strong (?:editorial|editing)|deep knowledge|exceptional writing|sound editorial)\b|$)/i);
@@ -1886,6 +1934,14 @@
 
     function cardHighlights(opp) {
         let bullets = getBullets(opp);
+        if (bullets.length === 1) {
+            const operation = postingNotes(opp).lines.find(line =>
+                /^This position is responsible for managing the day-to-day operations of .{25,153} while ensuring /i.test(line));
+            if (operation) {
+                const action = operation.replace(/^This position is responsible for managing /i, 'Manage ').replace(/ while ensuring .*/i, '.');
+                if (!bullets[0].includes(action)) bullets = [...bullets, action];
+            }
+        }
         if (bullets.length === 1) {
             const skill = postingNotes(opp).lines.find(line => /^Experience (?:interviewing|writing|editing|producing) [^.]{1,105} required\.?$/i.test(line));
             if (skill) bullets = [...bullets, skill];
@@ -3209,6 +3265,7 @@
             .replace(/\bunited states of america\b/g, 'united states');
         const cities = new Set([...(place || '').split(' · '), notes.alternative?.city].map(cityKey));
         if (opp.city) cities.add(cityKey(opp.city));
+        for (const office of regionalOffices(opp)) cities.add(office.key);
         if (cities.has('burbank ca') && notes.mode && hybridOffice.test(notes.mode)
             && /\b(?:newsroom|office) in (?:Washington,? D\.?C\.? or )?Los Angeles\b/i.test(notes.mode)) {
             cities.add('los angeles');
@@ -3257,6 +3314,9 @@
     function shortExcerpt(line, phrase) {
         if (!line) return '';
         if (line.length <= 145) return line;
+        // Allow a complete assignment or requirement to run slightly longer
+        // than a generic quote so its subject and qualifiers remain visible.
+        if (line.length <= 180 && /^(?:(?:the|a) (?:executive|senior|line) producer (?:is|will)|(?:serve as|we are seeking) (?:a|an) .{0,35}producer\b|produce original news content\b|\d{1,2}\+? years? (?:of )?(?:[a-z]+ ){0,2}experience\b)/i.test(line)) return line;
         const match = new RegExp(phrase.split(' ').join('[^\\p{L}\\p{N}]+'), 'iu');
         const index = Math.max(0, line.search(match));
         const start = Math.min(Math.max(0, index - 54), line.length - 145);
@@ -3306,7 +3366,30 @@
         return applicant ? 4 : 3;
     }
 
-    function regionalSearch(text, listings) {
+    // These names are also city aliases when used alone. Here they follow a
+    // recognized city, so "Arlington, NY" asks for a state-qualified office.
+    const officeStates = { ...stateNames, 'new york': 'ny', washington: 'wa', 'district of columbia': 'dc' };
+    const officeCodes = new Set(Object.values(officeStates));
+    const regionalOfficeCache = new WeakMap();
+    function regionalOffices(opp) {
+        if (!regionalOfficeCache.has(opp)) {
+            const offices = [];
+            const add = (city, region, primary = false) => {
+                if (!city || !region) return;
+                const state = region.toLowerCase();
+                offices.push({ city: searchText(city), key: cityKey(city), state: officeStates[state] || state, primary });
+            };
+            add(opp.city, opp.state, true);
+            for (const place of locationChoices(opp.location_raw || '')) {
+                const match = place.match(/^([^,]+),\s*([a-z]{2})$/i);
+                if (match) add(match[1], match[2]);
+            }
+            regionalOfficeCache.set(opp, offices);
+        }
+        return regionalOfficeCache.get(opp);
+    }
+
+    function regionalSearch(text, listings, explicitOffice = false) {
         const qualifier = text.match(/\b(?:in|near) ([a-z ]+)$/);
         const place = (qualifier?.[1] || text).trim();
         if (!place) return null;
@@ -3318,16 +3401,19 @@
         // Prefer a complete office over an abbreviation. In Baton Rouge, LA
         // the last two letters identify Louisiana. Alone, LA means Los Angeles.
         for (const opp of listings) {
-            if (!opp.city || !opp.state) continue;
-            const city = searchText(opp.city);
-            const state = opp.state.toLowerCase();
-            if (place !== city && !place.startsWith(city + ' ')) continue;
-            const region = place.slice(city.length).trim();
-            if (region && region !== state && stateNames[region] !== state) continue;
-            const key = cityKey(opp.city);
-            // Named cities already have rules for alternate offices.
-            if (cityNames.some(([name]) => name === key)) return null;
-            return { prefix, city: key, region: region ? state : undefined };
+            for (const { city, key, state, primary } of regionalOffices(opp)) {
+                if (place !== city && !place.startsWith(city + ' ')) continue;
+                const suffix = place.slice(city.length).trim();
+                const region = officeStates[suffix] || suffix;
+                if (region && region !== state && !officeCodes.has(region)) continue;
+                // An alternate office on one posting shouldn't turn a bare
+                // keyword into a requirement on every other posting. "Anaheim"
+                // can be a studio or travel destination. "In Anaheim" is a place.
+                if (!primary && !region && !qualifier && !explicitOffice) continue;
+                // Named cities already have rules for alternate offices.
+                if (cityNames.some(([name]) => name === key)) return null;
+                return { prefix, city: key, region: region || undefined };
+            }
         }
         return null;
     }
@@ -3379,7 +3465,7 @@
             .replace(/ jobs(?= (?:in|at) |$)/g, '').trim();
         if (request && request !== text.trim() &&
             (cityNames.some(([, pattern]) => pattern.test(request)) ||
-             regionalSearch(request, listings) ||
+             regionalSearch(request, listings, true) ||
              /^(?:remote|hybrid|onsite|parttime|fulltime|freelance|contract|hourly|temporary|weekend|night|evening|overnight)$/.test(request))) {
             text = request;
         }
@@ -3396,7 +3482,7 @@
         text = text.replace(/\bd c\b/g, 'dc')
             .replace(/\b(?:washington state|state of washington|wa state)\b/g, 'wa')
             .replace(/\b(?:new york state|state of new york|ny state)\b/g, 'ny');
-        const market = regionalSearch(text.trim(), listings);
+        const market = regionalSearch(text.trim(), listings, /\bjobs? (?:in|near)\b/.test(literal));
         if (market) text = market.prefix;
         const city = market?.city ? [market.city] : cityNames.find(([, pattern]) => pattern.test(text))
             || (/\bwashington\b/.test(text) ? ['washington', /\bwashington\b/] : null);
@@ -3418,7 +3504,8 @@
         const multipleRoles = words.filter(word => roleNames.includes(word)).length > 1;
         const rest = words.filter(term => !conditions.includes(term) && !(multipleRoles && term === 'and')
             && !(hasQualifier && ['in', 'at', 'for', 'and'].includes(term)) && !(city && term === 'near'));
-        return { literal, reference, company, program, recent, city: city?.[0], region, conditions, query: rest.join(' '), terms: [...new Set(rest)] };
+        return { literal, reference, company, program, recent, city: city?.[0], region, conditions,
+            exactOffice: Boolean(market?.city && market.region), query: rest.join(' '), terms: [...new Set(rest)] };
     }
 
     const rolePattern = target => new RegExp('(?:\\b(?:seeking|hiring|looking for|serve as|role for|you(?:ll| will) (?:work|act) as)\\b|^(?:work|act) as\\b|^as (?:a|an|the)\\b)' +
@@ -3520,7 +3607,8 @@
             /\b(?:produc(?:e|es|ing)|pitch|edit|cover|film|shoot|create|deliver|develop|report on)\b.{0,70}\b(?:sports stories|sports coverage|sports programming|athlete profiles|sports & olympic profiles|sports shows)\b/i.test(line));
         if (!sportsTitle && !gameShows && !sportsTeam && !assignment) return 0;
         if (live || broadcast) {
-            const line = lines.find(item => !employerIntro.test(item) && !categoryIntro.test(item) &&
+            const lead = lines.find(item => /^Serve as the lead producer for live [^.!?]{5,85} shows\.?$/i.test(item));
+            const line = lead || lines.find(item => !employerIntro.test(item) && !categoryIntro.test(item) &&
                 /\b(?:live sports (?:television|podcasts?|programming|production|broadcasts?)|lead producer for live .{0,35}shows|television programming|live broadcasts?)\b/i.test(item));
             if (live && !/\b(?:live sports (?:television|podcasts?|programming|production|broadcasts?)|lead producer for live .{0,35}shows)\b/i.test(whole)) return 0;
             if (broadcast && !/\b(?:television|broadcasts?|control room)\b/i.test(text)) return 0;
@@ -3554,7 +3642,9 @@
         }
         const { title, company, metadata, cities, conditions, remoteCities } = searchFields(opp);
         if (intent.city && !cities.has(intent.city)) return 0;
-        if (intent.region && intent.region !== (opp.state || '').toLowerCase() &&
+        // When two offices are listed, the city and state must belong to the same office.
+        if (intent.exactOffice && !regionalOffices(opp).some(o => o.key === intent.city && o.state === intent.region)) return 0;
+        if (!intent.exactOffice && intent.region && intent.region !== (opp.state || '').toLowerCase() &&
             !locationChoices(opp.location_raw || '').some(place => place.toLowerCase().endsWith(', ' + intent.region))) return 0;
         if (intent.company && !employerMatches(opp, intent.company, company, title)) return 0;
         if (intent.program && !contains(title, intent.program)) return 0;
@@ -3744,7 +3834,13 @@
             if (!roles.length || !contains(query, phrase) || !contains(body, phrase)) return 0;
             const excerpt = matchingExcerpt(opp, phrase, false);
             if (!excerpt) return 0;
-            searchExcerpts.set(opp, excerpt);
+            // A channel's ratings say little about the producer's work. Keep
+            // the original phrase for ranking and display a role-specific line.
+            const assignment = phrase === 'television news' && /\b(?:most watched|number one) television news channel\b/i.test(excerpt)
+                ? postingNotes(opp).lines.find(line => !employerIntro.test(line) && !categoryIntro.test(line) &&
+                    /\b(?:compelling television|television production experience)\b/i.test(line))
+                : null;
+            searchExcerpts.set(opp, assignment ? shortExcerpt(assignment, 'television') : excerpt);
             // A team name is stronger evidence than a passing mention of
             // the subject elsewhere in the employer's description.
             const context = searchText(excerpt);
@@ -4509,6 +4605,8 @@
             dialog.addEventListener('keydown', cycleModalFocus);
         });
         document.querySelectorAll('.city-settings').forEach(button => button.addEventListener('click', showCitySettings));
+        $id('work-city').addEventListener('input', updateCitySearch);
+        $id('city-search').addEventListener('click', searchCity);
         $id('city-form').addEventListener('submit', event => {
             event.preventDefault();
             setWorkCity($id('work-city').value);

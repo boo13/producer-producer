@@ -24,6 +24,9 @@ async page => {
         ['Universal City', 'CA', { ...nbc, description: 'Travel to Los Angeles for a conference.' }],
         ['Fort Worth', 'TX'],
         ['New York', 'NY', { filter_status: 'pass', location_raw: 'New York, NY; Fort Worth, TX' }],
+        ['Washington', 'DC', { location_raw: 'Washington, District of Columbia, United States of America; Burbank, California, United States of America' }],
+        ['New York', 'NY', { location_raw: 'Arlington, VA; New York, NY; Sacramento, CA' }],
+        ['Burbank', 'CA', { description: 'Produce a show about Arlington and Sacramento.' }],
     ].map(([city, state, changes], index) => ({
         id: index + 1, city, state, location_raw: city + ', ' + state, country: 'US',
         source: 'workday', company_name: 'Studio ' + (index + 1), title: 'Producer',
@@ -54,6 +57,11 @@ async page => {
         ['producer in Portland, Maine', '6'], ['producer in Raleigh, Virginia', ''],
         ['producer in Portland', '6,7'], ['producer in Portland, OR', '7'], ['producer in Maine', '6'],
         ['producer in Texas', '12,11'], ['producer in Oregon', '7'], ['producer in Chicago', ''],
+        ['producer in Burbank', '13,15'], ['producer in Burbank, CA', '13,15'],
+        ['producer in Burbank, California', '13,15'], ['producer in Burbank, DC', ''],
+        ['producer in Arlington', '14'], ['producer in Arlington, VA', '14'], ['producer in Arlington, NY', ''],
+        ['producer in Arlington, California', ''], ['producer in Sacramento', '14'],
+        ['producer in Sacramento, CA', '14'], ['producer in Sacramento, Virginia', ''],
     ];
     for (const width of [390, 1260]) {
         const mobile = width < 600;
@@ -98,6 +106,33 @@ async page => {
         check(await place(2).isHidden() && await place(3).isVisible(), 'LA preference hid a Louisiana office');
         check(await place(8).textContent() === 'Also Universal City, CA', 'The actual NBC office disappeared');
         check(!new URL(page.url()).searchParams.has('city'), 'Private location was added to the URL');
+        check(!new URL(page.url()).searchParams.has('q'), 'Saving a city started a public search');
+        await page.goto(root + '/?category=producer');
+        await cards.first().waitFor();
+        const openCity = async () => {
+            if (mobile) await page.click('#show-filters');
+            await page.click(mobile ? '#m-filters .city-settings' : '.listings-rail .city-settings');
+        };
+        await openCity();
+        const find = page.locator('#city-search');
+        check(await find.isVisible() && await page.inputValue('#work-city') === 'Los Angeles', 'Missing city shortcut');
+        check(!new URL(page.url()).searchParams.has('q'), 'Opening settings shared a city');
+        await page.fill('#work-city', '');
+        check(await find.isHidden(), 'Empty city could be searched');
+        await page.fill('#work-city', 'Burbank, CA');
+        await find.click();
+        await place(13).waitFor();
+        const search = new URL(page.url()).searchParams;
+        check(search.get('q') === 'Burbank, CA' && search.get('category') === 'producer' &&
+            search.get('locations') === 'extended' && !search.has('city'), 'Wrong city search');
+        check(await ids() === '13,15' && await page.inputValue(input) === 'Burbank, CA', 'Missing alternate office');
+        check(await page.evaluate(() => localStorage.getItem('pp_guest_city')) === 'Los Angeles', 'Search changed a preference');
+        check(await page.evaluate(() => document.activeElement.matches('.listing-search') && !document.querySelector('dialog[open]')),
+            'City shortcut left a dialog open or lost focus');
+        await openCity();
+        check(await find.isHidden(), 'Shortcut would replace an existing query');
+        await page.click('#city-dialog .settings-close');
+        if (mobile) await page.click('#m-filter-dialog .settings-done');
         await page.evaluate(() => localStorage.removeItem('pp_guest_city'));
     }
     check(!errors.length, errors.join(' / '));
