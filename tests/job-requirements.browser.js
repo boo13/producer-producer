@@ -17,6 +17,8 @@ async page => {
         'Tuesday - 10:00 PM, ET - 5:00 AM, ET',
         'Wednesday - 10:00 PM, ET - 5:00 AM, E T',
     ].join('\n');
+    const experience = '8+ years experience producing digital news videos.';
+    const management = '4+ years experience managing video journalists or newsroom teams.';
     const jobs = [
         { description: 'Produce video interviews.\nFor consideration, resumes must be submitted in PDF format with a cover letter, salary requirements, and a link to a portfolio of work.\nApplicants must have the right to work in the U.S. without immigration sponsorship.' },
         { description: 'Pitch original stories and book guests.\nPlease note: Applications without a portfolio that clearly demonstrates these specific skills will not be considered.' },
@@ -59,7 +61,22 @@ async page => {
             is_remote: true, city: null, state: null, location_raw: 'Remote' },
         { description: 'We are open to a Senior Video Editor working out of our LA office for the News and Enterprise role only.',
             title: 'Senior Video Editor', location_raw: 'Los Angeles, CA; New York, NY', city: 'Los Angeles', state: 'CA' },
-    ].map((job, index) => ({ ...base, ...job, id: index + 1, url: 'https://example.com/jobs/' + (index + 1) }));
+        { description: 'Edit short documentaries.\nBook interviews.\nBasic Qualifications:\n' + experience + '\n' + management },
+        { description: 'Edit short documentaries.\nBook interviews.\nBasic Qualifications:\n' + experience + '\nPreferred:\n' + management },
+        { description: 'Edit short documentaries.\nBook interviews.\nBasic Qualifications:\n' + experience + '\n' + management + ' Optional.' },
+        { description: 'Edit short documentaries.\nBook interviews.\nPreferred:\n5+ years in YouTube programming, audience development, or creator growth.' },
+        { description: 'Edit short documentaries.\nBook interviews.\nThe Role’s Minimum Qualifications and Job Requirements: 5+ years in YouTube programming, audience development, or creator growth.' },
+        { description: 'Edit short documentaries.\nBook interviews.\nMinimum of eight years of editorial production experience with national or local television news or major digital news outlets.\nValid driver’s license and ability to drive as required for news coverage and production needs.' },
+        { description: 'Edit short documentaries.\nBook interviews.\n8+ years experience producing digital news videos.\n4 years in business.' },
+        { description: 'Edit short documentaries.\nBook interviews.\nRequirements & Skills: Minimum 3 years commercial, promotion, long form production experience Must be a positive representative of the station while working in the field. Must maintain a valid driver’s license and good driving record as some travel may be required for client shoots and production meetings.',
+            company_name: 'Nexstar Media Group', url: 'https://nexstar.wd5.myworkdayjobs.com/nexstar/job/Studio/Job_REQ-123' },
+        { description: 'Edit short documentaries.\nBook interviews.\nRequirements & Skills: Minimum 3 years commercial, promotion, long form production experience Must be a positive representative of the station while working in the field.' },
+        { title: 'Senior Producer, Metro', description: 'The Metro desk at The Times is seeking a creative, knowledgeable and collaborative Senior Producer for its video journalism.\nYou will bring a passion for news and a commitment to fast, authoritative coverage of breaking and developing stories.\nYou will oversee everything from live streams and news clips to enterprise projects and Reporter Video, managing a team of video journalists to execute on each of those priorities.\nYou will manage and help hire video journalists on the desk.\nBasic Qualifications:\n' + experience + '\n' + management },
+        { description: 'We are looking for an experienced podcast producer to join the studio team.\nKey Responsibilities:\nLead a production team and schedule interviews with the guests.\nProduction Lead on Our Show: Direct weekly in-studio and remote recording sessions, manage technical setups and guide guest talent through tapings.\nRequired Qualifications:\n3+ years of experience in video podcast production, digital video journalism, or multimedia content creation, preferably within a fast-paced media network or business publication.\nHands-on production proficiency: Practical experience with video and audio editing software (e.g., Adobe Premiere Pro, Audition, or Descript) and remote recording tools (e.g., Riverside.fm).' },
+        { description: 'We are seeking a producer for our newsroom.\nYou will coordinate daily coverage with the news desk.\nQualifications:\nYou will manage a portfolio of clips for your application.\nProduce a short sample as part of your application.\nYou will write and refine headlines for the team.' },
+        { description: 'Edit short documentaries and supervise field recording teams.\nBook interviews and collect rights clearances.\nYou will lead post-production on the syndicated series.\nYou will write scripts for the weekly newsletter.' },
+        { description: 'We are looking for an experienced podcast producer to join the studio team.\nKey Responsibilities:\nLead a production team and schedule interviews with the guests.\nProduction Lead on Our Show: Direct weekly in-studio and remote recording sessions, manage technical setups and guide guest talent through tapings.\nRequired Qualifications:\n3+ years of experience in video podcast production, digital video journalism, or multimedia content creation, preferably within a fast-paced media network or business publication.\nPreferred Qualifications:\nHands-on production proficiency: Practical experience with video and audio editing software (e.g., Adobe Premiere Pro, Audition, or Descript) and remote recording tools (e.g., Riverside.fm).' },
+    ].map((job, index) => ({ ...base, id: index + 1, url: 'https://example.com/jobs/' + (index + 1), ...job }));
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', async route => {
@@ -94,6 +111,24 @@ async page => {
     await read(13, 'work-summary', ['May exceed 4 office days/week']);
     await read(16, 'work-summary', ['At least 40 hours/week', 'Tue–Thu in office']);
     for (const id of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 15, 16, 19]) await open(id);
+    for (const id of [26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39]) await open(id);
+    await read(26, 'bullets', [experience, management]);
+    for (const id of [27, 28, 32]) {
+        await read(id, 'bullets', [experience]);
+        check(!(await text(id, 'bullets')).includes('4+ years'), 'A separate or optional qualification was merged');
+    }
+    await read(29, 'bullets', ['Preferred: 5+ years in YouTube programming']);
+    await read(30, 'bullets', ['5+ years in YouTube programming']);
+    await read(31, 'bullets', ['eight years of editorial production experience', 'ability to drive']);
+    await read(33, 'bullets', ['3 years commercial', 'driving record']);
+    check(!(await text(34, 'bullets')).includes('Minimum 3 years'), 'Used employer-specific evidence on an unrelated posting');
+    await read(35, 'bullets', ['Oversee everything from live streams', 'Manage and help hire video journalists', experience, management]);
+    check(!(await text(35, 'bullets')).includes('seeking'), 'Recruitment copy displaced the assignments');
+    await read(36, 'bullets', ['Direct weekly in-studio and remote recording sessions', '3+ years of experience', 'Adobe Premiere Pro']);
+    await read(37, 'bullets', ['We are seeking', 'coordinate daily coverage']);
+    await read(38, 'bullets', ['Edit short documentaries', 'Book interviews']);
+    await read(39, 'bullets', ['Direct weekly in-studio and remote recording sessions', '3+ years of experience', 'Lead a production team']);
+    check(!(await text(39, 'bullets')).includes('Adobe Premiere Pro'), 'A preference was treated as a required skill');
     await read(1, 'apply-tip', ['PDF format', 'cover letter', 'salary requirements', 'link to a portfolio', 'without immigration sponsorship']);
     await read(2, 'apply-tip', ['portfolio', 'will not be considered']);
     await read(3, 'apply-tip', ['Current portfolio required', 'portfolio password if applicable']);

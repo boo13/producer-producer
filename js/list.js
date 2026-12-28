@@ -626,7 +626,7 @@
     }
 
     function closingLabel(opp, compact = false) {
-        if (opp.is_active === false) return '';
+        if (opp.is_active === false || deadlinePassed(opp)) return '';
         const timed = Boolean(opp.closing_at);
         const value = timed ? opp.closing_at : opp.closing_date;
         // A posting can state a deadline even before the API has a timestamp.
@@ -1609,7 +1609,7 @@
         if (lines.includes('Valid driver’s license, proof of insurance and a clean driving record required.')) {
             apply.push('Valid driver’s license, proof of insurance and a clean driving record required.');
         }
-        const notes = { sourceClosing, representation: roleRepresentation(lines), workplace, apply, lines, schedule, duration, hours, term, shift, onsite, mode, partTime, remoteDay, weekly,
+        const notes = { sourceClosing, representation: roleRepresentation(lines), workplace, apply, lines, allLines, schedule, duration, hours, term, shift, onsite, mode, partTime, remoteDay, weekly,
             alternative, remoteTravel, travelLimit, offices, possibleRemote, early, occasional, project, contract, time, nights, noBenefits };
         postingNotesCache.set(opp, notes);
         return notes;
@@ -1823,8 +1823,21 @@
     const genericIntro = /^(?:this (?:role|position) (?:is with|may (?:also )?qualify for|(?:is|may be) eligible for)|as an employee of |if you are (?:a |an )?(?:current|existing) employee|(?:we|the company) (?:offer|provide) (?:a |an )?(?:competitive |comprehensive )?(?:benefits|compensation))/i;
     const roleHeading = /^(?:job description|position summary|about the role|what you will do|(?:key )?responsibilities)\s*[:–-]\s*/i;
 
+    function qualificationPreference(allLines, item) {
+        const index = allLines.findIndex(line => line.includes(item));
+        // Some posts put a trailing “Optional.” in its own sentence.
+        if (index >= 0 && /^optional\.$/i.test(allLines[index + 1] || '')) return 'Optional';
+        for (let i = index - 1; i >= 0; i--) {
+            const heading = allLines[i].match(/^(preferred|optional|desired|required|basic|minimum|nice to have)(?: (?:qualifications|education|experience|skills))?:?$/i);
+            if (!heading) continue;
+            if (/^(?:required|basic|minimum)$/i.test(heading[1])) break;
+            return heading[1][0].toUpperCase() + heading[1].slice(1).toLowerCase();
+        }
+        return '';
+    }
+
     function roleExcerpts(opp) {
-        const { workplace, apply, lines } = postingNotes(opp);
+        const { workplace, apply, lines, allLines } = postingNotes(opp);
         const highlights = [];
         const duties = [];
         const supplemental = [];
@@ -1840,7 +1853,10 @@
                 if (followingExamples || roleVerb.test(line)) continue;
             }
             if (/\b(?:vaccinat(?:ed|ion)|reference checks?|background checks?|request (?:a )?reasonable accommodation)\b/i.test(line)) continue;
-            if (/\b(?:years?|yrs)\b/i.test(line) && optionalQualification.test(line)) continue;
+            // Leave preferences to the qualification formatter so a heading
+            // omitted from the short list cannot turn them into requirements.
+            if (/\b(?:years?|yrs)\b/i.test(line) &&
+                (optionalQualification.test(line) || qualificationPreference(allLines, original))) continue;
             if (apply.includes(original) || workplace.includes(original) || genericIntro.test(line)) continue;
             if (/\$\s*\d|\b(?:salary range|pay range|base pay|compensation package|estimate of what we expect to pay)\b/i.test(line)) continue;
             if (/^(?:(?:this|the) (?:role|position|job)|it) (?:is|will be) based in [^!?]{1,110}\.?$/i.test(line)) continue;
@@ -1921,12 +1937,12 @@
 
     function experienceRequirement(line) {
         // Keep the employer's wording, including any alternatives or specialties.
-        const text = line.replace(/^(?:(?:the skills and experience you bring|qualifications(?: & experience)?|you have|(?:[\w&/]+ ){1,4}experience:)\s*[:…-]?\s+)+/i, '');
-        if (text.length > 210 || /\b(?:years old|years of age|years in business|no experience|experience is not required)\b/i.test(text)) return;
+        const text = line.replace(/^(?:(?:the skills and experience you bring|the role[’']s minimum qualifications and job requirements|qualifications(?: & experience)?|you have|(?:[\w&/]+ ){1,4}experience:)\s*[:…-]?\s+)+/i, '');
+        if (text.length > 220 || /\b(?:years old|years of age|years in business|no experience|experience is not required)\b/i.test(text)) return;
         const years = /^(?:(?:a )?minimum(?: of)? |at least |(?:you |candidates )?must have )?(?:\d{1,2}(?:\s*(?:[-–]|to)\s*\d{1,2})?\s*\+?|(?:one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen)(?: \(\d{1,2}\+?\))?)\s*(?:or more )?(?:years?|yrs)\b/i;
         if (!years.test(text)) return;
-        if (/\bexperience\b|\b(?:years|yrs) (?:producing|editing|reporting|writing|shooting|managing|working (?:within|in)|as (?:a|an))\b/i.test(text)) return text;
-        if (/\b(?:years|yrs) in (?:digital news|editorial|journalism|newsrooms?|broadcast|video|creative\/brand strategy|operating social media)\b/i.test(text)) return text;
+        if (/\bexperience\b|\b(?:years|yrs) (?:producing|editing|reporting|writing|shooting|managing|working (?:within|in)|as (?:a|an)|running (?:YouTube and\/or social channels|social channels))\b/i.test(text)) return text;
+        if (/\b(?:years|yrs) in (?:digital news|editorial|journalism|newsrooms?|broadcast|video|creative\/brand strategy|operating social media|YouTube programming|event marketing|creative direction)\b/i.test(text)) return text;
     }
 
     function candidateExperience(opp) {
@@ -1964,8 +1980,13 @@
         // Only use explicit qualification headings and known item boundaries.
         const text = listingDescription(opp).replace(/\s+/g, ' ');
         // Preserve the alternative to a degree and the station's market caveat.
-        const news = text.match(/\bRequirements & Skills:\s*(Bachelor[’']s degree in [^.!?]{5,65}? or an equivalent combination of education and work-related experience)\s+Fluency in English Excellent communication skills, both oral and written\s+(Minimum (?:\d{1,2}|two|three) years[’']? experience in news operations \(Depending on market size\))/i);
+        const news = text.match(/\bRequirements & Skills:\s*(Bachelor[’']s degree in [^.!?]{5,65}? or an equivalent combination of education and work-related experience)\s+Fluency in English Excellent communication skills, both oral and written(?: with the ability to ad lib when required)?\s+(Minimum (?:\d{1,2}|two|three) years[’']? experience in news (?:operations|reporting) \(Depending on market size\))/i);
         if (news && !optional.test(news[1])) return news[1] + '. ' + news[2] + '.';
+        if (opp.source === 'workday' && opp.company_name === 'Nexstar Media Group' &&
+            opp.url?.startsWith('https://nexstar.wd5.myworkdayjobs.com/nexstar/job/')) {
+            const production = text.match(/\bRequirements & Skills:\s*(Minimum \d{1,2} years commercial, promotion, long form production experience)(?=\s+Must be a positive representative\b)/i);
+            if (production) return production[1] + '.';
+        }
         // Some employer feeds repeat the title after a requirements heading.
         // Retain a complete requirement only when the next item is identifiable.
         const required = text.match(/\bbasic requirements:\s*([^.!?]{3,85}?)\s+(\d{1,2}(?:[-–]\d{1,2})?\+? years? experience [^.!?]{12,150}? required)(?=\s+Strong [a-z-]+ (?:video )?editing\b)/i);
@@ -1982,7 +2003,7 @@
     }
 
     function keyQualification(opp) {
-        const { lines, workplace, apply } = postingNotes(opp);
+        const { lines, allLines, workplace, apply } = postingNotes(opp);
         const candidates = lines.filter(line => !workplace.includes(line) && !apply.includes(line) && !employerIntro.test(line)
             && !optionalQualification.test(line));
         const essential = candidates.find(line => {
@@ -2002,18 +2023,16 @@
         }
         // A minimum under Preferred Qualifications is still a preference.
         if (experience.length) {
-            const index = lines.findIndex(line => line.includes(experience[0]));
-            const heading = lines.slice(0, Math.max(index, 0)).reverse().find(line =>
-                /^(?:preferred|required|basic|minimum) (?:qualifications|education|experience|skills):?$/i.test(line));
-            if (heading && /^preferred /i.test(heading) && !optionalQualification.test(experience[0])) {
-                experience[0] = 'Preferred: ' + experience[0];
+            const preference = qualificationPreference(allLines, experience[0]);
+            if (preference && !optionalQualification.test(experience[0])) {
+                experience[0] = preference + ': ' + experience[0];
             }
         }
         if (essential) {
             const evidence = experience[0];
             if (evidence && !evidence.includes(essential) && !essential.includes(evidence)) {
                 const combined = evidence.replace(/\.?$/, '.') + ' ' + essential;
-                if (combined.length <= 220) return combined;
+                if (combined.length <= 270) return combined;
             }
             return essential;
         }
@@ -2022,11 +2041,95 @@
             if (lead) return experience[0].replace(/ or more years/i, '+ years').replace(/\.?$/, '.') + ' ' +
                 lead.replace(/, with a track record.*/i, '').replace(/\.?$/, '.');
         }
+        // A second, adjacent threshold can require leadership or editing
+        // experience in addition to the broader production background.
+        const first = experience[0];
+        const index = lines.indexOf(first);
+        const next = index >= 0 && lines[index + 1];
+        if (next && !optionalQualification.test(first) && !optionalQualification.test(next) &&
+            /^(?:at least )?\d{1,2}(?:[-–]\d{1,2})?\+? years? (?:of )?(?:management experience|people-management experience|(?:experience )?(?:managing|leading|editing staff)\b)/i.test(next)) {
+            const combined = first.replace(/\.?$/, '.') + ' ' + next;
+            // The shortened list can omit a heading such as “Preferred”.
+            const start = allLines.indexOf(first);
+            if (start >= 0 && allLines[start + 1] === next && !qualificationPreference(allLines, next) &&
+                combined.length <= 270) return combined;
+        }
         if (experience.length > 1 && /\byears managing people\b/i.test(experience[1])) {
             const combined = experience.slice(0, 2).join(' ');
             if (combined.length <= 175) return combined;
         }
         return experience[0] || candidateExperience(opp);
+    }
+
+    // When introductory copy occupies a card, use two explicit assignments
+    // from the employer instead. Keep the source wording and the screening item.
+    function concreteDuties(opp, bullets, requirement) {
+        const generic = /^(?:(?:we(?:[’']re| are)|.{2,68} (?:is|are)) (?:seeking|looking for)|you will bring (?:a|your) passion|reporting to .{2,70}, this role|this role (?:combines|is responsible)|this individual is responsible for nurturing|the .{2,55} will play a central role)/i;
+        if (!/\b(?:producer|production|data journalism|art director|managing editor)\b/i.test(opp.title || '')) return bullets;
+        if (!bullets.slice(0, 2).some(line => generic.test(line))) return bullets;
+        // Work only with already visible bullets. Preserve every standalone
+        // screening detail, even when it is separate from the years requirement.
+        const screening = bullets.filter(line =>
+            (requirement && (line.includes(requirement) || requirement.includes(line))) ||
+            /\b(?:must|required|requirements|minimum|years?|yrs|license|proficiency|experience|degree|authorization|portfolio|work samples?)\b/i.test(line));
+        const { allLines, workplace, apply } = postingNotes(opp);
+        // A required production skill may sit below the first excerpt.
+        // Preserve it beside the experience threshold when replacing an intro.
+        if (screening.length === 1 && requirement && /\b(?:years?|yrs)\b/i.test(requirement)) {
+            const heading = allLines.findIndex(line => /^required (?:qualifications|skills):?$/i.test(line));
+            for (let i = heading + 1; heading !== -1 && i < allLines.length; i++) {
+                const line = allLines[i];
+                if (/^(?:preferred|optional|bonus|nice to have|benefits|what we offer|responsibilities|about us|how to apply)\b/i.test(line)) break;
+                if (line.length > 200 || workplace.includes(line) || apply.includes(line) ||
+                    optionalQualification.test(line) || screening[0].includes(line)) continue;
+                if (/^(?:hands-on )?(?:production|editing|software|technical) proficiency:\s*.{16,}$/i.test(line)) {
+                    screening.push(line);
+                    break;
+                }
+            }
+        }
+        const space = Math.min(3, bullets.length) - screening.length;
+        if (space < 1) return bullets;
+        const tasks = [];
+        let inDuties = false;
+        let outsideRole = false;
+        for (const raw of allLines) {
+            if (/^(?:(?:core |key )?responsibilities(?: include but are not limited to)?|what you[’']ll (?:work on|do)|overview and responsibilities)(?::|$)/i.test(raw)) {
+                inDuties = true;
+                outsideRole = false;
+            }
+            if (/^(?:(?:basic|required|minimum|preferred) )?(?:qualifications|requirements|skills|experience|benefits)(?::|$)|^(?:who you are|about us|what we offer|how to apply|application instructions):?$/i.test(raw)) {
+                if (inDuties) break;
+                outsideRole = true;
+            }
+            if (outsideRole) continue;
+            if (raw.length < 26 || raw.length > 270 || workplace.includes(raw) || apply.includes(raw) ||
+                employerIntro.test(raw) || optionalQualification.test(raw) || /\b(?:years?|yrs|salary|compensation|must have|eligible|benefits|experience required|cover letter|portfolio|resume|résumé)\b/i.test(raw)) continue;
+            let action = raw.replace(/^(?:You will |You[’']ll |(?:What you[’']ll do|[^.!?:]{3,49}):\s*|·\s*)/i, '');
+            action = action.replace(/^(?:Key Responsibilities: )?(?:Newsletter Editing|Copy Write and Edit with Style):\s*/i, '');
+            action = action.replace(/^(?:The [a-z ]{0,36}Producer will |This (?:person|leader|role) will |They will (?:also )?)/i, '');
+            if (/^This role actively monitors breaking news, gathers information from official sources, and creates digital-first content\b/i.test(raw)) {
+                action = raw.replace(/^This role actively monitors /i, 'Monitor ').replace(', gathers ', ', gather ').replace(', and creates ', ', and create ');
+            }
+            if (!inDuties && !/^(?:You will |You[’']ll |This (?:person|role) will |They will |The [a-z ]{0,36}Producer will |This role actively monitors breaking news|Editorial Research & Briefing:|Production Lead on [^!:]{2,32}:|Conceptualize and assign stories\b|Set direction for responsible use of AI\b)/i.test(raw)) continue;
+            if (!/^(?:produce|edit|write|pitch|book|manage|lead|guide|direct|assign|conduct|oversee|coordinate|coach|supervise|challenge teams|draw|commission|create|review|directly supervise|consult on data|monitor breaking news|conceptualize and assign|set direction for responsible use)\b/i.test(action)) continue;
+            if (/\b(?:applicant|candidate|employer|compensation|employment|opening|legal requirements|work authorization)\b/i.test(action)) continue;
+            // A complete first action can precede a separate task or a purpose clause.
+            action = action.replace(/, (?:managing a team|manage technical setups|creating a comfortable|while developing the systems|ensuring each edition).*$/i, '.')
+                .replace(/, guiding projects from executional briefs /i, ' from executional briefs ')
+                .replace(/, and ensure content meets brand standards.*$/i, '.')
+                .replace(/^Coordinate internal creative reviews, manage production schedules\./i, 'Coordinate internal creative reviews and manage production schedules.')
+                .replace(/(Pitch original content ideas and )conceive, draft, and present structured (development briefs for prospective YouTube series), formats, and packaging strategies\.?$/i, '$1draft $2.')
+                .replace(/(Write and refine headlines, subject lines, standfirsts and other display copy) that communicate .*$/i, '$1.');
+            if (action.length > 165 || action.length < 34 || /^Edit copy for accuracy\b/i.test(action)) continue;
+            action = action[0].toUpperCase() + action.slice(1).replace(/\.?$/, '.');
+            if (!tasks.includes(action)) tasks.push(action);
+        }
+        if (tasks.length < 2) return bullets;
+        const first = tasks.find(task => /^Direct weekly (?:in-studio|remote)/i.test(task)) || tasks[0];
+        const tone = bullets.find(line => /^Ensure the writing is funny and light\b/i.test(line));
+        const duties = [first, ...tasks.filter(task => task !== first), tone].filter(Boolean).slice(0, space);
+        return [...duties, ...screening];
     }
 
     function cardHighlights(opp) {
@@ -2048,9 +2151,17 @@
             if (tasks.length >= 2) bullets = [...new Set([...tasks, ...bullets])].slice(0, 3);
         }
         const requirement = keyQualification(opp);
-        if (!requirement || bullets.some(line => line.includes(requirement) || requirement.includes(line))) return bullets;
-        // Keep two concrete duties when a qualification also matters.
-        return [...bullets.slice(0, Math.max(2, bullets.length - 1)), requirement];
+        if (requirement && !bullets.some(line => line.includes(requirement))) {
+            // An excerpt can contain just the first of two requirements.
+            const index = bullets.findIndex(line => requirement.includes(line));
+            if (index !== -1) {
+                bullets = bullets.flatMap((line, i) => i === index ? [requirement] : requirement.includes(line) ? [] : [line]);
+            } else {
+                // Keep two concrete duties when a qualification also matters.
+                bullets = [...bullets.slice(0, Math.max(2, bullets.length - 1)), requirement];
+            }
+        }
+        return concreteDuties(opp, bullets, requirement);
     }
 
     function normalizeMediaCategory(value) {
@@ -2587,8 +2698,24 @@
         return listings.sort((a, b) => keys.get(b) - keys.get(a));
     }
 
+    // A still-active record can outlast a structured application deadline.
+    // Do not infer expiry from a date mentioned only in the description.
+    function deadlinePassed(opp) {
+        if (opp.closing_at && listingTimestamp(opp.closing_at) <= Date.now()) return true;
+        if (!opp.closing_date || !/^\d{4}-\d{2}-\d{2}$/.test(opp.closing_date)) return false;
+        const day = listingTimestamp(opp.closing_date);
+        return Number.isFinite(day) && new Date(day).toISOString().slice(0, 10) === opp.closing_date &&
+            day + 86400000 <= Date.now();
+    }
+
+    function availabilityNotice(opp) {
+        return opp.in_current_feed === false && opp.is_active === true
+            ? 'Outside the current feed. Check the employer’s posting before applying.'
+            : '';
+    }
+
     function originalLink(opp, mobile) {
-        const url = opp.is_active === false ? null : safeExternalUrl(opp.url);
+        const url = opp.is_active === false || deadlinePassed(opp) ? null : safeExternalUrl(opp.url);
         if (!url) return null;
         const link = document.createElement('a');
         link.className = mobile ? 'm-overlay-apply' : 'pp-action-link';
@@ -2833,7 +2960,7 @@
         });
         const link = originalLink(opp, false);
         if (link) div.appendChild(link);
-        if (opp.is_active !== false && ['pass', 'exception'].includes(opp.filter_status)) div.appendChild(jobLink(opp));
+        if (shareableJob(opp)) div.appendChild(jobLink(opp));
         return div;
     }
 
@@ -3008,6 +3135,7 @@
         const status = document.createElement('span');
         status.className = 'pp-card-status';
         if (opp.is_active === false) status.textContent = opp.unavailable ? 'Unavailable' : 'Closed';
+        else if (deadlinePassed(opp)) status.textContent = 'Deadline passed';
         coRow.appendChild(status);
         titleArea.appendChild(title);
         titleArea.appendChild(coRow);
@@ -3103,7 +3231,12 @@
             dept.textContent = 'Department · ' + department;
             body.appendChild(dept);
         }
-        if (opp.is_active === false) {
+        const notice = availabilityNotice(opp);
+        if (opp.is_active === true && deadlinePassed(opp)) {
+            appendDataCell(body, 'pp-closed-note', 'The application deadline has passed.');
+        } else if (notice) {
+            appendDataCell(body, 'pp-department', notice);
+        } else if (opp.is_active === false) {
             appendDataCell(body, 'pp-closed-note', opp.unavailable
                 ? 'This posting is no longer available. You can remove it from your list.'
                 : 'This opening has closed. Your history is still available.');
@@ -4054,7 +4187,8 @@
         const ranks = new Map();
         const tracked = state[currentStatusFilter().store];
         const matches = listings.filter(function(opp) {
-            if (state.statusFilter === 'all' && (state.passedIds.has(opp.id) || opp.is_active === false)) return false;
+            if (state.statusFilter === 'all' && (state.passedIds.has(opp.id) || opp.is_active === false ||
+                deadlinePassed(opp))) return false;
             if (state.statusFilter === 'all' && state.locationScope === 'remote' && opp.is_remote !== true) return false;
             if (tracked && !tracked.has(opp.id)) return false;
             if (!ignoreScore && state.statusFilter === 'all' && state.minScore && Math.round(opp.score ?? -1) < state.minScore) return false;
@@ -4127,7 +4261,7 @@
 
         return {
             title: 'No jobs to show right now.',
-            body: 'New listings are checked daily.',
+            body: 'Check back for new listings.',
         };
     }
 
@@ -4188,7 +4322,7 @@
 
     function hasPublicPreview(opp) {
         return Number.isSafeInteger(opp.id) && opp.id > 0 && opp.id <= 2147483647 &&
-            opp.is_active === true && ['pass', 'exception'].includes(opp.filter_status);
+            opp.in_current_feed !== false && opp.is_active === true && ['pass', 'exception'].includes(opp.filter_status);
     }
 
     function shareableJob(opp) {
@@ -4526,7 +4660,7 @@
         const status = state.statusFilter;
         const label = status === 'all' ? 'jobs' : status;
         const total = state.sharedId ? count : status === 'all'
-            ? availableListings().filter(opp => !state.passedIds.has(opp.id) && opp.is_active !== false &&
+            ? availableListings().filter(opp => !state.passedIds.has(opp.id) && opp.is_active !== false && !deadlinePassed(opp) &&
                 (state.locationScope !== 'remote' || opp.is_remote === true)).length
             : state[currentStatusFilter().store].size;
         const caption = count === total ? fmtInteger(count) : fmtInteger(count) + ' of ' + fmtInteger(total);
@@ -4572,7 +4706,7 @@
         const counts = new Map();
         state.listings.forEach(function(opp) {
             const name = (opp.company_name || '').trim();
-            if (!name || opp.is_active === false) return;
+            if (!name || opp.is_active === false || deadlinePassed(opp)) return;
             counts.set(name, (counts.get(name) || 0) + 1);
         });
 
@@ -4604,7 +4738,8 @@
         if (!Number.isSafeInteger(id)) return null;
         try {
             const job = await window.api.getOpportunity(id);
-            if (job?.id === id && job.is_active === true && ['pass', 'exception'].includes(job.filter_status)) {
+            if (job?.id === id && job.is_active === true && ['pass', 'exception'].includes(job.filter_status)
+                && !deadlinePassed(job)) {
                 return job;
             }
         } catch (error) {
@@ -5535,6 +5670,10 @@
             opp.is_active === false ? 'Closed' : ''].filter(Boolean).join(' · ');
         body.appendChild(meta);
 
+        const notice = availabilityNotice(opp);
+        if (opp.is_active === true && deadlinePassed(opp)) {
+            appendDataCell(body, 'pp-closed-note', 'The application deadline has passed.');
+        } else if (notice) appendDataCell(body, 'pp-department', notice);
         const apply = originalLink(opp, true);
         if (apply) body.appendChild(apply);
 
