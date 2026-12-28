@@ -1068,7 +1068,8 @@
                 return { shift: line, hours: 'Sat–Sun ' + start + '–' + end + zone + ' · ' +
                     count + ' flexible weekdays · ' + weekend[2] + ' hours/week' };
             }
-            const days = /\bsunday\s*(?:[-–—]|through|to)\s*thursday\b/i.test(line) ? 'Sun–Thu ' : '';
+            const days = /\bmonday\s*(?:[-–—]|through|to)\s*friday\b/i.test(line) ? 'Mon–Fri ' :
+                /\bsunday\s*(?:[-–—]|through|to)\s*thursday\b/i.test(line) ? 'Sun–Thu ' : '';
             const estimate = /\b(?:estimated|approximately|around)\b/i.test(line) ? 'Approx. ' : '';
             const later = /\bor later\b/i.test(line) ? ' or later' : '';
             return { shift: line, hours: days + estimate + start + '–' + end + zone + later };
@@ -1167,6 +1168,38 @@
             /^(?:important note:\s*)?submission of a professional portfolio or wor?k samples required for consideration\.?$/i.test(line))) {
             instructions.push('Submit a professional portfolio or work samples.');
         }
+        // These describe the work to show, without specifying a submission step.
+        if (lines.some(line => /^Strong experience \(with accompanying work samples\) producing and editing vertical videos for TikTok, Reels, and Shorts\.?$/i.test(line))) {
+            instructions.push('Work samples of vertical videos for TikTok, Reels and Shorts.');
+        }
+        if (lines.some(line => /^Hands-on proficiency in [^.!?]{5,72}, with a portfolio of short-form clips you['’]ve cut yourself\b/i.test(line))) {
+            instructions.push('Portfolio of short-form clips you edited yourself.');
+        }
+        if (lines.some(line => /^A portfolio, reel or collection of work that demonstrates your creativity and ability to execute\.?$/i.test(line))) {
+            instructions.push('Portfolio, reel or examples of your creative work.');
+        }
+        if (lines.includes('Social media reel.')) instructions.push('Social media reel.');
+        const requiredWork = lines.find(line =>
+            /^(?:portfolio:\s*)?(?:a )?portfolio or case studies demonstrating [^.!?]{8,145} (?:is|are) required\.?$/i.test(line));
+        if (requiredWork) {
+            instructions.push(requiredWork.replace(/^Portfolio:\s*/i, '').replace(/ is required\.?$/i, ' are required.'));
+        }
+        const fieldReel = lines.find(line =>
+            /^Candidates should be prepared to provide a reel or examples of work that demonstrate both field producing and shooting ability\b/i.test(line));
+        if (fieldReel) {
+            instructions.push('Be ready to share a reel or work examples showing field producing and shooting.');
+        }
+        const demo = lines.indexOf('Portfolio or demo reel of relevant work is strongly encouraged.');
+        if (demo >= 0 && /^Candidates should include a link when submitting their application, if available\.?$/i.test(lines[demo + 1] || '')) {
+            instructions.push('Portfolio or demo reel strongly encouraged. Include a link if available.');
+        }
+        const test = lines.find(line => /^Must pass (?:a )?(?:comprehensive )?(?:[A-Z][\w-]+ ){0,4}writing test\.?$/i.test(line));
+        if (test) instructions.push(test.replace(/\.?$/, '.'));
+        const exercise = lines.find(line =>
+            /^Candidates will be asked to complete a writing and editing exercise as part of the interview process, and must retain the right to work where they live\.?$/i.test(line));
+        if (exercise) {
+            instructions.push('The interview includes a writing and editing exercise. You must have the right to work where you live.');
+        }
         return instructions;
     }
 
@@ -1207,17 +1240,24 @@
             // Some employers put the actual questions or specialty names on
             // the next lines. Stop at the first unrelated sentence or section.
             const start = allLines.indexOf(line) + 1;
-            const prompt = /\bcover letter\b.{0,56}\b(?:prompt|questions?)\s*:\s*$/i.test(line);
+            // The first question may follow the colon or begin a new line.
+            const prompt = /\bcover letter\b.{0,56}\b(?:prompt|questions?)\s*:\s*(?:[‘“"']?(?:how|what|why|when|which|explain|share|give|describe|tell us|drawing on)\b.*)?$/i.test(line);
+            const closesQuote = /[.!?][’”"']$/;
+            if (prompt && closesQuote.test(line)) continue;
             const topics = /\bcover letter\s*:\s*$/i.test(line);
             let length = line.length;
             for (const next of allLines.slice(start, start + 3)) {
-                if (next.length > 220 || length + next.length > 415 ||
+                if (next.length > 220 || length + next.length > (prompt ? 640 : 415) ||
                     /^(?:about|benefits|duties|overview|qualifications|requirements|responsibilities|salary|schedule)\b/i.test(next)) break;
                 const question = prompt && /^(?:how|what|why|when|which|explain|share|give|describe|tell us|drawing on)\b/i.test(next);
                 const instruction = /^(?:in your cover letter\b|for each\b|also,? (?:give|describe|include|explain|provide|share)\b|your cover letter should\b)/i.test(next);
                 const topic = topics && /^[A-Z][a-z]+(?: (?:and )?[A-Za-z]+)?(?: \([^)]{1,65}\))?$/.test(next);
-                if (!question && !instruction && !topic) break;
+                const videos = /^Include links to (?:\d{1,2}|one|two|three|four|five) videos? that demonstrate [^.!?]{8,145}\.?$/i.test(next);
+                const onCamera = /^At least one video example should prominently feature your on-camera work\.?$/i.test(next)
+                    && /^Include links to .{1,16}videos? /i.test(allLines[allLines.indexOf(next) - 1] || '');
+                if (!question && !instruction && !topic && !videos && !onCamera) break;
                 details.add(next);
+                if (prompt && closesQuote.test(next)) break;
                 length += next.length;
             }
         }
@@ -1244,6 +1284,9 @@
         if (opp.company_name === 'Nexstar Media Group' && url.startsWith('https://nexstar.wd5.myworkdayjobs.com/nexstar/job/')) {
             if (/#LI-Onsite\s+Nexstar Media Group, Inc\./i.test(text) && !/\b(?:remote|hybrid)\b/i.test(text)) {
                 notes.push('On-site position.');
+            }
+            if (/\bRequirements & Skills:\s*Social media reel\s+Experience\/education in journalism\b/i.test(text)) {
+                notes.push('Social media reel.');
             }
             if (/\bFlexibility to work any shift\b/i.test(text)) notes.push('Flexibility to work any shift.');
             if (/\bOccasional weekends, evenings, and holiday shifts will be required\b/i.test(text)) {
@@ -1325,7 +1368,11 @@
         const occasional = lines.find(line =>
             /^(?:the|this) (?:role|position) will at times (?:include|involve) (?:night, early-morning, and weekend|weekend, night, and early-morning) work\.?$/i.test(line)
             || /\bincludes some night and\/or weekend work as needed\.?$/i.test(line));
-        const weekends = occasional || lines.find(line =>
+        const specificHours = lines.find(line =>
+            /^Flexibility to work a schedule that includes regular weekend shifts\.?$/i.test(line)
+            || /^Available for early mornings, nights, overnights, weekends, holidays\.?$/i.test(line)
+            || /^Flexibility to work early mornings and accommodate changing production schedules\.?$/i.test(line));
+        const weekends = occasional || specificHours || lines.find(line =>
             line !== shift && line !== days && /\b(?:work(?:ing)?|schedule|shifts?|hours?|overtime|coverage)\b/i.test(line)
             && /\b(?:must|may|(?:can|could|will likely) include|expected|require[ds]?|willing(?:ness)?|ability to|able to|flexibility|regular weekend)\b/i.test(line)
             && /\b(?:weekends?|evenings?|nights?|overnights?|holidays?|overtime)\b/i.test(line)
@@ -1382,6 +1429,16 @@
         addWork(lines.find(line =>
             /\b(?:must|requires?|required|expected|willingness|may include|may be required)\b/i.test(line)
             && /\b(?:nights? and weekends?|weekend coverage|working weekends?|evening or weekend work|weekends? as needed|in-person meetings|travel to .{1,55}required)\b/i.test(line)));
+        const changingShifts = lines.find(line =>
+            /^Flexibility to work overtime and alter shifts\/days off to accommodate projects and departmental objectives\.?$/i.test(line));
+        if (changingShifts && !workplace.includes(changingShifts)) workplace.push(changingShifts);
+        if (lines.some(line => /^Flexibility in scheduling to accommodate varying travel demands, including weekends and holidays\.?$/i.test(line))
+            && !workplace.some(line => /\bweekends?\b/i.test(line))) {
+            workplace.push('Travel may include weekends and holidays.');
+        }
+        if (lines.some(line => /^No relocation assistance will be provided\.?$/i.test(line))) {
+            workplace.push('No relocation assistance.');
+        }
         const noBenefits = lines.find(line => /^This is a non-staff, fixed term position without benefits based in [a-z ,.'-]{2,54}\.?$/i.test(line));
         if (noBenefits) workplace.push(noBenefits);
         const apply = applicationDetails(lines, allLines, opp.closing_at && closingLabel(opp));
@@ -1466,6 +1523,18 @@
 
     function workNote(opp, line) {
         if (workHeaders.has(line)) return workHeaders.get(line);
+        if (/^Flexibility to work a schedule that includes regular weekend shifts\.?$/i.test(line)) {
+            return 'Must be available for regular weekend shifts.';
+        }
+        if (/^Available for early mornings, nights, overnights, weekends, holidays\.?$/i.test(line)) {
+            return 'Availability for early mornings, nights, overnights, weekends and holidays.';
+        }
+        if (/^Flexibility to work early mornings and accommodate changing production schedules\.?$/i.test(line)) {
+            return 'Early mornings and changing production schedules.';
+        }
+        if (/^Flexibility to work overtime and alter shifts\/days off to accommodate projects and departmental objectives\.?$/i.test(line)) {
+            return 'Overtime and changes to shifts or days off may be needed.';
+        }
         if (/^Applicants must be willing to work in [a-z ,]{2,44} a minimum of 4 days\/week, with potential for 5-days\/week in [a-z ]{2,44}\.?$/i.test(line)) {
             return 'At least 4 days in the office per week, possibly 5.';
         }
@@ -1496,8 +1565,13 @@
         if (/^this position is full-time and could include some nights, weekend and holiday work\.?$/i.test(line)) {
             return 'Full-time. Nights, weekends and holidays possible.';
         }
-        if (/^this is a hybrid role based in [^.!?]+\.?$/i.test(line) && cardLocation(opp).familiar) {
-            return 'Hybrid';
+        const simpleOffice = line.match(/^(?:On-site: This is an on-site|This is a hybrid) role based in ([^.!?]+)\.?$/i);
+        if (simpleOffice && !opp.is_remote) {
+            const offices = getLocation(opp).split(' · ').map(cityKey);
+            const named = simpleOffice[1].split(/\s+or\s+/i).map(cityKey);
+            if (offices.length === named.length && named.every(city => offices.includes(city))) {
+                return /^On-site/i.test(line) ? 'On-site' : 'Hybrid';
+            }
         }
         const coast = line.match(/^(Candidates should be based on the (?:West|East) Coast) [–—-] the time zone of almost our entire team\.$/i);
         if (coast) return coast[1] + '.';
@@ -1552,7 +1626,15 @@
             const note = document.createElement('div');
             note.className = name;
             appendDataCell(note, 'pp-section-lbl', title);
-            const details = lines.map(line => name === 'pp-work' ? workNote(opp, line) : line);
+            const details = lines.map(line => name === 'pp-work' ? workNote(opp, line) :
+                line.replace(/^Materials to Submit: Please submit a cover letter in addition to your resume\.$/i, 'Include a résumé and cover letter.')
+                    .replace(/^Within your cover letter, please respond to the following prompt:\s*[‘“"']?/i, '')
+                    .replace(/^Please submit a cover letter answering the following prompt:$/i, 'Answer these questions in your cover letter.')
+                    .replace(/^In your cover letter, share /i, 'In your letter, share '));
+            if (name === 'pp-apply-tip' && lines.some(line => /^Within your cover letter, please respond to the following prompt:\s*[‘“"']/i.test(line))) {
+                const last = details.length - 1;
+                details[last] = details[last].replace(/([.!?])[’”"']$/, '$1');
+            }
             const part = lines.indexOf('Part-time position.');
             const mode = lines.findIndex(line => line !== 'Part-time position.' && workHeaders.has(line));
             if (part >= 0 && mode >= 0) {
@@ -2184,8 +2266,8 @@
         link.href = url;
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
-        link.textContent = mobile ? 'View original posting' : 'View original';
-        link.setAttribute('aria-label', 'View original posting for ' + shareContext(opp) + ' in a new tab');
+        link.textContent = mobile ? 'View original posting' : 'View posting ↗';
+        link.setAttribute('aria-label', (mobile ? 'View original posting for ' : 'View posting for ') + shareContext(opp) + ' in a new tab');
         return link;
     }
 
@@ -2285,7 +2367,7 @@
         const current = statusFromSnapshot(statusSnapshot(opp.id));
         const actions = opp.is_active === false
             ? [[null, 'pass', 'Remove from list']]
-            : [['todo', 'save', 'Save', 'Unsave'], ['applied', 'apply', 'Applied', 'Unmark applied'],
+            : [['todo', 'save', 'Save', 'Unsave'], ['applied', 'apply', 'Mark applied', 'Unmark applied'],
                 ['ignored', 'pass', 'Pass', 'Restore']];
         actions.forEach(([status, key, label, selectedLabel]) => {
             const button = document.createElement('button');
