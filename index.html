@@ -30,7 +30,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=JetBrains+Mono:wght@400;500;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/list.css?v=20261228-pay-dates">
+    <link rel="stylesheet" href="css/list.css?v=20261228-alert-settings">
 </head>
 
 <body>
@@ -60,7 +60,7 @@
                 <button type="button" id="show-alerts" class="header-alerts" aria-haspopup="dialog">Email alerts</button>
                 <span class="user-greeting is-hidden" id="user-greeting"></span>
                 <button type="button" class="btn header-sign-out is-hidden" id="sign-out-btn">Sign out</button>
-                <button type="button" class="btn header-sign-in" id="sign-in-btn">Sign in →</button>
+                <button type="button" class="btn header-sign-in" id="sign-in-btn" aria-haspopup="dialog">Sign in →</button>
             </div>
         </div>
     </header>
@@ -186,25 +186,26 @@
             <button type="button" class="settings-close" aria-label="Close email alerts">×</button>
         </div>
         <form class="newsletter-form" id="newsletter-form" novalidate>
-            <p class="newsletter-label">Get new listings by email</p>
+            <p class="newsletter-label">New jobs from the NYC area feed, scoring 60+ by default. Search filters don’t apply.</p>
             <p class="guest-history-note is-hidden">Guest jobs stay on this device. Sign out to see them.</p>
             <div class="newsletter-fields">
                 <input type="email" class="newsletter-email" id="newsletter-email" aria-label="Email address" placeholder="your@email.com" autocomplete="email" required>
                 <button type="submit" class="newsletter-submit">Subscribe</button>
             </div>
-            <p class="newsletter-status is-hidden" id="newsletter-status"></p>
+            <p class="newsletter-status is-hidden" id="newsletter-status" role="status"></p>
         </form>
 
         <div class="otp-section is-hidden" id="otp-section">
-            <p class="newsletter-label">Enter the 6-digit code from your email</p>
+            <p class="newsletter-label">Enter your 6-digit code to sign in and subscribe.</p>
             <div class="newsletter-fields">
                 <input type="text" class="newsletter-email" id="otp-input" aria-label="6-digit code" placeholder="000000" maxlength="6" autocomplete="one-time-code" inputmode="numeric">
                 <button type="button" class="newsletter-submit" id="otp-submit">Verify →</button>
             </div>
-            <p class="newsletter-status is-hidden" id="otp-status"></p>
+            <p class="newsletter-status is-hidden" id="otp-status" role="status"></p>
         </div>
 
         <div class="digest-preferences is-hidden" id="digest-preferences">
+            <p class="newsletter-label">New jobs from the NYC area feed. Search filters don’t apply.</p>
             <form id="digest-score-form" class="digest-score-form is-hidden">
                 <label for="digest-score">Minimum score</label>
                 <select id="digest-score" disabled>
@@ -229,7 +230,7 @@
         <section class="auth-dialog-panel">
             <button type="button" class="auth-dialog-close" id="auth-dialog-close" aria-label="Close sign in">×</button>
             <h2 class="auth-dialog-title" id="auth-dialog-title">Sign in</h2>
-            <p class="auth-dialog-copy">We’ll email you a 6-digit code.</p>
+            <p class="auth-dialog-copy">Track jobs across devices. We’ll email you a 6-digit code.</p>
             <p class="guest-history-note is-hidden">Guest jobs stay on this device. Sign out to see them.</p>
 
             <form class="auth-form" id="auth-form" novalidate>
@@ -240,9 +241,9 @@
                 </div>
                 <label class="auth-digest-option">
                     <input type="checkbox" id="auth-digest-opt-in">
-                    Email me a daily digest when new listings match.
+                    Email me daily alerts for new NYC area jobs scoring 60+ by default.
                 </label>
-                <p class="newsletter-status is-hidden" id="auth-status"></p>
+                <p class="newsletter-status is-hidden" id="auth-status" role="status"></p>
             </form>
 
             <div class="auth-otp-section is-hidden" id="auth-otp-section">
@@ -251,14 +252,14 @@
                     <input type="text" class="newsletter-email" id="auth-otp-input" aria-label="6-digit code" placeholder="000000" maxlength="6" autocomplete="one-time-code" inputmode="numeric">
                     <button type="button" class="newsletter-submit" id="auth-otp-submit">Verify</button>
                 </div>
-                <p class="newsletter-status is-hidden" id="auth-otp-status"></p>
+                <p class="newsletter-status is-hidden" id="auth-otp-status" role="status"></p>
             </div>
         </section>
     </dialog>
 
     <script defer src="js/api.js?v=20261228-public-feed"></script>
     <script defer src="js/auth.js?v=20260408"></script>
-    <script defer src="js/list.js?v=20261228-application-details"></script>
+    <script defer src="js/list.js?v=20261228-alert-settings"></script>
     <script>
         (function () {
             document.addEventListener('keydown', function (e) {
@@ -277,8 +278,8 @@
       <div class="m-header paper-bg">
         <div class="m-wordmark">producer<span class="m-wordmark-dot">·</span>producer</div>
         <div class="m-account-controls">
-          <button type="button" class="m-sign-in-btn" id="m-sign-in-btn">Sign in</button>
-          <button type="button" class="m-digest-btn is-hidden" id="m-digest-btn" aria-haspopup="dialog" disabled>Digest</button>
+          <button type="button" class="m-sign-in-btn" id="m-sign-in-btn" aria-haspopup="dialog">Sign in</button>
+          <button type="button" class="m-digest-btn" id="m-digest-btn" aria-haspopup="dialog" aria-label="Email alerts">Alerts</button>
           <button type="button" class="m-avatar paper-dark is-hidden" id="m-account-btn" aria-label="Sign out"></button>
         </div>
       </div>

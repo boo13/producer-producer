@@ -100,6 +100,7 @@ async (page) => {
             return json(jobs.slice(offset, offset + limit));
         }
 
+        if (path === '/opportunities/1') return json({ ...jobs[0], filter_status: 'pass', is_active: true });
         if (path === '/auth/magic-link' && request.method() === 'POST') {
             const body = request.postDataJSON();
             pending.set(body.email, Boolean(body.digest_opt_in));
@@ -211,6 +212,8 @@ async (page) => {
         }
         if (path === '/users/digest/unsubscribe' && request.method() === 'POST') {
             const token = queryParam('token');
+            if (token === 'unconfirmed') return json({});
+            if (token === 'temporary') return json({ detail: 'unavailable' }, 503);
             const user = [...users.values()].find(
                 (candidate) => candidate.config?.unsubscribe_token === token,
             );
@@ -338,6 +341,17 @@ async (page) => {
     await page.waitForSelector('#sign-in-btn:not(.is-hidden)');
 
     await page.click('#show-alerts');
+    await page.fill('#newsletter-email', 'dismiss@example.com');
+    await page.click('#newsletter-form button[type="submit"]');
+    await page.fill('#otp-input', '123');
+    await page.keyboard.press('Enter');
+    await expectText('#otp-status', 'all 6 digits');
+    if (users.has('dismiss@example.com')) throw new Error('An incomplete code reached the API');
+    await page.keyboard.press('Escape');
+    await page.click('#show-alerts');
+    if (await page.isVisible('#otp-input') || await page.inputValue('#newsletter-email')) {
+        throw new Error('The subscription form retained a dismissed email or code');
+    }
     await page.fill('#newsletter-email', 'subscriber@example.com');
     await page.click('#newsletter-form button[type="submit"]');
     await page.fill('#otp-input', '123456');
@@ -363,6 +377,19 @@ async (page) => {
     await page.click('#unsubscribe-btn');
     await expectText('#unsubscribe-status', 'Unsubscribed successfully');
     if (subscriber.config.digest_enabled) throw new Error('Unsubscribe did not disable digest');
+    if (await page.isVisible('#unsubscribe-btn')) throw new Error('Already unsubscribed');
+    for (const suffix of ['', '?token=invalid', '?token=unconfirmed', '?token=temporary']) {
+        await page.goto('http://localhost:8080/unsubscribe/' + suffix);
+        if (suffix) await page.click('#unsubscribe-btn');
+        if (!suffix || suffix === '?token=invalid') {
+            await expectText('#preferences-title', 'invalid');
+            if (await page.isVisible('#unsubscribe-btn')) throw new Error('Invalid link can still submit');
+            if (await page.getAttribute('#preferences-home', 'href') !== '/#digest') throw new Error('Missing recovery link');
+        } else {
+            await expectText('#unsubscribe-status', 'couldn’t confirm');
+            if (!await page.isEnabled('#unsubscribe-btn')) throw new Error('Temporary failure cannot retry');
+        }
+    }
 
     await page.goto('http://localhost:8080/');
     await page.evaluate(() => localStorage.clear());
@@ -502,7 +529,6 @@ async (page) => {
     await page.click('#auth-otp-submit');
     await expectText('#m-digest-btn', 'Digest on');
     await page.waitForFunction(() => !location.hash);
-    await page.evaluate(() => { location.hash = 'digest'; });
     await page.waitForSelector('#digest[open]');
     await expectText('#digest-preferences-copy', 'Waiting for the next daily check');
     await page.setViewportSize({ width: 1024, height: 768 });
@@ -515,6 +541,41 @@ async (page) => {
     await page.waitForFunction(() => !localStorage.getItem('pp_auth_token'));
     await page.waitForSelector('#m-sign-in-btn:not(.is-hidden)');
 
+    for (const width of [320, 767, 768, 1280]) {
+        const mobile = width < 768;
+        const url = 'http://localhost:8080/?job=1';
+        const email = `settings-${width}@example.com`;
+        await page.setViewportSize({ width, height: 720 });
+        await page.goto(url);
+        await page.locator((mobile ? '#m-feed' : '#company-list') + ' .pp-card-wrap').waitFor();
+        await page.click(mobile ? '#m-digest-btn' : '#show-alerts');
+        await page.waitForSelector('#digest[open] #newsletter-email');
+        await expectText('#newsletter-form', 'NYC area');
+        await expectText('#newsletter-form', '60+');
+        await page.keyboard.press('Escape');
+        await page.goto(url + '#digest');
+        await page.waitForSelector('#auth-dialog[open] #auth-email');
+        if (await page.isChecked('#auth-digest-opt-in')) throw new Error('Settings silently opted in');
+        await page.click('#auth-dialog-close');
+        await page.waitForFunction(() => !location.hash);
+        if (page.url() !== url) throw new Error('Dismissal lost the job link');
+        await page.goto(url + '#digest');
+        await page.fill('#auth-email', email);
+        await page.click('#auth-form button[type="submit"]');
+        await page.fill('#auth-otp-input', '123456');
+        await page.keyboard.press('Enter');
+        await page.waitForSelector('#digest[open] #digest-preferences-toggle:not([disabled])');
+        await expectText('#digest-preferences-toggle', 'Subscribe');
+        if (page.url() !== url || pending.get(email) || users.get(email).config?.digest_enabled) {
+            throw new Error('Settings changed the shared link or consent');
+        }
+        if (await page.inputValue('#auth-otp-input')) throw new Error('Code persisted after sign-in');
+        await page.click('#digest .settings-close');
+        await page.click(mobile ? '#m-account-btn' : '#sign-out-btn');
+        await page.waitForFunction(() => !localStorage.getItem('pp_auth_token'));
+        if (page.url() !== url) throw new Error('Sign-out lost the job link');
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
     const paginationUser = getUser('pagination@example.com');
     for (const status of ['todo', 'applied']) {
         for (let index = 1; index <= 125; index += 1) {
@@ -529,7 +590,7 @@ async (page) => {
     }
     await page.evaluate(() => localStorage.clear());
     await page.setViewportSize({ width: 1180, height: 900 });
-    await page.reload();
+    await page.goto('http://localhost:8080/');
     await signIn(paginationUser.email);
     await page.click('#status-chips [data-status="saved"]');
     await page.waitForFunction(

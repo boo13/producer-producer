@@ -9,18 +9,18 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=JetBrains+Mono:wght@400;500;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="../css/list.css?v=20260626-1">
+    <link rel="stylesheet" href="../css/list.css?v=20261228-alert-settings">
 </head>
 
 <body class="preferences-page">
     <main class="preferences-card">
         <a class="site-wordmark" href="/">Producer-Producer</a>
         <p class="auth-dialog-kicker">Email preferences</p>
-        <h1 class="preferences-title">Stop the daily digest.</h1>
-        <p class="preferences-copy" id="preferences-copy">You can unsubscribe this email address from new-listing updates. Your account and saved jobs will stay intact.</p>
+        <h1 class="preferences-title" id="preferences-title">Stop daily email alerts?</h1>
+        <p class="preferences-copy" id="preferences-copy">Your account and saved jobs will stay intact.</p>
         <button type="button" class="digest-preferences-toggle" id="unsubscribe-btn">Unsubscribe</button>
-        <p class="newsletter-status is-hidden" id="unsubscribe-status"></p>
-        <a class="preferences-home-link" href="/">Return to the job board</a>
+        <p class="newsletter-status is-hidden" id="unsubscribe-status" role="status"></p>
+        <a class="preferences-home-link" id="preferences-home" href="/">Return to the job board</a>
     </main>
 
     <script src="../js/api.js?v=20261228-public-feed"></script>
@@ -30,24 +30,38 @@
             var button = document.getElementById('unsubscribe-btn');
             var status = document.getElementById('unsubscribe-status');
 
+            var title = document.getElementById('preferences-title');
+            var copy = document.getElementById('preferences-copy');
+            function invalidLink() {
+                title.textContent = 'This link is invalid.';
+                copy.textContent = 'You can still manage your alerts in email settings.';
+                button.classList.add('is-hidden');
+                var link = document.getElementById('preferences-home');
+                link.href = '/#digest';
+                link.textContent = 'Email settings';
+            }
             if (!token) {
-                button.disabled = true;
-                status.textContent = 'This unsubscribe link is incomplete.';
-                status.className = 'newsletter-status newsletter-status--error';
+                invalidLink();
                 return;
             }
 
             button.addEventListener('click', async function () {
                 button.disabled = true;
                 try {
-                    await window.api.unsubscribeDigest(token);
-                    document.getElementById('preferences-copy').textContent = 'You will no longer receive the daily digest.';
+                    var result = await window.api.unsubscribeDigest(token);
+                    if (result?.digest_enabled !== false) throw new Error('Unconfirmed');
+                    title.textContent = 'Daily email alerts';
+                    copy.textContent = 'Your account and saved jobs are still available.';
                     button.classList.add('is-hidden');
                     status.textContent = 'Unsubscribed successfully.';
                     status.className = 'newsletter-status newsletter-status--success';
-                } catch {
+                } catch (error) {
+                    if (error.status === 404 || error.status === 422) {
+                        invalidLink();
+                        return;
+                    }
                     button.disabled = false;
-                    status.textContent = 'This link could not be processed. Please try again.';
+                    status.textContent = 'We couldn’t confirm the change. Please try again.';
                     status.className = 'newsletter-status newsletter-status--error';
                 }
             });

@@ -171,7 +171,9 @@ async (page) => {
 
     await page.click('#digest .settings-close');
     await page.evaluate(() => { location.hash = 'digest'; });
-    await page.waitForSelector('#digest[open]');
+    await page.waitForSelector('#auth-dialog[open]');
+    assert((await page.textContent('#auth-dialog-title')).includes('email settings'), 'Settings link lost its purpose');
+    assert(!await page.isChecked('#auth-digest-opt-in'), 'Settings link opted in a guest');
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !location.hash);
     await page.click('#sign-in-btn');

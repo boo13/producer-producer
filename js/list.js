@@ -38,8 +38,6 @@
         listings: [],
         sharedId: null,
         sharedJob: null,
-        pendingAuthEmail: null,
-        pendingAuthContext: null,
         userConfig: null,
         savedIds: new Set(),
         passedIds: new Set(),
@@ -99,9 +97,6 @@
         companyList: $id('company-list'),
         companyTrack: $id('company-track'),
         skeletonList: $id('skeleton-list'),
-        newsletterForm: $id('newsletter-form'),
-        newsletterEmail: $id('newsletter-email'),
-        newsletterStatus: $id('newsletter-status'),
         digestPreferences: $id('digest-preferences'),
         digestPreferencesCopy: $id('digest-preferences-copy'),
         digestPreferencesToggle: $id('digest-preferences-toggle'),
@@ -117,6 +112,15 @@
 
     function getMobileDigestBtn() {
         return document.getElementById('m-digest-btn');
+    }
+
+    function showGuestAlerts() {
+        const button = getMobileDigestBtn();
+        if (!button) return;
+        button.textContent = 'Alerts';
+        button.setAttribute('aria-label', 'Email alerts');
+        button.classList.remove('is-hidden');
+        button.disabled = false;
     }
 
     function accountKey() {
@@ -2272,7 +2276,7 @@
     }
 
     function sharedJobLabel(opp) {
-        const title = opp.title || 'Media job';
+        const title = opp.title?.trim() || 'Media job';
         const employer = listingEmployer(opp);
         const words = text => ' ' + text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
         return employer && !words(title).includes(words(employer))
@@ -2299,7 +2303,7 @@
     function jobLink(opp) {
         const url = new URL('/', window.location.origin);
         url.searchParams.set('job', opp.id);
-        return shareLink(url, 'job', shareContext(opp), opp.title || 'this role');
+        return shareLink(url, 'job', shareContext(opp), opp.title?.trim() || 'this role');
     }
 
     function shareLink(url, kind, description, title) {
@@ -3892,38 +3896,6 @@
             loadListings();
         });
 
-        els.newsletterForm?.addEventListener('submit', async (event) => {
-            event.preventDefault();
-            const email = els.newsletterEmail?.value?.trim();
-            if (!els.newsletterStatus) return;
-            if (!email || !isValidEmail(email)) {
-                setInlineStatus(els.newsletterStatus, 'Please enter a valid email address.', 'error');
-                els.newsletterEmail?.focus();
-                return;
-            }
-
-            const submitBtn = els.newsletterForm.querySelector('button[type="submit"]');
-            if (submitBtn) submitBtn.disabled = true;
-
-            try {
-                await window.api.requestMagicLink(email, null, true);
-                state.pendingAuthEmail = email;
-                state.pendingAuthContext = 'newsletter';
-                els.newsletterStatus.textContent = 'Check your inbox — enter the 6-digit code below.';
-                els.newsletterStatus.className = 'newsletter-status newsletter-status--success';
-                if (els.newsletterEmail) els.newsletterEmail.value = '';
-                var otpSection = document.getElementById('otp-section');
-                if (otpSection) otpSection.classList.remove('is-hidden');
-            } catch (err) {
-                var message = err && /email/i.test(String(err.message || ''))
-                    ? 'Please enter a valid email address.'
-                    : 'Could not send a subscription code. Please try again.';
-                setInlineStatus(els.newsletterStatus, message, 'error');
-            } finally {
-                if (submitBtn) submitBtn.disabled = false;
-            }
-        });
-
         els.digestPreferencesToggle?.addEventListener('click', toggleDigestPreference);
         els.digestScore?.addEventListener('change', () => {
             if (!state.userConfig) return;
@@ -4030,7 +4002,7 @@
         if (account === null) {
             state.userConfig = null;
             els.digestPreferences?.classList.add('is-hidden');
-            mobileDigestBtn?.classList.add('is-hidden');
+            showGuestAlerts();
             return;
         }
 
@@ -4172,7 +4144,7 @@
         } else {
             state.userConfig = null;
             els.digestPreferences?.classList.add('is-hidden');
-            getMobileDigestBtn()?.classList.add('is-hidden');
+            showGuestAlerts();
             if (els.digestPreferencesStatus) {
                 els.digestPreferencesStatus.textContent = '';
                 els.digestPreferencesStatus.classList.add('is-hidden');
@@ -4201,6 +4173,9 @@
         var dialog = document.getElementById('auth-dialog');
         if (!dialog || dialog.open) return;
         showGuestHistoryNote(dialog);
+        const manageAlerts = digestDialogFromHash === dialog && location.hash === '#digest';
+        const title = $id('auth-dialog-title');
+        if (title) title.textContent = manageAlerts ? 'Sign in for email settings' : 'Sign in';
         $id('auth-digest-opt-in').checked = false;
         dialog.classList.remove('is-hidden');
         dialog.showModal();
@@ -4228,36 +4203,105 @@
         (event.shiftKey ? last : first).focus();
     }
 
-    async function verifyOtp(inputId, statusId, context) {
-        var input = document.getElementById(inputId);
-        var status = document.getElementById(statusId);
-        var code = input ? input.value.trim() : '';
-        var email = state.pendingAuthEmail;
+    function bindCodeForm(isNewsletter) {
+        const dialog = $id(isNewsletter ? 'digest' : 'auth-dialog');
+        const form = $id(isNewsletter ? 'newsletter-form' : 'auth-form');
+        const section = $id(isNewsletter ? 'otp-section' : 'auth-otp-section');
+        if (!dialog || !form || !section) return;
+        const emailField = form.querySelector('input[type="email"]');
+        const requestButton = form.querySelector('button[type="submit"]');
+        const requestStatus = form.querySelector('.newsletter-status');
+        const codeField = section.querySelector('input');
+        const verifyButton = section.querySelector('button');
+        const verifyStatus = section.querySelector('.newsletter-status');
+        let pendingEmail;
+        let revision = 0;
 
-        if (!code || !email || state.pendingAuthContext !== context) return;
-
-        try {
-            var result = await window.api.verifyOtpCode(email, code);
-            if (!result || !result.access_token) return;
-
-            if (window.authFunctions) {
-                window.authFunctions.updateAuthUI();
+        function clearCode() {
+            revision++;
+            pendingEmail = null;
+            codeField.value = '';
+            section.classList.add('is-hidden');
+            for (const status of [requestStatus, verifyStatus]) {
+                status.textContent = '';
+                status.className = 'newsletter-status is-hidden';
             }
-
-            if (context === 'signin') {
-                closeAuthDialog();
-            } else {
-                document.getElementById('otp-section')?.classList.add('is-hidden');
-                document.getElementById('newsletter-form')?.classList.add('is-hidden');
-            }
-        } catch (err) {
-            if (!status) return;
-            var message = err && err.message ? String(err.message) : '';
-            status.textContent = /network/i.test(message)
-                ? 'Could not reach the API. Check your connection and try again.'
-                : (message || 'Invalid code. Try again.');
-            status.className = 'newsletter-status newsletter-status--error';
         }
+
+        dialog.addEventListener('close', () => {
+            if (dialog.open) return;
+            clearCode();
+            form.reset();
+        });
+
+        form.addEventListener('submit', async event => {
+            event.preventDefault();
+            if (requestButton.disabled || verifyButton.disabled) return;
+            const email = emailField.value.trim();
+            if (!isValidEmail(email)) {
+                setInlineStatus(requestStatus, 'Please enter a valid email address.', 'error');
+                emailField.focus();
+                return;
+            }
+
+            clearCode();
+            const current = revision;
+            requestButton.disabled = true;
+            try {
+                await window.api.requestMagicLink(email, null, isNewsletter || $id('auth-digest-opt-in').checked);
+                if (current !== revision || !dialog.open) return;
+                pendingEmail = email;
+                setInlineStatus(requestStatus, 'Check your inbox for the 6-digit code.', 'success');
+                section.classList.remove('is-hidden');
+                codeField.focus();
+            } catch (err) {
+                if (current !== revision || !dialog.open) return;
+                const message = /email/i.test(err?.message || '')
+                    ? 'Please enter a valid email address.'
+                    : 'Could not send a code. Please try again.';
+                setInlineStatus(requestStatus, message, 'error');
+            } finally {
+                requestButton.disabled = false;
+            }
+        });
+
+        codeField.addEventListener('keydown', event => {
+            if (event.key !== 'Enter') return;
+            event.preventDefault();
+            verifyButton.click();
+        });
+        verifyButton.addEventListener('click', async () => {
+            if (verifyButton.disabled || !pendingEmail) return;
+            const code = codeField.value.trim();
+            if (!/^\d{6}$/.test(code)) {
+                setInlineStatus(verifyStatus, 'Enter all 6 digits.', 'error');
+                codeField.focus();
+                return;
+            }
+            const current = revision;
+            verifyButton.disabled = true;
+            try {
+                const result = await window.api.verifyOtpCode(pendingEmail, code);
+                if (!result?.access_token) throw new Error('Could not sign in. Please try again.');
+                const manageAlerts = digestDialogFromHash === dialog && location.hash === '#digest';
+                clearCode();
+                form.reset();
+                window.authFunctions?.updateAuthUI();
+                if (!isNewsletter) closeAuthDialog();
+                if (manageAlerts) {
+                    clearDigestAnchor();
+                    openDigestDialog();
+                }
+            } catch (err) {
+                if (current !== revision || !dialog.open) return;
+                const message = /network/i.test(err?.message || '')
+                    ? 'Check your connection and try again.'
+                    : (err?.message || 'Invalid code. Try again.');
+                setInlineStatus(verifyStatus, message, 'error');
+            } finally {
+                verifyButton.disabled = false;
+            }
+        });
     }
 
     function bindDomReadyEvents() {
@@ -4287,49 +4331,8 @@
             window.authFunctions?.logout();
         });
 
-        document.getElementById('auth-form')?.addEventListener('submit', async function(event) {
-            event.preventDefault();
-            var emailInput = document.getElementById('auth-email');
-            var status = document.getElementById('auth-status');
-            var email = emailInput ? emailInput.value.trim() : '';
-            if (!status) return;
-            if (!email || !isValidEmail(email)) {
-                setInlineStatus(status, 'Please enter a valid email address.', 'error');
-                emailInput?.focus();
-                return;
-            }
-
-            var submitBtn = event.currentTarget.querySelector('button[type="submit"]');
-            if (submitBtn) submitBtn.disabled = true;
-
-            try {
-                await window.api.requestMagicLink(email, null, $id('auth-digest-opt-in').checked);
-                state.pendingAuthEmail = email;
-                state.pendingAuthContext = 'signin';
-                status.textContent = 'Check your inbox for the 6-digit sign-in code.';
-                status.className = 'newsletter-status newsletter-status--success';
-                document.getElementById('auth-otp-section')?.classList.remove('is-hidden');
-                document.getElementById('auth-otp-input')?.focus();
-            } catch (err) {
-                var message = err && /email/i.test(String(err.message || ''))
-                    ? 'Please enter a valid email address.'
-                    : 'Could not send a sign-in code. Please try again.';
-                setInlineStatus(status, message, 'error');
-            } finally {
-                if (submitBtn) submitBtn.disabled = false;
-            }
-        });
-
-        document.getElementById('auth-otp-submit')?.addEventListener('click', function() {
-            verifyOtp('auth-otp-input', 'auth-otp-status', 'signin');
-        });
-
-        var otpSubmit = document.getElementById('otp-submit');
-        if (otpSubmit) {
-            otpSubmit.addEventListener('click', function() {
-                verifyOtp('otp-input', 'otp-status', 'newsletter');
-            });
-        }
+        bindCodeForm(false);
+        bindCodeForm(true);
 
         $id('auth-dialog')?.addEventListener('cancel', event => {
             event.preventDefault();
@@ -4565,7 +4568,7 @@
 
     function showDigestSettings() {
         if (location.hash !== '#digest') return;
-        if (state.isMobile && !isAuthenticated()) {
+        if (!isAuthenticated()) {
             digestDialogFromHash = $id('auth-dialog');
             openAuthDialog();
         } else {
