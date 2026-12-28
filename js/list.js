@@ -2384,6 +2384,25 @@
         return line?.replace(/^remote (?:ok|allowed|permitted) with regular travel to /i, 'Regular travel to ').replace(/\.$/, '');
     }
 
+    function gameWork(opp) {
+        // Only name the specialty when the advertised duties establish it.
+        // A sports broadcast, a studio's catalogue or a past job is insufficient.
+        const title = opp.title || '';
+        if (/\b(?:games?|gaming|gameplay)\b/i.test(title)) return '';
+        const producer = /\bproducers?\b/i.test(title);
+        if (!producer && !/\bcreative director\b/i.test(title)) return '';
+        const text = listingDescription(opp).slice(0, 6500).replace(/\s+/g, ' ');
+        if (/\b(?:shoot|edit|direct|produce|create|deliver|record|film)(?:ing|s)? (?:[\w-]+ ){0,4}(?:video|broadcast|trailer|recap|podcast|film|documentar(?:y|ies)|livestream|highlight)s?\b/i.test(text)) return '';
+        if (producer) {
+            const duties = /\b(?:own|lead|manage|coordinate|oversee|drive|build|develop|contribute)(?: and (?:coordinate|manage|oversee))? (?:the |our |hands-on |to |prototype and |day-to-day |development of |large |new |core |multiple |complex ){0,6}(?:game systems|game development|gameplay systems|game design)\b/i;
+            const evidence = /\b(?:mobile games|playable experiences|liveops|game systems and features|game development teams|gameplay systems|prototype and game development)\b/i;
+            return duties.test(text) && evidence.test(text) ? 'Game development' : '';
+        }
+        return /\bplayer experience\b[^.!?]{0,60}\bwithin Netflix Games\b/i.test(text)
+            && /\b(?:guide|support) titles from initial concept through production, launch, and live operations\b/i.test(text)
+            ? 'Game development' : '';
+    }
+
     function shareContext(opp) {
         // Only public listing details belong in a message. Show all offices,
         // even if the visitor's preferences hide them on their own feed.
@@ -2397,7 +2416,7 @@
         // A public requisition distinguishes applications even when title and pay match.
         const reference = publicWorkdayReference(opp);
         const travel = regularTravelLabel(postingNotes(opp).remoteTravel);
-        return [title, office, travel, rate, reference, closingLabel(opp)].filter(Boolean).join(' · ');
+        return [title, gameWork(opp), office, travel, rate, reference, closingLabel(opp)].filter(Boolean).join(' · ');
     }
 
     function jobLink(opp) {
@@ -2688,6 +2707,8 @@
             appendDataCell(dataGrid, 'pp-data-loc', place || 'Location not listed');
             if (!place) dataGrid.lastElementChild.classList.add('detail-only');
         }
+        const specialty = gameWork(opp);
+        if (specialty) appendDataCell(dataGrid, 'pp-work-summary', specialty);
         // If a search found an additional commute area, explain the match
         // until the person opens the employer's full requirement.
         if (state.search && !state.sharedId) {
