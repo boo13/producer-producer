@@ -33,6 +33,10 @@ async page => {
         city: 'New York', state: 'NY', country: 'US', location_raw: 'New York, NY', score: 70,
         is_active: true, filter_status: 'pass', source: 'greenhouse', url: 'https://example.invalid/jobs/' + (index + 1),
     }));
+    await page.addInitScript(() => {
+        window.sent = [];
+        Object.defineProperty(navigator, 'share', { configurable: true, value: async data => window.sent.push(data) });
+    });
     await page.route('**/*', route => {
         const url = new URL(route.request().url());
         if (url.origin === root) return route.continue();
@@ -64,9 +68,22 @@ async page => {
         for (const [id, summary] of [[1, '60 Minutes'], [4, 'CBS News Streaming'], [12, 'Esquire video'], [14, 'Weekly talk show']]) {
             const card = page.locator(feed + ' [data-opportunity-id="' + id + '"]');
             check((await card.locator('.pp-work-summary').allTextContents()).includes(summary), width + ' missing ' + summary);
+            await card.locator('.pp-card-toggle').click();
+            await card.locator('.pp-job-link').click();
+            const message = await page.evaluate(() => window.sent.at(-1).text);
+            check(message.split(summary).length === 2, 'Missing or repeated assignment ' + message);
+            if (id === 4) check(message.includes('WGA Line Producer at CBS News Streaming'), 'Repeated employer ' + message);
             checks++;
         }
         check(!await page.locator(feed + ' [data-opportunity-id="13"] .pp-work-summary').count(), 'A brand portfolio is not a specific assignment.');
+        for (const [id, label] of [[2, '60 Minutes'], [3, '60 Minutes'], [13, 'Esquire']]) {
+            const card = page.locator(feed + ' [data-opportunity-id="' + id + '"]');
+            await card.locator('.pp-card-toggle').click();
+            await card.locator('.pp-job-link').click();
+            const message = await page.evaluate(() => window.sent.at(-1).text);
+            check(message.split(label).length === (id === 2 ? 2 : 1), 'Title or brand list duplicated ' + message);
+            checks++;
+        }
         for (const [query, expected] of cases) {
             await input.fill(query);
             await input.press('Enter');

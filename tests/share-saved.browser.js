@@ -190,6 +190,9 @@ async page => {
         check(draft.url===single && draft.text.split('\n').length===3,'Wrong native shortlist');
         checkPrivate(draft.text);
         check(draft.text.includes('Closes Jan 3, 2027 at 11:59 PM ET'),'Deadline missing from message');
+        check(['Regular travel to LA', 'On-site', 'Mon–Fri 2 pm–10 pm ET', '6 months',
+            'Occasional travel may be required'].every(term => draft.text.includes(term)), 'Single link lost a work condition');
+        check(!draft.text.includes('https://'), 'Single link repeated the URLs');
         check((await state()).copied.length===0 && await dialog.isVisible(),'Cancellation copied or closed the picker');
         await page.evaluate(()=>window.shareMode='unsupported');
         await one.click();
@@ -209,6 +212,8 @@ async page => {
         await page.waitForFunction(()=>document.querySelector('#share-count').textContent==='Links copied');
         const copied=(await state()).copied.at(-1);
         checkPrivate(copied);
+        check(draft.text === copied.split('\n\n').map(block => block.split('\n')[0]).join('\n'),
+            'Single and separate links described the roles differently');
         const [netflix, npr, patagonia] = copied.split('\n\n');
         check(netflix.includes('Remote · Regular travel to LA (metro area preferred)') &&
             !netflix.includes('Los Angeles, CA'), 'Missing travel preference ' + netflix);
@@ -216,7 +221,6 @@ async page => {
             npr.includes('Closes Jan 3, 2027 at 11:59 PM ET'), 'Missing schedule or deadline ' + npr);
         check(patagonia.includes('6 months · Occasional travel may be required') &&
             patagonia.includes('$94.5k–$100k'), 'Missing term or pay ' + patagonia);
-        check(!draft.text.includes('Regular travel to LA') && !draft.text.includes('Mon–Fri 2 pm'), 'Shortlist grew');
         const expected=[56303,54870,56340].map(id=>previews+id);
         check(copied.split('\n').filter(x=>x.startsWith('https://')).join('|')===expected.join('|'),'Wrong order or wrong links '+copied);
         await page.evaluate(()=>window.blockCopy=true);

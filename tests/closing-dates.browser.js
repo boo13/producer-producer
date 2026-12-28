@@ -35,6 +35,10 @@ async page => {
         { closing_at: '2026-12-28T11:59:59Z' },
         { closing_date: '2026-12-27' },
         { closing_date: '2026-12-28' },
+        { description: 'The application window is 30 days from the date job is posted, unless the number of applicants requires it to close sooner or later.' },
+        { description: 'Applications remain open for 30 days.' },
+        { description: 'Application Deadline: Saturday, July 3rd at 12:00pm ET.', posted_date: '2027-06-26T12:00:00Z' },
+        { description: 'Application Deadline: Sunday, January 3rd at 12:00am ET.' },
     ].map((job, i) => ({ ...base, id: i + 1, url: 'https://example.com/jobs/' + (i + 1), ...job }));
     await page.addInitScript(() => {
         window.sent = [];
@@ -79,6 +83,13 @@ async page => {
             check(await label(id).count() === 0, 'An unsupported cutoff appeared on ' + id);
         }
         check(await label(16).textContent() === 'Closes Jan 1', 'The source overrode a structured date');
+        for (const id of [22, 23]) {
+            check(await label(id).count() === 0, 'A general window became a specific closing date');
+            await card(id).locator('.pp-card-toggle').click();
+            const tip = await card(id).locator('.pp-apply-tip').allTextContents();
+            check(tip.join(' ').includes('It may close earlier or later.') === (id === 22), 'Wrong flexible window');
+            await card(id).locator('.pp-card-toggle').click();
+        }
         await card(7).locator('.pp-card-toggle').click();
         const instructions = await card(7).locator('.pp-apply-tip').innerText();
         check(instructions.includes('cover letter') && !instructions.includes('Application Deadline'), 'Missing materials or repeated cutoff');
@@ -160,5 +171,21 @@ async page => {
     }
     check(!errors.length, errors.join('\n'));
     await page.evaluate(() => window.localStorage.removeItem('time'));
+    for (const [id, now, status] of [
+        [7, '2027-01-04T04:59:59Z', 'Closes Jan 3, 2027 at 11:59 PM ET'],
+        [7, '2027-01-04T05:00:00Z', 'Deadline was Jan 3, 2027 at 11:59 PM ET'],
+        [8, '2027-01-18T05:00:00Z', 'Deadline was Jan 17, 2027 at 11:59 PM ET'],
+        [24, '2027-07-03T16:00:59Z', 'Closes Jul 3, 2027 at 12:00 PM ET'],
+        [24, '2027-07-03T16:01:00Z', 'Deadline was Jul 3, 2027 at 12:00 PM ET'],
+        [25, '2027-01-03T05:01:00Z', 'Deadline was Jan 3, 2027 at 12:00 AM ET'],
+    ]) {
+        await page.evaluate(value => { localStorage.setItem('time', value); }, now);
+        await page.goto(origin + '/?job=' + id);
+        const row = page.locator('#company-list [data-opportunity-id="' + id + '"]');
+        await row.locator('.pp-action-link').waitFor();
+        check(await row.locator('.pp-closing').textContent() === status, 'Wrong source deadline for ' + now);
+        await row.locator('.pp-job-link').click();
+        check((await page.evaluate(() => window.sent.at(-1).text)).endsWith(status), 'Wrong date in shared message');
+    }
     return 'Closing dates, exact ET deadlines, application materials, expired links and sharing at four widths';
 }
