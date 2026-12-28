@@ -2889,7 +2889,7 @@
             ? 'Game development' : '';
     }
 
-    function shareContext(opp) {
+    function shareContext(opp, includeTerms = false) {
         // Only public listing details belong in a message. Show all offices,
         // even if the visitor's preferences hide them on their own feed.
         const title = sharedJobLabel(opp).trim();
@@ -2902,7 +2902,12 @@
         // A public requisition distinguishes applications even when title and pay match.
         const reference = publicWorkdayReference(opp);
         const notes = postingNotes(opp);
-        const travel = regularTravelLabel(notes.remoteTravel);
+        let travel = regularTravelLabel(notes.remoteTravel);
+        if (includeTerms && office === 'Remote · Los Angeles, CA' && travel === 'Regular travel to LA' &&
+            notes.workplace.some(line => /^Los Angeles metro area preferred\.?$/i.test(line))) {
+            office = 'Remote';
+            travel = 'Regular travel to LA (metro area preferred)';
+        }
         let option = '';
         if (notes.alternative) option = remoteOfficeLabel(notes.alternative, true);
         if (notes.possibleRemote) option = 'Remote candidates may also be considered';
@@ -2910,7 +2915,29 @@
         if (named) option = 'Full-time on-site in ' + named;
         if (notes.studio) option = officeSummary(opp);
         if (notes.mode) option = newsroomOption(opp, notes.mode, true) || option;
-        return [title, gameWork(opp), office, option, travel, rate, reference, closingLabel(opp)].filter(Boolean).join(' · ');
+        const details = [title, gameWork(opp), office, option, travel];
+        if (includeTerms) {
+            const add = text => {
+                if (text && !details.some(value => value && value.toLowerCase().includes(text.toLowerCase()))) details.push(text);
+            };
+            if (!opp.is_remote && !notes.possibleRemote && !option && /^On-site: This is an on-site role based in /i.test(notes.mode)) {
+                add('On-site');
+            }
+            add(notes.duration);
+            add(notes.hours);
+            if (notes.workplace.some(line => /^The employee must also reside in Washington, D\.C\. \/ Maryland \/ Virginia\.?$/i.test(line))) {
+                add('Must live in DC, MD or VA');
+                const days = notes.workplace.map(line => line.match(
+                    /^The employee will be required to be in the office at the Washington, D\.C\. location at least ([1-5](?:[-–][1-5])?) days a week\.?$/i
+                )).find(Boolean);
+                if (days) add('Office at least ' + days[1].replace('-', '–') + ' days/week');
+            }
+            if (!travel && notes.workplace.some(line =>
+                /^Occasional travel to our [a-z .'-]{2,42} office or other domestic locations may be required\b/i.test(line))) {
+                add('Occasional travel may be required');
+            }
+        }
+        return [...details, rate, reference, closingLabel(opp)].filter(Boolean).join(' · ');
     }
 
     function publicJobUrl(opp) {
@@ -2925,7 +2952,7 @@
     }
 
     function jobLink(opp) {
-        return shareLink(publicJobUrl(opp), 'job', shareContext(opp), opp.title?.trim() || 'this role', sharedJobLabel(opp));
+        return shareLink(publicJobUrl(opp), 'job', shareContext(opp, true), opp.title?.trim() || 'this role', sharedJobLabel(opp));
     }
 
     function shareLink(url, kind, description, title, shareTitle) {
@@ -3501,7 +3528,8 @@
         // benefits doesn't establish the applicant's working hours.
         const notes = postingNotes(opp);
         const lines = notes.lines.filter(line =>
-            /\b(?:shifts?|schedul(?:e|ing)|hours?|work(?:ing)?|availability|flexibility|willing(?:ness)?|on[- ]site)\b/i.test(line)
+            /^(?:(?:some|occasional|rotating|on[- ]call(?: on)?) )?(?:weekends?|saturdays?|sundays?|nights?|overnights?|evenings?)(?: (?:or |and )?(?:weekends?|saturdays?|sundays?|nights?|overnights?|evenings?))*(?: (?:will|may|can) be| (?:are|is))? required\.?$/i.test(line)
+            || /\b(?:shifts?|schedul(?:e|ing)|hours?|work(?:ing)?|availability|flexibility|willing(?:ness)?|on[- ]site)\b/i.test(line)
             || /^ability to support key events, including occasional travel, evenings,? and weekends\.?$/i.test(line)
             || /\b(?:coverage|role|position)\b/i.test(line) && (workDays.test(line)
                 || /\b(?:must|may include|expected|required|responsib(?:le|ility)|regularly|willing(?:ness)?)\b/i.test(line)));
@@ -3517,6 +3545,7 @@
         return conditions;
     }
 
+    const shiftExclusions = ['noweekend', 'nonight', 'noovernight', 'noevening'];
     const roleNames = ['producer', 'editor', 'director', 'journalist', 'videographer', 'photographer'];
     const appointmentTypes = ['freelance', 'contract', 'temporary', 'fixedterm', 'shortterm', 'limitedterm'];
     const appointmentPatterns = appointmentTypes.map(type => {
@@ -3862,6 +3891,19 @@
             .replace(/\b(?:ep|e p)\b(?= |$)/, token => /\bpodcast\b/.test(literal) ? 'executive producer' : token)
             .replace(/\b(weekend|night|evening|overnight) shifts?\b/g, '$1')
             .replace(/\bnew jersey\b/g, 'nj').replace(/\bconnecticut\b/g, 'ct');
+        // Parse an exclusion as a constraint, never as a request for that shift.
+        const unavailable = /\b(?:with )?(?:no|without(?: working)?|not(?: working)?) (?:any )?(?:weekend|night|evening|overnight)(?: (?:and |or )?(?:weekend|night|evening|overnight))*(?: work| availability)?\b|\b(?:with )?(?:weekend|night|evening|overnight)(?: (?:and |or )?(?:weekend|night|evening|overnight))* off\b/g;
+        text = text.replace(unavailable, phrase => phrase.split(' ')
+            .filter(word => ['weekend', 'night', 'evening', 'overnight'].includes(word))
+            .map(word => 'no' + word).join(' '))
+            .replace(/\b(?:(?:on |work |working )?weekdays? only|(?:on |work |working )?(?:m|mon|monday) (?:(?:through|thru|to) )?(?:f|fri|friday))\b/g, 'noweekend')
+            .replace(/\b(?:on |work |working )?weekdays?\b(?= (?:only|jobs?|producer|editor|roles?|positions?)\b|$)/g, 'noweekend');
+        // Only convert a work arrangement, not the people interviewed or the
+        // subject of a story.
+        if (/\b(?:producer|editor|journalist|jobs?|roles?|positions?|director)\b/.test(text) ||
+            /^(?:wfh|work from home|work remotely)$/.test(text)) {
+            text = text.replace(/\b(?:wfh|work from home|work remotely)\b/g, 'remote');
+        }
         if (text.includes('podcast')) text = text.replace(/\bpolitical podcast\b/g, 'politics podcast');
         if (program) {
             text = text.replace(/\b(?:on|at|for) (?:the )?(?=today(?: show)?\b|pivot\b|cbs mornings\b|fox (?:and )?friends\b)/g, '')
@@ -3904,7 +3946,8 @@
         // Consume its state with the city before checking for a state alone.
         const region = market?.region || text.match(/\b(?:nj|ct|wa|ny)\b/)?.[0];
         if (region && !market?.region) text = text.replace(region, ' ');
-        const qualifiers = ['parttime', 'fulltime', 'hybrid', 'onsite', 'hourly', 'weekend', 'night', 'overnight', 'evening', ...appointmentTypes];
+        const qualifiers = ['parttime', 'fulltime', 'hybrid', 'onsite', 'hourly', 'weekend', 'night', 'overnight', 'evening',
+            ...shiftExclusions, ...appointmentTypes];
         // Only a role or employment search calls for explicit representation.
         // Leave searches such as “union relations” as ordinary text searches.
         const employment = text.replace(/\bnon union\b/g, 'nonunion').trim();
@@ -3918,7 +3961,7 @@
         const words = text.replace(/\btemp\b/g, 'temporary').trim().split(/\s+/).filter(Boolean);
         const conditions = words.filter(term => qualifiers.includes(term));
         // "Remote editor" describes the opening. "Remote interviews" is a skill.
-        if (words.includes('remote') && (words.length === 1 || city || company || conditions.length ||
+        if (words.includes('remote') && !/\bremote interviews?\b/.test(text) && (words.length === 1 || city || company || conditions.length ||
             words.some(word => roleNames.includes(word)))) {
             conditions.push('remote');
         }
@@ -4069,6 +4112,30 @@
         return line ? show(line, 'basketball culture', 2) : 2;
     }
 
+    // A missing weekend mention is not proof of weekdays only. Use the
+    // advertised work schedule, and veto conflicting availability clauses.
+    function fitsShiftExclusion(opp, shift, conditions) {
+        if (conditions.includes(shift) || (shift === 'night' && conditions.includes('evening')) ||
+            ((shift === 'overnight' || shift === 'evening') && conditions.includes('night'))) return false;
+        const { hours } = postingNotes(opp);
+        const days = /^Mon–Fri\b/.test(hours || '');
+        const daytime = days && /\b(?:[1-9]|1[01])(?::\d\d)? am–[1-5] pm\b/.test(hours);
+        let evidence = shift === 'weekend' ? days : shift === 'overnight' ? days &&
+            /\b(?:am|pm)–\d{1,2}(?::\d\d)? pm\b/.test(hours) : daytime;
+        const conflict = shift === 'weekend' ? /\b(?:weekends?|saturdays?|sundays?)\b/i :
+            shift === 'night' ? /\b(?:nights?|overnights?|evenings?)\b/i : new RegExp('\\b' + shift + 's?\\b', 'i');
+        for (const line of postingLines(opp)) {
+            if (employerIntro.test(line) || /\b(?:application deadline|deadline to apply|shows? airs?|broadcasts? airs?|program airs?)\b/i.test(line)) continue;
+            if (/\b(?:all|any|flexible|rotating) shifts?\b|\bany day of the week\b/i.test(line)) return false;
+            if (/^(?:(?:work )?(?:hours|schedule|shifts?)\s*[:–-]\s*)?(?:weekdays? only|weekends? off|no (?:weekends?|nights?|overnights?|evenings?)(?: shifts?| work)?(?:,? (?:and |or )?(?:weekends?|nights?|overnights?|evenings?|holidays?)(?: shifts?| work)?)*)\.?$/i.test(line)) {
+                if (shift === 'weekend' && /\bweekdays? only\b/i.test(line) || new RegExp('\\b' + shift + 's?\\b','i').test(line)) evidence = true;
+                continue;
+            }
+            if (conflict.test(line) && /\b(?:work(?:ing)?|must|required?|need(?:ed)?|availability|available|on[- ]call|shifts?|hours?|schedule|occasional(?:ly)?|expected|coverage|staffing|flexibility|off|including|record(?:ed|ing)?|shoot(?:ing)?)\b/i.test(line)) return false;
+        }
+        return evidence;
+    }
+
     function searchRank(opp, intent) {
         const { query, terms } = intent;
         if (intent.pay && !matchesPay(opp, intent.pay)) return 0;
@@ -4102,8 +4169,20 @@
         // A word such as "hybrid" can be part of the actual job title.
         // A search for the entire title should still find that posting.
         if (query && (intent.literal === title || intent.literal === company + ' ' + title)) return 6;
-        if (intent.conditions.some(term => !conditions.includes(term))) return 0;
+        if (intent.conditions.some(term => shiftExclusions.includes(term) ?
+            !fitsShiftExclusion(opp, term.slice(2), conditions) : !conditions.includes(term))) return 0;
         if (!query) return 1;
+        // A remote role that involves interviews doesn't establish the skill.
+        if (/\bremote interviews?\b/.test(query)) {
+            if (!/\bremote interviews?\b/.test(title)) {
+                const line = postingNotes(opp).lines.find(item =>
+                    !employerIntro.test(item) && /\bremote interviews?\b/.test(searchText(item)));
+                if (!line) return 0;
+                searchExcerpts.set(opp, shortExcerpt(line, 'remote interview'));
+            }
+            const other = terms.filter(term => !['remote', 'interview', 'interviews'].includes(term));
+            return other.every(word => contains(title, word)) ? 3 : 0;
+        }
         // A media chip already establishes the format, including video podcasts.
         if (terms.includes('podcast') && (query === 'podcast' || terms.some(term => roleNames.includes(term)))) {
             if (!matchesCategory(opp, 'podcast')) return 0;
@@ -4355,17 +4434,20 @@
                 return { title: 'No jobs reach this score.', body: 'Show all scores to see ' + count + ' matching your other filters.' };
             }
         }
+        const schedule = status === 'all' && state.search.trim() &&
+            searchIntent(state.search).conditions.some(term => shiftExclusions.includes(term));
+        const scheduleHint = schedule ? 'A job needs a stated schedule to match.' : '';
         if (status === 'all' && state.search.trim() && state.locationScope !== 'extended') {
-            if (wantsRemoteScope()) return { title: 'No matches in the NYC area.', body: '', expandRemote: true };
+            if (wantsRemoteScope()) return { title: 'No matches in the NYC area.', body: scheduleHint, expandRemote: true };
             const place = state.locationScope === 'local' ? 'the NYC area' : 'remote jobs';
-            return { title: 'No matches for ' + place + '.', body: '', expandSearch: true };
+            return { title: 'No matches for ' + place + '.', body: scheduleHint, expandSearch: true };
         }
         if (status === 'all' && state.locationScope === 'extended' && !state.includeOlder &&
             (state.search.trim() || state.category !== 'all') && state.olderJobs?.length !== 0) {
-            return { title: 'No recent matches.', body: '', expandOlder: true };
+            return { title: 'No recent matches.', body: scheduleHint, expandOlder: true };
         }
         if (browsingIsFiltered()) {
-            return { title: 'No jobs match these filters.', body: 'Try another search or reset the filters.' };
+            return { title: 'No jobs match these filters.', body: scheduleHint || 'Try another search or reset the filters.' };
         }
         if (status === 'saved') {
             return authed
@@ -4536,7 +4618,10 @@
                 data.url = location.origin + '/jobs/shortlist/#jobs=' + selectedRows.map(row => row.job.id).join(',');
                 data.text = selectedRows.map(row => row.text.textContent).join('\n');
             } else {
-                data.text = selectedRows.map(row => row.text.textContent + '\n' + publicJobUrl(row.job).href).join('\n\n');
+                data.text = selectedRows.map(row => {
+                    const summary = shareContext(row.job, true);
+                    return summary + '\n' + publicJobUrl(row.job).href;
+                }).join('\n\n');
             }
             const text = data.url || data.text;
             busy = true;

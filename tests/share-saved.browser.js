@@ -21,8 +21,20 @@ async page => {
     }));
     Object.assign(jobs.find(job => job.id === 54870), {
         posted_date: '2026-12-10T21:32:38Z',
-        description: 'Application Deadline: Sunday, January 3rd at 11:59pm ET.',
+        description: 'Application Deadline: Sunday, January 3rd at 11:59pm ET.\n' +
+            'The standard work schedule for this opportunity is Monday through Friday from 2 pm ET - 10 pm ET.\n' +
+            'On-site: This is an on-site role based in Washington, DC.',
     });
+    Object.assign(jobs.find(job => job.id === 56303), {
+        city: null, state: null, source: 'workday', location_raw: 'Remote, United States; Los Angeles, CA, United States',
+    });
+    jobs.find(job => job.id === 56340).location_raw = 'Ventura, CA, US';
+    jobs.find(job => job.id === 56303).description =
+        'Los Angeles metro area preferred\nRemote OK with regular travel to LA';
+    jobs.find(job => job.id === 56340).description =
+        'Duration: Fixed-Term of 6 Months\n' +
+        'This position is Remote, allowing employees to work from a designated home office in an approved location within the United States. ' +
+        'Occasional travel to our Ventura office or other domestic locations may be required.';
     jobs.find(job => job.id === 52964).closing_date = '2099-01-08';
     page.setDefaultTimeout(5000);
     const host='https://producer-producer.com';
@@ -197,6 +209,14 @@ async page => {
         await page.waitForFunction(()=>document.querySelector('#share-count').textContent==='Links copied');
         const copied=(await state()).copied.at(-1);
         checkPrivate(copied);
+        const [netflix, npr, patagonia] = copied.split('\n\n');
+        check(netflix.includes('Remote · Regular travel to LA (metro area preferred)') &&
+            !netflix.includes('Los Angeles, CA'), 'Missing travel preference ' + netflix);
+        check(npr.includes('Washington, DC · On-site · Mon–Fri 2 pm–10 pm ET') &&
+            npr.includes('Closes Jan 3, 2027 at 11:59 PM ET'), 'Missing schedule or deadline ' + npr);
+        check(patagonia.includes('6 months · Occasional travel may be required') &&
+            patagonia.includes('$94.5k–$100k'), 'Missing term or pay ' + patagonia);
+        check(!draft.text.includes('Regular travel to LA') && !draft.text.includes('Mon–Fri 2 pm'), 'Shortlist grew');
         const expected=[56303,54870,56340].map(id=>previews+id);
         check(copied.split('\n').filter(x=>x.startsWith('https://')).join('|')===expected.join('|'),'Wrong order or wrong links '+copied);
         await page.evaluate(()=>window.blockCopy=true);
