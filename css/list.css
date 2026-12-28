@@ -1362,6 +1362,11 @@ input {
     color: #695f4e;
 }
 
+.pp-closing {
+    color: var(--accent);
+    font-weight: 600;
+}
+
 .pp-card-status {
     font-weight: 700;
     color: var(--save);

@@ -64,6 +64,7 @@
     const searchTextCache = new WeakMap();
     let searchExcerpts = new WeakMap();
     const postingNotesCache = new WeakMap();
+    const payNotesCache = new WeakMap();
     const categoryCache = new WeakMap();
     var listingLoadGeneration = 0;
     var loadingListings = true;
@@ -520,6 +521,12 @@
     const dates = new Intl.DateTimeFormat('en-US', {
         month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
     });
+    const easternDates = new Intl.DateTimeFormat('en-US', {
+        month: 'short', day: 'numeric', year: 'numeric', timeZone: 'America/New_York',
+    });
+    const easternTimes = new Intl.DateTimeFormat('en-US', {
+        hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York',
+    });
 
     function fmtInteger(value) {
         return integers.format(Number(value || 0));
@@ -543,6 +550,20 @@
         if (Number.isFinite(listingTimestamp(opp.posted_date))) return 'Posted ' + fmtDate(opp.posted_date);
         if (Number.isFinite(listingTimestamp(opp.first_seen))) return 'Added ' + fmtDate(opp.first_seen);
         return '';
+    }
+
+    function closingLabel(opp, compact = false) {
+        if (opp.is_active === false) return '';
+        const timed = Boolean(opp.closing_at);
+        const value = timed ? opp.closing_at : opp.closing_date;
+        if (!value || (!timed && !/^\d{4}-\d{2}-\d{2}$/.test(value))) return '';
+        const stamp = listingTimestamp(value);
+        if (!Number.isFinite(stamp) || (!timed && new Date(stamp).toISOString().slice(0, 10) !== value)) return '';
+        const day = (timed ? easternDates : dates).format(stamp);
+        const time = timed ? ' at ' + easternTimes.format(stamp) + ' ET' : '';
+        // Keep the full date and any stated time in expanded details and shares.
+        if (compact && Math.abs(stamp - Date.now()) < 90 * 86400000) return 'Closes ' + day.split(',')[0];
+        return 'Closes ' + day + time;
     }
 
     function listingEmployer(opp) {
@@ -607,6 +628,32 @@
         return raw || 'Salary not listed';
     }
 
+    function payNotes(opp) {
+        if (payNotesCache.has(opp)) return payNotesCache.get(opp);
+        let scope = opp.pay_scope || '';
+        let commission = false;
+        if (!scope && opp.salary_min && opp.salary_max) {
+            const text = listingDescription(opp).replace(/\s+/g, ' ');
+            commission = /\b(?:annual base(?: salary)?|base salary|base pay)\. (?:This (?:position|role) is )?eligible for commission\b/i.test(text);
+            // A separate office's rate is useful context, but it is not a quote
+            // for this workplace. Match both amounts before attaching a place.
+            const local = text.match(/\b(?:hiring|salary|pay|compensation|base pay) range for this (?:position|role|job) in ([a-z][a-z .'-]{1,40}), ([A-Z]{2}) is \$([\d,]+(?:\.\d+)?)\s*(?:[-–—]|to)\s*\$?([\d,]+(?:\.\d+)?)\s*(?:per year|annually|a year)\b/i);
+            if (local && stateCodes.has(local[2].toLowerCase()) &&
+                [opp.salary_min, opp.salary_max].every((value, i) => Math.round(Number(local[i + 3].replace(/,/g, ''))) === Number(value))) {
+                const state = local[2].toUpperCase();
+                const sameOffice = cityKey(opp.city) === cityKey(local[1]) && opp.state?.toUpperCase() === state;
+                if (!sameOffice || opp.is_remote || locationChoices(opp.location_raw || '').length) {
+                    scope = local[1] + (opp.state?.toUpperCase() === state ? '' : ', ' + state) + ' range';
+                }
+            } else if (/\b(?:compensation|salary|pay) range (?:will |may )?var(?:y|ies) (?:based on|by) location\b/i.test(text)) {
+                scope = 'Varies by location';
+            }
+        }
+        const notes = { scope, commission };
+        payNotesCache.set(opp, notes);
+        return notes;
+    }
+
     function cardPay(opp) {
         const raw = listedPay(opp);
         let label = formatSalary(opp.salary_min, opp.salary_max, raw);
@@ -625,8 +672,10 @@
                 || /\b(?:hiring|salary|pay) range\b[^.!?]{0,115}\$\d[\d,]+\s+per year\b/i.test(listingDescription(opp));
             if (annual) label += '/yr';
         }
-        // The employer can qualify an advertised rate by location, currency or commission.
-        return opp.pay_scope ? label + ' · ' + opp.pay_scope : label;
+        // Keep qualifications with the amount on cards, overlays and shared links.
+        const { scope, commission } = payNotes(opp);
+        if (scope) return label + ' · ' + scope;
+        return commission ? label + ' · Commission eligible' : label;
     }
 
     function normalizeDescription(rawDescription) {
@@ -1121,7 +1170,7 @@
         return instructions;
     }
 
-    function applicationDetails(lines, allLines) {
+    function applicationDetails(lines, allLines, hasClosingTime) {
         // Prefer submission instructions for this opening over a general
         // list of file types accepted by the employer's application portal.
         const submission = lines.find(line =>
@@ -1142,7 +1191,8 @@
         const materials = /\b(?:cover letters?|work samples?|demo reels?|writing samples?|portfolio of your work|links to (?:a |your )?portfolio)\b/i;
         const requested = lines.filter(line => materials.test(line)
             && /\b(?:submit(?:ted|ting)?|provide|include|attach|send|applicants?|applications?|please|your)\b/i.test(line));
-        const deadline = lines.find(line => /\b(?:application deadline|apply by)\b/i.test(line));
+        const deadline = lines.find(line => /\b(?:application deadline|apply by)\b/i.test(line)
+            && !(hasClosingTime && /^Application deadline\s*:\s*(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\s+[A-Za-z]+ \d{1,2}(?:st|nd|rd|th)?(?:,? \d{4})? at \d{1,2}(?::\d{2})?\s*(?:am|pm) ET\.?$/i.test(line)));
         const required = lines.find(line => /^writing sample (?:is )?required\.?$/i.test(line) ||
             /\bapplications? without\b.{0,95}\b(?:portfolios?|work samples?|reels?|links?)\b.{0,135}\b(?:will not be considered|will not be reviewed)\b/i.test(line));
         const fallback = lines.find(line => /\b(?:portfolio of (?:3d|your work)|(?:submit|provide) (?:a |your )?(?:resume|résumé|cv))\b/i.test(line));
@@ -1334,7 +1384,7 @@
             && /\b(?:nights? and weekends?|weekend coverage|working weekends?|evening or weekend work|weekends? as needed|in-person meetings|travel to .{1,55}required)\b/i.test(line)));
         const noBenefits = lines.find(line => /^This is a non-staff, fixed term position without benefits based in [a-z ,.'-]{2,54}\.?$/i.test(line));
         if (noBenefits) workplace.push(noBenefits);
-        const apply = applicationDetails(lines, allLines);
+        const apply = applicationDetails(lines, allLines, opp.closing_at && closingLabel(opp));
         // An eligibility requirement belongs in the application section only.
         const eligibility = workplace.findIndex(line => apply.includes(line));
         if (eligibility !== -1) workplace.splice(eligibility, 1);
@@ -2110,11 +2160,13 @@
                 const raw = listedPay(opp);
                 // Keep quoted rates ahead of missing pay without annualizing
                 // a freelance day, hour or other incomparable amount.
-                if (!nonAnnualRate.test(raw) && !otherCurrency.test(raw)) {
+                // A location-specific or otherwise qualified quote can be useful
+                // without establishing a comparable annual figure for this job.
+                if (!nonAnnualRate.test(raw) && !otherCurrency.test(raw) && !payNotes(opp).scope) {
                     const annual = opp.salary_max || opp.salary_min;
                     if (annual > 0) return annual;
                 }
-                return /\d/.test(raw) ? -1 : -2;
+                return /\d/.test(raw) || opp.salary_max > 0 || opp.salary_min > 0 ? -1 : -2;
             }
             return listingTimestamp(state.sort === 'posted' ? opp.posted_date : opp.first_seen) || 0;
         };
@@ -2156,7 +2208,7 @@
         // The reference is public only when it is in the employer's job URL.
         const reference = !rate && opp.source === 'workday' && /^REQ-\d+$/i.test(opp.external_id) &&
             (opp.url || '').endsWith('_' + opp.external_id) ? opp.external_id : '';
-        return [title, office, rate, reference].filter(Boolean).join(' · ');
+        return [title, office, rate, reference, closingLabel(opp)].filter(Boolean).join(' · ');
     }
 
     function jobLink(opp) {
@@ -2371,39 +2423,52 @@
         coName.className = 'pp-co-name';
         coName.textContent = listingEmployer(opp) || 'Unknown Company';
 
-        var coTag = document.createElement('span');
-        coTag.className = 'pp-co-tag';
-        coTag.textContent = listingDate(opp);
-
         coRow.appendChild(coName);
-        if (coTag.textContent) coRow.appendChild(coTag);
+        const posted = listingDate(opp);
+        const updated = updateDate(opp);
+        const seen = listingTimestamp(opp.first_seen);
+        const added = Number.isFinite(seen) ? 'Added ' + fmtDate(opp.first_seen) : '';
+        const checked = listingTimestamp(opp.employer_verified_at);
+        const verified = !updated && Number.isFinite(checked) && checked <= Date.now() && opp.is_active !== false;
+        const sort = state.sharedId ? '' : state.sort;
+        // When sorting by a date, show that same date even if the employer
+        // updated an old post. Keep the original chronology in the details.
+        const older = jobAge(opp) > 21 || listingTimestamp(opp.posted_date) < Date.now() - 21 * 86400000;
+        let primary = posted;
+        if (sort === 'newest' && added) primary = added;
+        else if (sort !== 'posted' && older && updated) primary = updated;
+        const dates = [posted, updated, verified && 'Checked ' + fmtDate(opp.employer_verified_at)];
+        if (seen - listingTimestamp(opp.posted_date) >= 86400000 && !verified) dates.push(added);
+        // If both timestamps fall on one day, use a single tag with the
+        // discovery label when collapsed and the posting label in details.
+        const sameDay = primary === added && posted === 'Posted ' + fmtDate(opp.first_seen);
+        if (primary && !sameDay && !dates.includes(primary)) dates.push(primary);
+        for (const date of dates.filter(Boolean)) {
+            const visible = date === primary || (sameDay && date === posted);
+            appendDataCell(coRow, 'pp-co-tag' + (visible ? '' : ' detail-only'), date);
+            if (!visible) continue;
+            const tag = coRow.lastElementChild;
+            const year = ', ' + new Date().getUTCFullYear();
+            const short = primary.endsWith(year) ? primary.slice(0, -year.length) : primary;
+            if (short !== date) {
+                tag.dataset.fullDate = date;
+                tag.dataset.shortDate = short;
+                tag.textContent = short;
+            }
+        }
+        const closing = closingLabel(opp);
+        if (closing) {
+            const deadline = document.createElement('span');
+            deadline.className = 'pp-closing';
+            deadline.dataset.fullDate = closing;
+            deadline.dataset.shortDate = closingLabel(opp, true);
+            deadline.textContent = deadline.dataset.shortDate;
+            coRow.appendChild(deadline);
+        }
         const status = document.createElement('span');
         status.className = 'pp-card-status';
         if (opp.is_active === false) status.textContent = opp.unavailable ? 'Unavailable' : 'Closed';
         coRow.appendChild(status);
-        const updated = updateDate(opp);
-        if (updated) {
-            appendDataCell(coRow, 'pp-co-tag', updated);
-            if (jobAge(opp) > 21 || listingTimestamp(opp.posted_date) < Date.now() - 21 * 86400000) {
-                coTag.classList.add('detail-only');
-            } else {
-                coRow.lastElementChild.classList.add('detail-only');
-            }
-        }
-        const checked = listingTimestamp(opp.employer_verified_at);
-        if (!updated && Number.isFinite(checked) && checked <= Date.now() && opp.is_active !== false) {
-            appendDataCell(coRow, 'pp-co-tag detail-only', 'Checked ' + fmtDate(opp.employer_verified_at));
-        } else if (listingTimestamp(opp.first_seen) - listingTimestamp(opp.posted_date) >= 86400000) {
-            appendDataCell(coRow, 'pp-co-tag detail-only', 'Added ' + fmtDate(opp.first_seen));
-        }
-        coRow.querySelectorAll('.pp-co-tag:not(.detail-only)').forEach(tag => {
-            const year = new Date().getUTCFullYear();
-            if (tag.textContent.endsWith(', ' + year)) {
-                tag.dataset.fullDate = tag.textContent;
-                tag.dataset.shortDate = tag.textContent.replace(', ' + year, '');
-                tag.textContent = tag.dataset.shortDate;
-            }
-        });
         titleArea.appendChild(title);
         titleArea.appendChild(coRow);
         head.appendChild(titleArea);
@@ -4239,7 +4304,8 @@
 
         const meta = document.createElement('div');
         meta.className = 'm-overlay-meta';
-        meta.textContent = [loc, sal, listingDate(opp), updateDate(opp), opp.is_active === false ? 'Closed' : ''].filter(Boolean).join(' · ');
+        meta.textContent = [loc, sal, listingDate(opp), updateDate(opp), closingLabel(opp),
+            opp.is_active === false ? 'Closed' : ''].filter(Boolean).join(' · ');
         body.appendChild(meta);
 
         const apply = originalLink(opp, true);
