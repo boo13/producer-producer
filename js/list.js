@@ -2452,12 +2452,22 @@
         };
         label(name + ' link');
         const shareData = { title: shareTitle + ' · Producer-Producer', text: description, url: url.href };
+        // A public preview redirects to the board. Keep the original URL
+        // available to copy even when the browser blocks both share APIs.
+        const preview = kind === 'job' && url.origin !== window.location.origin;
         let canShare = typeof navigator.share === 'function' && navigator.canShare?.(shareData) !== false;
-        if (canShare || navigator.clipboard?.writeText) {
+        if (canShare || navigator.clipboard?.writeText || preview) {
             label(canShare ? 'Share ' + kind : 'Copy ' + kind + ' link');
             link.setAttribute('role', 'button');
             let reset;
             let sharing = false;
+            let field;
+            const hideField = () => {
+                field.remove();
+                field = null;
+                label('Copy job link');
+                link.focus();
+            };
             link.addEventListener('keydown', event => {
                 if (event.key === ' ' && link.hasAttribute('role')) {
                     event.preventDefault();
@@ -2471,28 +2481,55 @@
                 clearTimeout(reset);
                 const status = $id('job-link-status');
                 status.textContent = '';
-                if (canShare) {
-                    sharing = true;
-                    try {
-                        await navigator.share(shareData);
-                        return;
-                    } catch (error) {
-                        // Canceling the share sheet should leave the clipboard untouched.
-                        if (error?.name === 'AbortError') return;
-                        canShare = false;
-                    } finally {
-                        sharing = false;
-                    }
-                }
+                if (field) return hideField();
+                sharing = true;
                 try {
-                    await navigator.clipboard.writeText(url.href);
-                    label('Copied ✓');
-                    status.textContent = name + ' link copied' + subject;
-                    reset = setTimeout(() => label('Copy ' + kind + ' link'), 3000);
-                } catch {
+                    if (canShare) {
+                        try {
+                            await navigator.share(shareData);
+                            return;
+                        } catch (error) {
+                            // Canceling the share sheet should leave the clipboard untouched.
+                            if (error?.name === 'AbortError') return;
+                            canShare = false;
+                        }
+                    }
+                    if (navigator.clipboard?.writeText) {
+                        try {
+                            await navigator.clipboard.writeText(url.href);
+                            label('Copied ✓');
+                            status.textContent = name + ' link copied' + subject;
+                            reset = setTimeout(() => label('Copy ' + kind + ' link'), 3000);
+                            return;
+                        } catch {
+                            // Clipboard permission may be denied even when the method exists.
+                        }
+                    }
+                    if (preview) {
+                        if (!link.isConnected) return;
+                        field = document.createElement('input');
+                        field.className = 'pp-manual-share';
+                        field.type = 'text';
+                        field.readOnly = true;
+                        field.value = url.href;
+                        field.setAttribute('aria-label', 'Select and copy the job link' + subject);
+                        field.addEventListener('keydown', event => {
+                            if (event.key !== 'Escape') return;
+                            event.preventDefault();
+                            event.stopPropagation();
+                            hideField();
+                        });
+                        label('Hide job link');
+                        link.after(field);
+                        field.focus();
+                        field.select();
+                        return;
+                    }
                     link.removeAttribute('role');
                     label('Open ' + kind + ' link');
                     status.textContent = 'Copy unavailable. Open the ' + kind + ' link' + subject;
+                } finally {
+                    sharing = false;
                 }
             });
         }
@@ -2603,7 +2640,7 @@
 
         var scoreEl = document.createElement('div');
         scoreEl.className = 'pp-score';
-        if (state.sort !== 'score' && !(state.minScore && state.statusFilter === 'all')) {
+        if (state.sharedId === opp.id || (state.sort !== 'score' && !(state.minScore && state.statusFilter === 'all'))) {
             scoreEl.hidden = true;
         }
         if (opp.score == null) scoreEl.hidden = true;
@@ -2652,7 +2689,10 @@
         const seen = listingTimestamp(opp.first_seen);
         const added = Number.isFinite(seen) ? 'Added ' + fmtDate(opp.first_seen) : '';
         const checked = listingTimestamp(opp.employer_verified_at);
-        const verified = !updated && Number.isFinite(checked) && checked <= Date.now() && opp.is_active !== false;
+        const shared = state.sharedId === opp.id;
+        const checkedAfterUpdate = shared && updated && checked > listingTimestamp(opp.source_updated_at) &&
+            fmtDate(opp.employer_verified_at) !== fmtDate(opp.source_updated_at);
+        const verified = (!updated || checkedAfterUpdate) && Number.isFinite(checked) && checked <= Date.now() && opp.is_active !== false;
         const sort = state.sharedId ? '' : state.sort;
         // When sorting by a date, show that same date even if the employer
         // updated an old post. Keep the original chronology in the details.
@@ -2661,7 +2701,11 @@
         if (sort === 'newest' && added) primary = added;
         else if (sort !== 'posted' && older && updated) primary = updated;
         const dates = [posted, updated, verified && 'Checked ' + fmtDate(opp.employer_verified_at)];
-        if (seen - listingTimestamp(opp.posted_date) >= 86400000 && !verified) dates.push(added);
+        // A shared job with an explanation can keep discovery history there.
+        // Without it, preserve a distinct discovery date alongside the post.
+        const hasRanking = shared && Array.isArray(opp.match_reasons) &&
+            opp.match_reasons.some(reason => typeof reason === 'string' && reason.trim());
+        if (seen - listingTimestamp(opp.posted_date) >= 86400000 && !verified && !hasRanking) dates.push(added);
         // If both timestamps fall on one day, use a single tag with the
         // discovery label when collapsed and the posting label in details.
         const sameDay = primary === added && posted === 'Posted ' + fmtDate(opp.first_seen);
@@ -2831,15 +2875,25 @@
     function appendMatchReasons(opp, body) {
         const source = Array.isArray(opp.match_reasons) ? opp.match_reasons : [];
         const reasons = [...new Set(source.filter(reason => typeof reason === 'string' && reason.trim()))].slice(0, 5);
+        const shared = state.sharedId === opp.id;
+        const score = opp.score == null ? '' : Math.round(opp.score) + '/100';
         if (!reasons.length) {
-            if (opp.score != null) appendDataCell(body, 'pp-score-note', 'Match score ' + Math.round(opp.score) + '/100');
+            if (score) appendDataCell(body, 'pp-score-note', (shared ? 'Board score ' : 'Match score ') + score);
             return;
         }
         const details = document.createElement('details');
         details.className = 'pp-match';
         const summary = document.createElement('summary');
-        summary.textContent = 'Why this match?' + (opp.score == null ? '' : ' · ' + Math.round(opp.score) + '/100');
+        summary.textContent = shared ? 'How this job is ranked' : 'Why this match?' + (score ? ' · ' + score : '');
         details.appendChild(summary);
+        if (shared) {
+            const note = [];
+            if (score) note.push('Board score ' + score);
+            if (listingTimestamp(opp.first_seen) - listingTimestamp(opp.posted_date) >= 86400000) {
+                note.push('Added ' + fmtDate(opp.first_seen));
+            }
+            if (note.length) appendDataCell(details, 'pp-score-note', note.join(' · '));
+        }
         const list = document.createElement('ul');
         reasons.forEach(reason => {
             const item = document.createElement('li');
@@ -2852,7 +2906,7 @@
 
     function appendRoleDetails(opp, body, mode, showOffice) {
         appendPostingNotes(opp, body);
-        appendMatchReasons(opp, body);
+        if (state.sharedId !== opp.id) appendMatchReasons(opp, body);
         var bullets = cardHighlights(opp);
         if (bullets.length) {
             var bulletsLabel = document.createElement('div');
@@ -2900,6 +2954,7 @@
             body.appendChild(readBtn);
             if (opp.is_active !== false && state.statusFilter === 'all' && !state.sharedId) body.appendChild(buildSwipeRow());
         }
+        if (state.sharedId === opp.id) appendMatchReasons(opp, body);
     }
 
     function appendDataCell(parent, className, text) {
@@ -4707,7 +4762,7 @@
         }
 
         appendPostingNotes(opp, body);
-        appendMatchReasons(opp, body);
+        if (state.sharedId !== opp.id) appendMatchReasons(opp, body);
         const requirement = keyQualification(opp);
         if (requirement && !listingDescription(opp).slice(0, 240).includes(requirement)) {
             const note = document.createElement('div');
@@ -4723,6 +4778,7 @@
         textEl.className = 'm-overlay-text';
         renderDescription(opp, textEl);
         body.appendChild(textEl);
+        if (state.sharedId === opp.id) appendMatchReasons(opp, body);
 
         content.appendChild(body);
 
