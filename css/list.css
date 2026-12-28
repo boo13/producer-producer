@@ -966,12 +966,37 @@ input {
 
 .is-shared-job .listings-content-area {
     grid-template-columns: minmax(0, 1fr);
+    padding-top: 1rem;
 }
 
+.is-shared-job #desktop-browse,
+.is-shared-job #status-filter-group,
+.is-shared-job #mobile-browse,
+.is-shared-job .m-callsheet-row,
 .is-shared-job .listings-rail,
 .is-shared-job .m-callsheet-label,
 .is-shared-job .results-group {
     display: none;
+}
+
+.is-shared-job .site-intro {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
+
+.is-shared-job .pp-card-toggle:focus-visible {
+    outline: 2px solid var(--ink-body);
+    outline-offset: 3px;
+}
+
+@media (max-width: 767px) {
+    .listing-search:focus-visible {
+        outline-offset: -3px;
+    }
 }
 
 .is-shared-job .pp-browse-all {

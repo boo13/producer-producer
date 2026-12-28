@@ -16,6 +16,7 @@ async page => {
     let details = 0;
     let retryAvailable = false;
     let slowResponse;
+    let account;
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', async route => {
         const url = new URL(route.request().url());
@@ -23,6 +24,18 @@ async page => {
         const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
         const path = url.pathname.replace(/^\/v1/, '');
         if (path === '/health') return json({ status: 'ok' });
+        if (account && path === '/users/me/config') {
+            await account.config;
+            return json({ user_id: 1, locations: ['Washington, DC'] });
+        }
+        if (account && path === '/users/me/opportunities/statuses') {
+            await account.status;
+            return json({ 15: 'todo' });
+        }
+        if (account && path === '/users/me/opportunities/15' && route.request().method() === 'PUT') {
+            account.action = route.request().postDataJSON().status;
+            return json({});
+        }
         if (path === '/opportunities/feed') {
             feeds++;
             return feedFailed ? json({ detail: 'Unavailable' }, 503) : json([job, other]);
@@ -117,11 +130,15 @@ async page => {
     await card.locator('.pp-action-link').waitFor();
     check(details === 3 && await page.locator('#m-feed .pp-card-wrap').count() === 1, 'Direct lookup failed');
     check(await card.locator('.pp-data-loc').textContent() === 'New York, NY', 'The recipient lost the job location');
+    check(await page.locator('#mobile-browse').isHidden() && await page.locator('.m-callsheet-row').isHidden(),
+        'A shared job showed search or status tabs');
     check(await page.locator('#m-error').isHidden(), 'Feed errors overshadowed a working job link');
     feedFailed = false;
     await page.click('#m-feed .pp-browse-all');
     await page.locator('#m-feed [data-opportunity-id="20"]').waitFor();
     check(await page.title() === boardTitle, 'The direct fallback left a stale tab title');
+    check(await page.locator('#mobile-browse .listing-search').evaluate(el => el === document.activeElement),
+        'Browse all did not focus search on mobile');
     await page.setViewportSize({ width: 1024, height: 540 });
     await page.goto(link);
     const browse = page.locator('#company-list .pp-browse-all');
@@ -137,8 +154,10 @@ async page => {
     await page.setViewportSize({ width: 1360, height: 844 });
     await page.goto(link);
     await page.locator('#company-list .pp-action-link').waitFor();
-    check(await page.evaluate(() => document.querySelector('h1').getBoundingClientRect().top >=
-        document.querySelector('.header').getBoundingClientRect().bottom), 'The header cut through the heading');
+    check(await page.evaluate(() => document.querySelector('.pp-card-toggle').getBoundingClientRect().top >=
+        document.querySelector('.header').getBoundingClientRect().bottom), 'The header cut through the job title');
+    check(await page.locator('#desktop-browse').isHidden() && await page.locator('#status-filter-group').isHidden(),
+        'Desktop filters obscured the shared role');
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(origin + '/?job=26');
     await page.locator('#m-error .listing-retry').waitFor();
@@ -153,6 +172,7 @@ async page => {
     slowResponse = undefined;
     await page.goto(origin + '/?job=27');
     await page.locator('#m-feed .pp-browse-all').waitFor();
+    await page.locator('#m-feed .pp-browse-all').click();
     await page.locator('#mobile-browse .listing-search').fill('audio');
     await page.keyboard.press('Enter');
     await page.locator('#m-feed [data-opportunity-id="20"]').waitFor();
@@ -176,5 +196,48 @@ async page => {
     await page.goto(origin + '/?job=24');
     await page.locator('#error-banner .listing-retry').waitFor();
     check((await page.textContent('.empty-state')).includes('could not load'), 'An API outage looked like a closed job');
+    // Simulate two slow account responses after a recipient has already tabbed to Save.
+    for (const width of [320, 390, 768, 1440]) {
+        await page.setViewportSize({ width, height: 800 });
+        account = {};
+        account.config = new Promise(resolve => { account.releaseConfig = resolve; });
+        account.status = new Promise(resolve => { account.releaseStatus = resolve; });
+        await page.evaluate(() => {
+            localStorage.setItem('pp_auth_token', 'mock-local-test');
+            localStorage.setItem('pp_user_data', JSON.stringify({ id: 1, email: 'signed-in@example.invalid' }));
+        });
+        await page.goto(link);
+        const save = page.locator('.pp-action-save');
+        await save.waitFor();
+        await page.waitForFunction(() => document.activeElement.matches('.pp-card-toggle'));
+        await page.keyboard.press('Tab');
+        const focused = () => save.evaluate(el => document.activeElement === el);
+        check(await focused(), 'Save was not the next keyboard action at ' + width);
+        const configLoaded = () => page.waitForFunction(() =>
+            document.querySelector('#account-cities')?.textContent.includes('Washington'));
+        const saved = () => page.waitForFunction(() =>
+            document.querySelector('.pp-action-save')?.getAttribute('aria-pressed') === 'true');
+        if (width === 320 || width === 768) {
+            account.releaseConfig();
+            await configLoaded();
+            account.releaseStatus();
+            await saved();
+        } else {
+            account.releaseStatus();
+            await saved();
+            account.releaseConfig();
+            await configLoaded();
+        }
+        check(await focused(), 'An account response took focus from Save at ' + width);
+        check(await save.innerText() === 'Unsave', 'The saved state was not restored');
+        await page.keyboard.press('Tab');
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(() => document.querySelector('.pp-action-apply')?.getAttribute('aria-pressed') === 'true');
+        check(await page.locator('.pp-data-loc').textContent() === 'New York, NY', 'A personal city changed the shared role');
+    }
+    await page.evaluate(() => {
+        localStorage.removeItem('pp_auth_token');
+        localStorage.removeItem('pp_user_data');
+    });
     check(errors.length === 0, errors.join(' / '));
 }
