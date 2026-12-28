@@ -3456,10 +3456,74 @@
             sort: field === 'posted_date' ? 'posted' : 'newest' };
     }
 
+    // A salary query refers to the employer's stated starting amount.
+    // Parse the units and punctuation before normalizing search text.
+    function paySearch(value) {
+        const text = String(value || '').trim();
+        const numbers = [...text.matchAll(/(^|\s|[>=≥])(\$?)((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(?:\s*(k\b))?(?=\s|[+/,]|$)/gi)];
+        if (numbers.length !== 1) return null;
+        const [match, boundary, symbol, number, thousands] = numbers[0];
+        const before = text.slice(0, numbers[0].index + boundary.length).trimEnd();
+        const after = text.slice(numbers[0].index + match.length).trimStart();
+        // Leave the rest of the query for the usual role, location and date matching.
+        const prefix = before.match(/(?:^|\s)(?:(?:(?:with|that)\s+)?(?:a\s+)?(?:(?:starting|base|annual|minimum|hourly|daily)\s+)?(?:salary|pay(?:ing|s)?|rate|compensation|earning|making|paid|hourly|daily)\b\s*(?:of\s*)?)?(?:(?:starting\s+at|at\s+least|at|at\s+or\s+above|minimum(?:\s+of)?|from|for|over|above|more\s+than|>=|>|≥)\s*)?$/i)?.[0].trim() || '';
+        const suffix = after.match(/^(?:(?:\+|(?:or|and)\s+(?:more|up|higher|above|over|better)\b|minimum\b|plus\b)\s*)?(?:(?:\/\s*|per\s+|an?\s+)(?:hr|hour|day|year|yr|annum)\b|(?:hourly|daily|annually|yearly)\b)?(?:\s*(?:USD|(?:(?:annual|base)\s+)?salary|pay|minimum|compensation)\b)?(?:\s*(?:(?:or|and)\s+(?:more|up|higher|above|over|better)|minimum|plus)\b)?/i)?.[0].trim() || '';
+        const tail = after.slice(suffix.length).replace(/^,\s*/, '').trimStart();
+        const remainder = before.slice(0, before.length - prefix.length).trimEnd();
+        // Do not silently reinterpret a maximum, a range, a different
+        // currency, or an audience size as a request for minimum pay.
+        if (/\b(?:no more than|no higher than|not above|not over|no greater than)$/i.test(before)
+            || /\b(?:under|below|less than|at most|up to|max|maximum|between|around|budget|bonus|raising|raise|project|weekly|monthly|per (?:show|episode|shift|project))(?: of)?$/i.test(remainder)
+            || otherCurrency.test(remainder) || otherCurrency.test(tail)
+            || /(?:^|\s)(?:<|<=|≤)\s*$/.test(remainder) || /^[-–—/<]/.test(tail)
+            || /^(?:to\s+\$?\d|(?:or|and)\s+(?:less|below|under|lower)|max(?:imum)?|ceiling|per\b|an?\s+(?:week|month|project|shift|episode)|weekly|monthly|views?|followers?|subscribers?|audience|budget|bonus|project|range)\b/i.test(tail)) return null;
+        const role = /\b(?:producers?|editors?|directors?|jobs?|roles?|production|remote)\b/i.test(remainder + ' ' + tail);
+        if (!symbol && !(thousands && role) && !prefix && !suffix.includes('+') && !/(?:hour|day|year|hr|yr|salary|pay|minimum|USD)/i.test(suffix)) return null;
+        const period = prefix + ' ' + suffix;
+        const hourly = /\b(?:hr|hour|hourly)\b/i.test(period);
+        const daily = /\b(?:day|daily)\b/i.test(period);
+        const annual = /\b(?:annual|annually|yearly|year|yr|annum)\b/i.test(period);
+        if ((hourly && daily) || ((hourly || daily) && annual)) return null;
+        const unit = hourly ? 'hr' : daily ? 'day' : 'yr';
+        const amount = Math.round(Number(number.replace(/,/g, '')) * (thousands ? 100000 : 100)) / 100;
+        if (!(amount > 0) || (unit === 'yr' ? amount < 10000 || amount > 9999999 : amount > 99999)) return null;
+        const over = /(?:over|above|more than|>)$/i.test(prefix) && !/at or above$/i.test(prefix);
+        const label = (over ? 'Above ' : 'From ') + (unit === 'yr' && amount % 1000 === 0
+            ? '$' + amount / 1000 + 'k' : '$' + amount.toLocaleString('en-US')) + '/' + unit;
+        const query = [remainder, tail].join(' ').trim().replace(/^(?:jobs?|roles?)\s*$/i, '')
+            .replace(/\s+(?:jobs?|roles?)(?=\s+in\b|$)/i, '').replace(/^jobs?\s+(?=in\b)/i, '');
+        return { amount, unit, over, label, query };
+    }
+
+    function matchesPay(opp, pay) {
+        const raw = listedPay(opp);
+        if (otherCurrency.test(raw) || payNotes(opp).scope) return false;
+        let start;
+        if (pay.unit === 'yr') {
+            if (nonAnnualRate.test(raw) || !(opp.salary_min > 0) ||
+                (opp.salary_max && Number(opp.salary_max) < Number(opp.salary_min))) return false;
+            start = Number(opp.salary_min);
+            // Some feeds round the structured amount to the nearest dollar.
+            const exact = raw.match(/^\$?([\d,]+\.\d{2})(?=\s*(?:[-–—]|to|USD|$))/i);
+            if (exact) {
+                const quoted = Number(exact[1].replace(/,/g, ''));
+                if (Math.round(quoted) === start) start = quoted;
+            }
+        } else {
+            // A quoted day or hour is never estimated from an annual total.
+            const rate = raw.match(/^\$([\d,]+(?:\.\d{1,2})?)(?:\s*(?:[-–—]|to)\s*\$?([\d,]+(?:\.\d{1,2})?)|\+)?\s*(?:USD\s*)?(?:per\s+|\/\s*)(hour|hr|day)$/i);
+            if (!rate || (rate[3].toLowerCase() === 'day') !== (pay.unit === 'day')) return false;
+            start = Number(rate[1].replace(/,/g, ''));
+            if (rate[2] && !(Number(rate[2].replace(/,/g, '')) >= start)) return false;
+        }
+        return pay.over ? start > pay.amount : start >= pay.amount;
+    }
+
     function searchIntent(value, listings = []) {
         // Resolve employer names before looking for a city. A query for the
         // New York Post should never match a job that says "post a video".
-        const literal = searchText(String(value || '').replace(/\bparamount\s*\+/gi, 'Paramount Plus '));
+        const pay = paySearch(value);
+        const literal = searchText(String(pay?.query ?? value ?? '').replace(/\bparamount\s*\+/gi, 'Paramount Plus '));
         const reference = queryReference(literal);
         // The dates printed on the cards use UTC. "Jobs today" refers to
         // additions, while "posted today" requires a date from the employer.
@@ -3526,7 +3590,7 @@
         const multipleRoles = words.filter(word => roleNames.includes(word)).length > 1;
         const rest = words.filter(term => !conditions.includes(term) && !(multipleRoles && term === 'and')
             && !(hasQualifier && ['in', 'at', 'for', 'and'].includes(term)) && !(city && term === 'near'));
-        return { literal, reference, company, program, recent, city: city?.[0], region, conditions,
+        return { literal, reference, company, program, recent, pay, city: city?.[0], region, conditions,
             exactOffice: Boolean(market?.city && market.region), query: rest.join(' '), terms: [...new Set(rest)] };
     }
 
@@ -3645,6 +3709,7 @@
 
     function searchRank(opp, intent) {
         const { query, terms } = intent;
+        if (intent.pay && !matchesPay(opp, intent.pay)) return 0;
         if (intent.reference) {
             return publicWorkdayReference(opp).toLowerCase().replace('-', '') === intent.reference ? 6 : 0;
         }
@@ -4171,6 +4236,8 @@
         const options = document.createElement('div');
         options.className = 'pp-search-options';
         if (state.isMobile) addMobileCriteria(options);
+        const pay = paySearch(state.search);
+        if (pay) appendDataCell(options, 'pp-pay-filter', pay.label);
         if (!count) {
             if (options.childElementCount) container.appendChild(options);
             return;
@@ -4185,12 +4252,13 @@
             if (preview) url.href = url.origin + '/jobs/' + preview + '/';
         }
         const scope = { local: 'NYC area jobs', remote: 'Remote jobs', extended: 'Jobs in all locations' };
-        const query = state.search.trim();
+        const query = (pay?.query ?? state.search).trim();
         const category = state.category !== 'all' ? CATEGORY_LABELS[state.category] : '';
         const text = [
             scope[state.locationScope],
             category && category.toLowerCase() !== query.toLowerCase() ? category : '',
             query && '“' + query + '”',
+            pay?.label,
             state.minScore && state.minScore + '+ match score',
             state.includeOlder && 'Includes older posts',
         ].filter(Boolean).join(' · ');
