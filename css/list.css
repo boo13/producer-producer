@@ -1460,11 +1460,9 @@ input {
 }
 
 .pp-section-lbl {
-    font-family: var(--font-mono);
-    font-size: 0.56rem;
-    font-weight: 700;
-    letter-spacing: 0.14em;
-    color: var(--ink-mute);
+    font: 700 0.75rem/1.45 var(--font-sans);
+    letter-spacing: 0.06em;
+    color: var(--ink-body);
     text-transform: uppercase;
     margin: 1rem 0 0.7rem;
 }
@@ -1480,8 +1478,6 @@ input {
 .pp-work .pp-section-lbl,
 .pp-apply-tip .pp-section-lbl {
     display: block;
-    color: var(--ink-body);
-    font-size: 0.68rem;
     margin: 0 0 0.3rem;
 }
 
@@ -1489,7 +1485,7 @@ input {
 .pp-apply-tip p {
     margin: 0 0 0.35rem;
     color: var(--ink-body);
-    font-size: 0.9rem;
+    font-size: 0.96rem;
     line-height: 1.5;
 }
 
@@ -1506,7 +1502,7 @@ input {
     position: relative;
     margin-bottom: 0.55rem;
     color: var(--ink-body);
-    font-size: 0.88rem;
+    font-size: 0.96rem;
     line-height: 1.5;
 }
 
@@ -1756,9 +1752,31 @@ input {
     color: var(--ink-body);
     font-size: 0.88rem;
     line-height: 1.65;
-    white-space: pre-line;
     overflow-wrap: anywhere;
     white-space: pre-wrap;
+}
+
+.pp-description .listing-description,
+.m-overlay-text .listing-description {
+    font: 400 1rem/1.6 var(--font-sans);
+    max-width: 70ch;
+}
+
+.pp-posting-heading {
+    color: var(--ink);
+    font-weight: 700;
+    font-size: 1.05em;
+}
+
+.pp-split::after,
+.pp-split-before::before {
+    content: "\A\A";
+    white-space: pre;
+}
+
+.pp-split-after::after {
+    content: "\A";
+    white-space: pre;
 }
 
 .tier-highlight {
@@ -2116,6 +2134,8 @@ input {
 }
 
 .m-overlay-back {
+  min-height: 40px;
+  min-width: 112px;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -2134,10 +2154,10 @@ input {
 
 .m-overlay-back-lbl {
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 0.75rem;
   font-weight: 800;
   letter-spacing: 0.12em;
-  color: var(--ink);
+  color: var(--ink-body);
   text-transform: uppercase;
 }
 
@@ -2150,11 +2170,11 @@ input {
 
 .m-overlay-co {
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 0.75rem;
   font-weight: 800;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: var(--ink-mute);
+  color: var(--ink-body);
   margin-bottom: 6px;
 }
 
@@ -2170,7 +2190,7 @@ input {
 }
 
 .m-overlay-meta {
-  font-size: 12px;
+  font-size: 0.86rem;
   color: #655d51;
   text-wrap: pretty;
   margin-bottom: 18px;
@@ -2185,10 +2205,6 @@ input {
   color: var(--ink-body);
   white-space: pre-wrap;
   word-wrap: break-word;
-}
-
-.m-overlay-text .listing-description {
-  font-size: inherit;
 }
 
 .m-overlay-apply {

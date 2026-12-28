@@ -50,6 +50,15 @@ async page => {
             'Broadcast hours for the show:\nMonday - 10:00 PM, ET - 5:00 AM, ET\nTuesday - 10:00 PM, ET - 5:00 AM, ET' },
         { description: 'The role may include occasional work at an office or attendance at offsites, as agreed to with your manager.',
             is_remote: true, city: null, state: null, location_raw: 'United States' },
+        { description: 'Regular, on-site attendance at the workplace a minimum of 3 days per week is an essential function of the position.' },
+        { description: 'This position requires you to work in-office and on-site as needed.' },
+        { description: 'Regular on-site attendance at the workplace may be required at a minimum of 3 days per week.' },
+        { description: 'While the position is Remote Eligible, you must live in a state where the company has a registered entity.',
+            is_remote: true, city: null, state: null, location_raw: 'United States' },
+        { description: 'This role is based out of our Washington, D.C. office, but the employee may choose to work on a remote basis from a location that NPR approves.',
+            is_remote: true, city: null, state: null, location_raw: 'Remote' },
+        { description: 'We are open to a Senior Video Editor working out of our LA office for the News and Enterprise role only.',
+            title: 'Senior Video Editor', location_raw: 'Los Angeles, CA; New York, NY', city: 'Los Angeles', state: 'CA' },
     ].map((job, index) => ({ ...base, ...job, id: index + 1, url: 'https://example.com/jobs/' + (index + 1) }));
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -105,13 +114,18 @@ async page => {
     await read(15, 'work', ['flexible hours', 'frequently travel domestically and internationally']);
     await read(16, 'work', ['additional in-person expectations', 'At least 40 hours/week']);
     await read(19, 'work', ['an office', 'as agreed to with your manager']);
+    for (const [id, place] of [[23, 'Remote · Eligible US states'], [24, 'Remote · Approved US locations'],
+        [25, 'Also Los Angeles, CA (News and Enterprise only)']]) {
+        check(await text(id, 'data-loc') === place, 'Missing location restriction for ' + id);
+    }
     const search = page.locator('#desktop-browse .listing-search');
-    for (const [query, ids] of [['temporary', [7, 17]], ['contract', [8]], ['full-time', [6]], ['on-site', [6, 12]], ['evening', [5]]]) {
+    for (const [query, ids] of [['temporary', [7, 17]], ['contract', [8]], ['full-time', [6]], ['on-site', [6, 12, 20, 21]], ['evening', [5]]]) {
         await search.fill(query);
         await search.press('Enter');
         await card(ids[0]).waitFor();
         const shown = await page.locator('#company-list [data-opportunity-id]').evaluateAll(rows => rows.map(row => Number(row.dataset.opportunityId)));
         check(ids.every(id => shown.includes(id)) && !shown.includes(10) && !shown.includes(18), query + ' misclassified ' + shown);
+        if (query === 'on-site') check(!shown.includes(22), 'A possible office requirement became mandatory');
     }
     await page.setViewportSize({ width: 320, height: 702 });
     for (const [id, field, phrases] of [[1, 'apply-tip', ['PDF format', 'without immigration sponsorship']],
@@ -126,6 +140,14 @@ async page => {
         const contents = await full.textContent();
         check(phrases.every(phrase => contents.includes(phrase)), 'Mobile details lost an instruction for ' + id);
         check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Mobile content overflowed');
+    }
+    for (const [id, place] of [[23, 'Remote · Eligible US states'], [24, 'Remote · Approved US locations'],
+        [25, 'Los Angeles, CA (News and Enterprise only) · New York, NY']]) {
+        await page.goto(root + '/?job=' + id);
+        await card(id).locator('.pp-action-link').waitFor();
+        check(await text(id, 'data-loc') === place, 'Shared job lost an office restriction for ' + id);
+        await card(id).locator('.pp-read-btn').click();
+        check((await page.locator('dialog[open] .m-overlay-meta').textContent()).includes(place), 'Mobile details lost ' + place);
     }
     check(errors.length === 0, errors.join(' / '));
 }

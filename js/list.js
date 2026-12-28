@@ -810,6 +810,29 @@
     }
 
     function cardLocation(opp, showOffice = false) {
+        const record = baseCardLocation(opp, showOffice);
+        if (!record.place) return record;
+        if (opp.is_remote && opp.country === 'US' && record.place === 'Remote (US)') {
+            const notes = postingNotes(opp).workplace;
+            if (notes.some(line => /^While the position is Remote Eligible, you must live in a state where [^!?]{1,70} has a registered entity\.?$/i.test(line))) {
+                return { ...record, place: 'Remote · Eligible US states' };
+            }
+            if (notes.some(line => /\b(?:employee|employees|you) may choose to work on a remote basis from a location that [^.!?]{1,50} approves\.?$/i.test(line))) {
+                return { ...record, place: 'Remote · Approved US locations' };
+            }
+        }
+        if (!opp.is_remote && !/\bremote\b/i.test(opp.location_raw || '') && /Los Angeles, CA/.test(record.place) && locationChoices(opp.location_raw || '').length > 1) {
+            const policy = postingNotes(opp).workplace.map(line =>
+                line.match(/^We are open to an? [a-z -]{2,45} working out of our (?:LA|Los Angeles) office for the ([a-z &-]{2,45}) role only\.?$/i)
+            ).find(Boolean);
+            if (!policy) return record;
+            const qualify = text => text.replace('Los Angeles, CA', 'Los Angeles, CA (' + policy[1] + ' only)');
+            return { ...record, place: qualify(record.place), ...(record.fullPlace && { fullPlace: qualify(record.fullPlace) }) };
+        }
+        return record;
+    }
+
+    function baseCardLocation(opp, showOffice = false) {
         const place = getLocation(opp);
         if (!place || state.sharedId || showOffice) return { place };
         const familiar = familiarCities();
@@ -958,6 +981,8 @@
     const contractEngagement = /^This role compensates at \$[0-9.]+ (?:to|[-–]) \$[0-9.]+ per hour for this (?:long[- ]term,? )?(?:benefited )?contract engagement\.?$/i;
 
     function onSiteRequirement(line) {
+        if (/^Regular,? on[- ]site attendance at the workplace a minimum of [1-5] days? (?:per|each|a) week is an essential function of the position\.?$/i.test(line)) return true;
+        if (/^This position requires you to work in[- ]office and on[- ]site as needed\.?$/i.test(line)) return true;
         if (requiredOnSite.test(line) || studioNights.test(line)) return true;
         if (/\b(?:if|unless|depending on|subject to)\b/i.test(line)) return false;
         if (officeOption.test(line)) return true;
@@ -1528,6 +1553,103 @@
         return Boolean(fallback[cat]?.test(categoryCache.get(opp)));
     }
 
+    const postingHeadings = new Set([
+        'application instructions', 'how to apply', 'job description', 'position overview', 'position summary',
+        'overview', 'about the role', 'about the team', 'about our team', 'about us', 'about the atlantic',
+        'why this role matters', 'what motivates you', 'the skills and experience you bring',
+        'your responsibilities', 'responsibilities', 'key responsibilities', 'role responsibilities',
+        'what you will do', "what you'll do", 'what you do', 'you will', 'you have',
+        'what you need', 'what you will need', "what you'll need", 'what we need', 'who you are',
+        'minimum qualifications', 'basic qualifications', 'required qualifications', 'preferred qualifications',
+        'qualifications', 'job requirements', 'requirements', 'desired characteristics', 'required education',
+        'compensation', 'compensation and benefits', 'salary range', 'pay range', 'base pay range',
+        'base salary range', 'benefits', 'our benefits', 'additional compensation and benefits',
+        'additional information', 'candidate use of genai tools', 'disclaimer', 'what comes next',
+        'our dei commitment', 'overview of the company', 'a snapshot of your responsibilities',
+        'editing and production', 'leadership and coaching', 'equal opportunity employer',
+        'what we offer', 'about the position', 'what you bring', 'preferred education', 'the role'
+    ]);
+
+    function markHeading(element) {
+        element.setAttribute('role', 'heading');
+        element.setAttribute('aria-level', '3');
+    }
+
+    function formatEmployerText(paragraph) {
+        const text = paragraph.textContent;
+        const isLabel = value => postingHeadings.has(value.trim().replace(/:$/, '').replace(/’/g, "'").toLowerCase());
+        const markers = [];
+        for (const line of text.matchAll(/^[^\n]{2,65}$/gm)) {
+            if (isLabel(line[0])) markers.push([line.index, line.index + line[0].length, true]);
+        }
+        // Some job boards flatten a whole posting into one long paragraph.
+        // Add visual breaks only. The employer's text stays intact for selection.
+        const flat = text.length > 900 && text.split('\n').length < 6;
+        if (flat) {
+            const headings = /(?:^|\n|[.!?]\s+)(Application Instructions|About Our Team|Why This Role Matters|What Motivates You|The Skills and Experience You Bring|Editing and Production|Leadership and Coaching|About the Role|About The Atlantic|Responsibilities(?: will include)?|Qualifications(?: of the (?:ideal candidate|successful candidate include))?|You Will|You Have|Who You Are|Our Benefits|Compensation and Benefits|Equal Opportunity Employer|About Us)(?=:(?:\s|$)|\s+[A-Z0-9*•-]|$)/g;
+            for (const match of text.matchAll(headings)) {
+                const start = match.index + match[0].lastIndexOf(match[1]);
+                let end = start + match[1].length;
+                if (text[end] === ':') end++;
+                markers.push([start, end, true]);
+            }
+            const fields = /\b(?:What (?:You(?:['’]ll| Will) (?:Do|Need)|We Need)|Job Description|Key Responsibilities|Preferred Qualifications|Basic Qualifications|Required Qualifications|Minimum Qualifications|You Will|You Have|Compensation|(?:Base |Annual )?(?:Pay|Salary) Range|About the Role|About the Team|Application Instructions|How to Apply|Qualifications|Responsibilities):(?=\s)/g;
+            for (const match of text.matchAll(fields)) {
+                const before = text.slice(Math.max(0, match.index - 54), match.index);
+                const contextual = /^(?:What (?:You'll|You’ll|You Will|We)|(?:Annual |Base )?(?:Pay|Salary) Range|(?:Required|Minimum|Preferred|Basic) Qualifications|You (?:Will|Have))/.test(match[0]);
+                const boundary = match.index === 0 || /(?:\n|[.!?:]\s+)$/.test(before);
+                if (!boundary && (!contextual || /\b(?:the|our|a|your|their)\s+$/i.test(before))) continue;
+                markers.push([match.index, match.index + match[0].length, true]);
+            }
+            const safeBoundaries = /[.!?](?=\s+[A-Z])/g;
+            let last = 0;
+            for (const match of text.matchAll(safeBoundaries)) {
+                const end = match.index + 1;
+                if (end - last < 330 || text.slice(last, end).includes('\n') ||
+                    /(?:\b[A-Z]|[ap]\.m|[A-Z]\.\w|[A-Z]\.\w\.\w|[Mm]r|[Mm]rs|[Mm]s|[Dd]r|[Ii]nc|[Cc]o|[Jj]r|[Ss]r)\.$/.test(text.slice(Math.max(0, end-12), end))) {
+                    if (text.slice(last, end).includes('\n')) last = text.lastIndexOf('\n', end) + 1;
+                    continue;
+                }
+                markers.push([end, end, false]);
+                last = end;
+            }
+        }
+        if (!markers.length) return;
+        markers.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+        const nodes = document.createDocumentFragment();
+        let offset = 0;
+        const segment = (from, to) => {
+            if (to <= from) return;
+            const chunk = document.createElement('span');
+            chunk.className = 'pp-prose';
+            chunk.textContent = text.slice(from, to);
+            nodes.appendChild(chunk);
+        };
+        const headings = markers.filter(item => item[2]).map(item => item[0]);
+        for (const [from, to, isHeading] of markers) {
+            if (from < offset) continue;
+            if (!isHeading && (from - offset < 230 || headings.some(start => start >= from && start - from < 150))) continue;
+            segment(offset, from);
+            if (isHeading) {
+                const heading = document.createElement('span');
+                heading.className = 'pp-posting-heading';
+                markHeading(heading);
+                heading.textContent = text.slice(from, to);
+                if (from > 0 && !text.slice(Math.max(0, from - 2), from).includes('\n')) heading.classList.add('pp-split-before');
+                if (to < text.length && text[to] !== '\n') heading.classList.add('pp-split-after');
+                nodes.appendChild(heading);
+            } else {
+                const br = document.createElement('span');
+                br.className = 'pp-split';
+                br.setAttribute('aria-hidden', 'true');
+                nodes.appendChild(br);
+            }
+            offset = to;
+        }
+        segment(offset, text.length);
+        paragraph.replaceChildren(nodes);
+    }
+
     function renderDescription(opportunity, container) {
         var classifications = opportunity.employer_verified_at && listingDescription(opportunity) ? null : opportunity.sentence_classifications;
 
@@ -1539,6 +1661,7 @@
             const { workplace } = postingNotes(opportunity);
             p.textContent = listingDescription(opportunity).split('\n')
                 .filter(line => !workHeaders.has(line) || !workplace.includes(line)).join('\n');
+            formatEmployerText(p);
             container.appendChild(p);
             return;
         }
@@ -2243,6 +2366,7 @@
         if (bullets.length) {
             var bulletsLabel = document.createElement('div');
             bulletsLabel.className = 'pp-section-lbl';
+            markHeading(bulletsLabel);
             bulletsLabel.textContent = 'AT A GLANCE';
             body.appendChild(bulletsLabel);
 
@@ -2290,6 +2414,7 @@
     function appendDataCell(parent, className, text) {
         var span = document.createElement('span');
         span.className = className;
+        if (className === 'pp-section-lbl') markHeading(span);
         span.textContent = text;
         parent.appendChild(span);
     }
