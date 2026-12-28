@@ -1,0 +1,97 @@
+// A dated employer selection is only useful while it answers the current search.
+async page => {
+    const origin = 'http://localhost:8080';
+    page.setDefaultTimeout(5200);
+    const errors = [];
+    const assert = (ok, message) => { if (!ok) throw Error(message); };
+    const checked = Date.parse('2026-12-28T22:17:49Z');
+    const salaryEnd = Date.parse('2026-12-30T21:01:45Z');
+    const localEnd = Date.parse('2026-12-30T22:17:49Z');
+    const job = {
+        id: 1, title: 'Producer', company_name: 'Studio', source: 'greenhouse',
+        city: 'New York', state: 'NY', country: 'US', is_remote: false, filter_status: 'pass',
+        salary_min: 90000, salary_max: 110000, salary_raw: '$90,000 - $110,000',
+        first_seen: '2026-12-28T10:00:00Z', score: 90, is_active: true, url: 'https://example.invalid/1',
+        description: 'Write and produce news stories for a weekly program.',
+    };
+    page.on('pageerror', error => errors.push(error.message));
+    await page.addInitScript(time => {
+        window.at = time;
+        Date.now = () => window.at;
+    }, checked);
+    await page.route('**/*', route => {
+        const u = new URL(route.request().url());
+        if (u.origin === origin) return route.continue();
+        if (u.hostname === 'fonts.googleapis.com') return route.abort();
+        if (!u.pathname.endsWith('/opportunities/feed') && !u.pathname.endsWith('/health')) return route.abort();
+        const result = u.pathname.endsWith('/health') ? { status: 'ok' } :
+            (u.searchParams.get('filter_status') || 'pass') === 'pass' && !u.searchParams.get('window') ? [job] : [];
+        return route.fulfill({ contentType: 'application/json', body: JSON.stringify(result) });
+    });
+    const at = async (time, event = 'visibilitychange') => page.evaluate(([now, name]) => {
+        window.at = now;
+        (name === 'pageshow' ? window : document).dispatchEvent(new Event(name));
+    }, [time, event]);
+    const link = page.locator('.pp-selection:visible');
+    const search = q => '/?locations=extended&q=' + encodeURIComponent(q);
+    for (const width of [320, 390, 768, 1440]) {
+        const mobile = width < 768;
+        await page.setViewportSize({ width, height: 780 });
+        await page.goto(origin + '/');
+        await page.locator('.pp-card-wrap:visible').waitFor();
+        assert(!await link.count(), 'Selections in the default feed');
+        if (mobile) await page.locator('#show-filters').click();
+        const category = page.locator('[data-category="producer"]:visible');
+        await category.click();
+        const group = page.locator('.producer-searches:visible');
+        await group.waitFor();
+        const destinations = await link.evaluateAll(links => links.map(x => x.getAttribute('href')));
+        assert(destinations.join() === '/jobs/under-100k/,/jobs/local-producers/', 'Incorrect shortcuts ' + width);
+        assert(await link.evaluateAll(links => links.every(x => x.getBoundingClientRect().height >= 44 &&
+            x.getBoundingClientRect().right <= innerWidth)), 'Small or overflowing shortcuts');
+        for (const a of await link.all()) {
+            await a.focus();
+            assert(await a.evaluate(el => el === document.activeElement), 'Inaccessible shortcut');
+        }
+        await at(salaryEnd);
+        assert(await link.count() === 1 && await link.textContent() === 'Local jobs', 'Salary link outlived selection');
+        await at(localEnd, 'pageshow');
+        assert(!await link.count(), 'Local shortcut outlived selection');
+        await at(checked);
+        await link.last().click();
+        await page.locator('#edition article:visible').first().waitFor();
+        assert(await page.locator('#edition article:visible').count() === 8, 'Wrong local destination');
+        await page.goBack();
+        for (const query of ['producer under $100k', 'producer jobs under $100,000', 'producers below 100k']) {
+            await page.goto(origin + search(query));
+            await link.waitFor();
+            assert(await link.count() === 1 && await link.getAttribute('href') === '/jobs/under-100k/',
+                'Incorrect empty state for ' + query);
+        }
+        await at(salaryEnd - 1);
+        assert(await link.count() === 1, 'Hidden early');
+        await at(salaryEnd);
+        assert(!await link.count(), 'Expired link remained in results');
+        await at(checked);
+        await link.click();
+        await page.locator('#edition article:visible').first().waitFor();
+        assert(await page.locator('#edition article:visible').count() === 10, 'Wrong salary destination');
+        for (const url of [
+            search('podcast producer under $100k'), search('producer under $100k in Los Angeles'),
+            search('producer under $100k remote'), search('producer under $90k'), search('producer under $112k'),
+            search('producer under $100k') + '&min_score=95', search('producer under $100k') + '&category=video',
+            '/?locations=remote&q=producer+under+%24100k', '/?q=producer+under+%24100k',
+        ]) {
+            await page.goto(origin + url);
+            await page.locator('.pp-card-wrap:visible, .empty-state:visible, .m-empty:visible').first().waitFor();
+            assert(!await link.count(), 'Unrelated selection ' + url);
+        }
+        await page.goto(origin + search('producer under $100k'));
+        await link.waitFor();
+        await page.locator('[data-status="saved"]:visible').click();
+        await page.locator('[data-status="saved"][aria-pressed="true"]:visible').waitFor();
+        assert(!await link.count(), 'An employer selection appeared in saved history');
+    }
+    assert(!errors.length, errors.join(' / '));
+    return 'Relevant and expired employer selections, keyboard focus, mobile and desktop navigation';
+}

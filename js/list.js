@@ -4074,11 +4074,12 @@
         const tail = rest.slice(upperSuffix.length).trimStart();
         const remainder = before.slice(0, before.length - prefix.length).trimEnd();
         // A range, a budget or an audience size is not a salary filter.
-        if (ceiling && ((upperPrefix && upperSuffix) ||
+        if (ceiling && ((upperPrefix && upperSuffix) || /\b(?:minimum|starting)\b/i.test(prefix) ||
                 /(?:\+|\b(?:minimum|plus|more|higher|above|over|better)\b)/i.test(suffix) ||
                 (!upperPrefix && /\b(?:at least|from|over|above|more than|minimum|starting at)\b|[>≥]/i.test(prefix))))
             return null;
         if (/\b(?:under|below|less than|at most|up to|max|maximum|between|around|budget|bonus|raising|raise|project|weekly|monthly|per (?:show|episode|shift|project))(?: of)?$/i.test(remainder)
+            || /\b(?:hourly|daily|annual|weekly|monthly|per (?:day|hour|week|month|project|episode|shift)|bonus|budget|minimum|maximum|starting|starting pay)\s*$/i.test(remainder)
             || otherCurrency.test(remainder) || otherCurrency.test(tail)
             || /(?:^|\s)(?:<|<=|≤)\s*$/.test(remainder) || /^[-–—/<]/.test(tail)
             || /^(?:to\s+\$?\d|(?:or|and)\s+(?:less|below|under|lower)|max(?:imum)?|ceiling|per\b|(?:US\s+)?dollars?\s+(?:per\b|an?\s+(?:week|month|project|shift|episode))|an?\s+(?:week|month|project|shift|episode)|weekly|monthly|views?|followers?|subscribers?|audience|budget|bonus|project|range)\b/i.test(tail)) return null;
@@ -4929,7 +4930,52 @@
         return state.locationScope === 'local' && searchIntent(state.search).conditions.includes('remote');
     }
 
+    // The two curated pages are dated employer selections. Keep their links
+    // inside producer searches, and retire them even in an open tab.
+    const producerSelections = [
+        { path: 'under-100k', label: 'Under $100k', checked: '2026-12-28T21:01:45Z' },
+        { path: 'local-producers', label: 'Local jobs', checked: '2026-12-28T22:17:49Z' },
+    ];
+    let selectionTimer;
+
+    function updateSelectionLinks() {
+        clearTimeout(selectionTimer);
+        const now = Date.now();
+        let next = Infinity;
+        for (const link of document.querySelectorAll('[data-selection-checked]')) {
+            const start = Date.parse(link.dataset.selectionChecked);
+            const end = start + 48 * 60 * 60 * 1000;
+            link.hidden = !(start <= now && now < end);
+            if (now < start) next = Math.min(next, start);
+            else if (now < end) next = Math.min(next, end);
+        }
+        if (Number.isFinite(next)) selectionTimer = setTimeout(updateSelectionLinks, Math.min(2147483647, next - now));
+    }
+
+    function producerSelectionLink(selection, label = selection.label) {
+        const link = document.createElement('a');
+        link.className = 'pp-browse-all pp-selection';
+        link.href = '/jobs/' + selection.path + '/';
+        link.dataset.selectionChecked = selection.checked;
+        link.textContent = label;
+        link.addEventListener('click', event => {
+            updateSelectionLinks();
+            if (link.hidden) event.preventDefault();
+        });
+        return link;
+    }
+
     function addSearchAction(container, copy) {
+        if (state.statusFilter === 'all' && state.locationScope === 'extended' && !state.sharedId &&
+            !state.minScore && !loadingListings && !loadingMoreJobs() && !listingLoadFailed && !failedAdditionalResults().length) {
+            const pay = state.search.trim() && paySearch(state.search);
+            const producer = (state.category === 'producer' && !pay?.query) ||
+                (state.category === 'all' && /^producers?$/i.test(pay?.query || ''));
+            if (producer && pay?.ceiling && pay.unit === 'yr' && pay.amount === 100000) {
+                container.appendChild(producerSelectionLink(producerSelections[0], 'See producer jobs under $100k'));
+                updateSelectionLinks();
+            }
+        }
         if (!copy.expandSearch && !copy.expandOlder && !copy.expandRemote) return;
         const button = document.createElement('button');
         button.className = 'pp-browse-all ' + (copy.expandOlder ? 'pp-search-older' :
@@ -5584,8 +5630,10 @@
                 });
                 group.append(button);
             }
+            for (const selection of producerSelections) group.append(producerSelectionLink(selection));
             categories.after(group);
         });
+        updateSelectionLinks();
     }
 
     function syncFilterControls() {
@@ -6542,7 +6590,9 @@
         if (document.hidden) guestStorageChanged = true;
         else refreshGuestStatuses();
     });
+    window.addEventListener('pageshow', updateSelectionLinks);
     document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) updateSelectionLinks();
         if (document.hidden || !guestStorageChanged) return;
         guestStorageChanged = false;
         refreshGuestStatuses();
