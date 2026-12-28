@@ -1,0 +1,109 @@
+// Verify starting pay against public results, then open the shared query on another screen.
+async page => {
+    const origin = 'http://localhost:8080';
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const check = (ok, reason) => { if (!ok) throw Error(reason); };
+    const roles = [
+        { salary_min: 120000, salary_max: 135000, salary_raw: '$120,000 - $135,000' },
+        { salary_min: 85000, salary_max: 145000, salary_raw: '$85,000 - $145,000' },
+        { salary_min: 125000, salary_max: 160000, city: 'Burbank', state: 'CA' },
+        { salary_min: 150000, salary_max: 180000, pay_scope: 'Varies by location' },
+        { salary_min: 130000, salary_max: 155000, description: 'The hiring range for this position in Anaheim, CA is $130,000 - $155,000 per year.' },
+        { salary_min: 130000, salary_max: 160000, salary_raw: 'CAD $130,000 - $160,000' },
+        { salary_max: 140000 },
+        { salary_raw: '$22 to $88 per hour', salary_min: 120000, salary_max: 180000 },
+        { salary_raw: '$40.00 to $60.00 per hour' },
+        { salary_raw: '$400 - $500 per day' },
+        { salary_raw: '$105 - $105 USD' },
+        { salary_min: 124980, salary_max: 145000, salary_raw: '$124,979.94 - $145,000 USD' },
+        { salary_min: 125000, salary_max: 145000, title: 'Video Editor', is_remote: true },
+        { salary_raw: '$53 - $63 USD per hour' },
+        { salary_raw: '$1,000 - $1,200 per day' },
+        { salary_min: 160000, salary_max: 120000 },
+        { description: 'The show has a weekly audience of 100k subscribers.' },
+    ].map((fields, i) => ({
+        id: i + 1, title: 'Producer', company_name: 'Studio ' + (i + 1), source: 'workday',
+        description: 'Produce stories for a weekly news program.', city: 'New York', state: 'NY', country: 'US',
+        first_seen: new Date().toISOString(), score: 96 - i, filter_status: 'pass', is_active: true,
+        url: 'https://example.invalid/jobs/' + (i + 1), ...fields,
+    }));
+    const cases = [
+        ['producer $120k', '1,3,12', 'From $120k/yr'],
+        ['producer 120k', '1,3,12', 'From $120k/yr'],
+        ['producer jobs that pay $120,000', '1,3,12', 'From $120k/yr'],
+        ['producer over $120k', '3,12', 'Above $120k/yr'],
+        ['producer >=$120k in NYC', '1,12', 'From $120k/yr'],
+        ['producer $120k+ in Burbank, CA', '3', 'From $120k/yr'],
+        ['producer $124,980', '3', 'From $124,980/yr'],
+        ['producer $124,979.94 or more', '3,12', 'From $124,979.94/yr'],
+        ['$120k a year', '1,3,12,13', 'From $120k/yr'],
+        ['remote editor $125k+', '13', 'From $125k/yr'],
+        ['producer $40/hr', '9,14', 'From $40/hr'],
+        ['producer $40 an hour', '9,14', 'From $40/hr'],
+        ['$22/hour', '8,9,14', 'From $22/hr'],
+        ['above $40 per hour', '14', 'Above $40/hr'],
+        ['producer $400 a day', '10,15', 'From $400/day'],
+        ['$1,000/day', '15', 'From $1,000/day'],
+        ['producer $1k/day', '15', 'From $1,000/day'],
+        ['hourly $50', '14', 'From $50/hr'],
+        ['producer $120k salary minimum', '1,3,12', 'From $120k/yr'],
+        ['producer $500k', '', 'From $500k/yr'],
+    ];
+    const other = ['producer under $120k', 'producer no more than $120k', 'up to $120k',
+        'producer $120k - $150k', '$120k per month', '$100k CAD', 'producer $120k budget',
+        'producer 100k subscribers', 'producer $100k or less', 'producer $100k per project',
+        'producer $120k max', 'producer $120k or lower', 'producer budget of $120k', 'hourly $120k a year'];
+    let reads = 0;
+    await page.route('**/*', route => {
+        const url = new URL(route.request().url());
+        if (url.origin === origin) return route.continue();
+        const json = data => route.fulfill({ contentType: 'application/json', body: JSON.stringify(data) });
+        if (url.pathname.endsWith('/health')) return json({ status: 'ok' });
+        if (url.pathname.endsWith('/opportunities/feed')) {
+            reads++;
+            return json((url.searchParams.get('filter_status') || 'pass') === 'pass' ? roles : []);
+        }
+        return route.abort();
+    });
+    const active = () => page.locator('.pp-pay-filter:visible');
+    const share = page.locator('.pp-search-link:visible');
+    const ids = mobile => page.locator((mobile ? '#m-feed' : '#company-list') + ' .pp-card-wrap').evaluateAll(cards =>
+        cards.map(card => Number(card.dataset.opportunityId)).sort((a, b) => a - b).join());
+    const search = async (input, query) => {
+        await input.fill(query);
+        await input.press('Enter');
+        await page.waitForFunction(q => new URLSearchParams(location.search).get('q') === q, query);
+    };
+    for (const width of [320, 1440]) {
+        const mobile = width < 768;
+        const input = page.locator((mobile ? '#mobile-browse' : '#desktop-browse') + ' .listing-search');
+        await page.setViewportSize({ width, height: 840 });
+        await page.goto(origin + '/?locations=extended');
+        await page.locator((mobile ? '#m-feed' : '#company-list') + ' [data-opportunity-id="1"]').waitFor();
+        await share.waitFor();
+        const before = reads;
+        for (const [query, expected, label] of cases) {
+            await search(input, query);
+            const result = await ids(mobile);
+            check(result === expected, query + ' returned ' + result + ' at ' + width);
+            check(await active().count() === 1 && await active().innerText() === label, 'Wrong pay label for ' + query);
+            check(await share.count() === (expected ? 1 : 0), 'Unexpected share control for ' + query);
+            check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Overflow at ' + width);
+        }
+        for (const query of other) {
+            await search(input, query);
+            check(await active().count() === 0, 'Incorrect minimum for ' + query);
+        }
+        await search(input, 'producer $120k+');
+        const url = new URL(await share.getAttribute('href'));
+        check(url.searchParams.get('q') === 'producer $120k+' && url.searchParams.get('locations') === 'extended', 'Lost share criteria');
+        check(reads === before, 'Searching pay fetched additional results');
+        await page.setViewportSize({ width: mobile ? 1440 : 320, height: 840 });
+        await page.goto(url.href);
+        await active().waitFor();
+        check(await ids(!mobile) === '1,3,12' && await active().innerText() === 'From $120k/yr', 'Shared results differ');
+    }
+    check(!errors.length, errors.join(' / '));
+    return { checks: (cases.length + other.length) * 2, shares: 2, errors };
+}
