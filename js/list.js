@@ -3696,6 +3696,19 @@
         container.appendChild(button);
     }
 
+    const searchPreviews = new Map([
+        ['?category=producer', 'nyc-producers'],
+        ['?category=news', 'nyc-news'],
+        ['?category=podcast', 'nyc-podcasts'],
+        ['?category=video', 'nyc-video'],
+        ['?category=social', 'nyc-social'],
+        ['?locations=remote', 'remote'],
+        ['?category=producer&locations=extended', 'producers'],
+        ['?category=producer&locations=remote', 'remote-producers'],
+        ['?category=podcast&locations=extended', 'podcasts'],
+        ['?locations=extended', 'all-locations'],
+    ]);
+
     function updateSearchLink(count) {
         const container = state.isMobile ? $id('m-feed') : $id('status-filter-group');
         document.querySelector('.pp-search-link')?.remove();
@@ -3706,6 +3719,12 @@
 
         const url = new URL('/', window.location.origin);
         setBrowseParams(url);
+        // Use a dedicated preview only when it reproduces every public filter.
+        // Typed searches and custom combinations keep their original query.
+        if (url.origin === 'https://producer-producer.com') {
+            const preview = searchPreviews.get(url.search);
+            if (preview) url.href = url.origin + '/jobs/' + preview + '/';
+        }
         const scope = { local: 'NYC area jobs', remote: 'Remote jobs', extended: 'Jobs in all locations' };
         const query = state.search.trim();
         const category = state.category !== 'all' ? CATEGORY_LABELS[state.category] : '';
