@@ -2385,10 +2385,10 @@
     function jobLink(opp) {
         const url = new URL('/', window.location.origin);
         url.searchParams.set('job', opp.id);
-        return shareLink(url, 'job', shareContext(opp), opp.title?.trim() || 'this role');
+        return shareLink(url, 'job', shareContext(opp), opp.title?.trim() || 'this role', sharedJobLabel(opp));
     }
 
-    function shareLink(url, kind, description, title) {
+    function shareLink(url, kind, description, title, shareTitle) {
         const link = document.createElement('a');
         link.className = 'pp-' + kind + '-link';
         link.href = url.href;
@@ -2399,7 +2399,7 @@
             link.setAttribute('aria-label', text + (kind === 'job' ? ' for ' + description : subject));
         };
         label(name + ' link');
-        const shareData = { title: 'Producer-Producer', text: description, url: url.href };
+        const shareData = { title: shareTitle + ' · Producer-Producer', text: description, url: url.href };
         let canShare = typeof navigator.share === 'function' && navigator.canShare?.(shareData) !== false;
         if (canShare || navigator.clipboard?.writeText) {
             label(canShare ? 'Share ' + kind : 'Copy ' + kind + ' link');
@@ -3527,7 +3527,8 @@
             state.minScore && state.minScore + '+ match score',
             state.includeOlder && 'Includes older posts',
         ].filter(Boolean).join(' · ');
-        container.appendChild(shareLink(url, 'search', text));
+        const searchTitle = [category, scope[state.locationScope]].filter(Boolean).join(' · ');
+        container.appendChild(shareLink(url, 'search', text, '', searchTitle));
     }
 
     function addBrowseAllButton(container) {
