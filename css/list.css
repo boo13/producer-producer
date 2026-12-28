@@ -749,6 +749,18 @@ input {
     color: var(--ink);
 }
 
+.legal-section .legal-link {
+    color: var(--ink-body);
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+    text-decoration-thickness: 1px;
+}
+
+.legal-section .legal-link:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+}
+
 .legal-page {
     min-height: 100vh;
     margin: 0;
@@ -1972,6 +1984,7 @@ input {
 
 .m-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -1981,6 +1994,7 @@ input {
 
 .m-wordmark {
   font-family: var(--font-serif);
+  overflow-wrap: anywhere;
   font-size: clamp(20px, 7.6vw, 30px);
   color: var(--ink);
   letter-spacing: 0;
@@ -2396,6 +2410,17 @@ input {
         overflow: hidden;
     }
 
+    /* The mobile board has its own scrolling feed. Standalone pages need
+       normal document scrolling to reach contact and privacy information. */
+    body.legal-page {
+        overflow: auto;
+        padding-block: 1.5rem;
+    }
+
+    .legal-card .site-wordmark {
+        margin-bottom: 2rem;
+    }
+
     .mobile-app {
         display: flex;
     }
@@ -2592,9 +2617,10 @@ input {
 
 .pp-search-options {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 1rem;
+    gap: 0.4rem 1rem;
 }
 
 .pp-search-options .pp-search-remote {

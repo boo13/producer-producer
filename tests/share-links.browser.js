@@ -369,6 +369,12 @@ async page => {
     await page.goto(published + '/?job=15&noShareApis');
     await page.locator('.pp-job-link').click();
     check(await manual.inputValue() === publishedURL && await manual.count() === 1, 'Missing share APIs lost the public link');
+    await page.goto(published + '/?category=producer&noShareApis=1#private');
+    await page.locator('.pp-search-link:visible').click();
+    check(await manual.inputValue() === published + '/jobs/nyc-producers/' && await manual.count() === 1,
+        'Missing share APIs lost the search preview or included private state');
+    await page.keyboard.press('Escape');
+    check(!await manual.count(), 'Search copy field did not close');
     for (const id of [28, 29, 30]) {
         await page.goto(origin + '/?job=' + id);
         const shared = page.locator('#company-list [data-opportunity-id="' + id + '"]');
