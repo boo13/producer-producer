@@ -81,6 +81,22 @@
   <img src="https://img.shields.io/badge/Twitch-000000?style=flat-square&logo=twitch&logoColor=white" alt="Twitch" />
 </p>
 
+## Check the dated job guides
+
+Run `python3 -B tasks/review-guides.py` from the repository root before updating a guide.
+The command reads local files only. It shows which static links reach their review limits first.
+Use `python3 -B tasks/review-guides.py --csv > /tmp/guide-review.csv` to group repeat links
+and see every guide that uses a posting. Add `--at 2026-12-29T13:46:00Z` to replay a UTC snapshot.
+
+The window ends at the earlier of an explicit cutoff or 48 hours after the employer check.
+A link can still appear on another page with a later check. The live pay response and
+the careers search directory are separate. This report cannot establish that a job is open.
+
+When changing a guide, verify the employer's exact requisition and application first.
+Keep those checks and any earlier closing dates with the related cards. Where the guide
+is linked, use the same edition time in `jobs/index.html` and `js/list.js`. Keep a visible
+route to employer searches after the selection expires. Run `python3 -B tests/test_review_guides.py`.
+
 ## Dev Notes
 Open Chrome with CORS disabled (temporary, for verification only):
 `open -na "Google Chrome" --args --disable-web-security --user-data-dir=/tmp/chrome-cors`
