@@ -40,7 +40,7 @@
 
     async function publicDetail(id, signal) {
         const response = await readPublic(details + id, signal);
-        if (response.status === 404) return null;
+        if (response.status === 404) return undefined;
         if ([500, 502, 503, 504].includes(response.status)) throw new PreviewUnavailable();
         if (!response.ok || !response.headers.get('content-type')?.startsWith('application/json')) throw Error();
         const job = await response.json();
@@ -68,7 +68,7 @@
     // and worker slot as the preview. Never revive a withdrawn posting.
     async function outsideResult(id, signal) {
         const job = await publicDetail(id, signal);
-        if (!job) return null;
+        if (!job) return job;
         const clean = value => typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
         const title = clean(job.title);
         const company = clean(job.company_name);
@@ -93,7 +93,7 @@
         const canonical = meta('url');
         if ((canonical !== preview + id && canonical !== previous + id) ||
             meta('site_name') !== 'Producer-Producer' || !title) throw Error();
-        if (response.status === 404) return null;
+        if (response.status === 404) return undefined;
         if (title === 'This job is outside the current feed.' && meta('description') === 'Check the listing for availability.') {
             return outsideResult(id, signal);
         }
@@ -142,7 +142,7 @@
             if (group.signal.aborted) return;
             if (!job) {
                 row.dataset.unavailable = '';
-                row.textContent = 'This job is no longer available.';
+                row.textContent = job === undefined ? 'This job is no longer on the board.' : 'This job is no longer available.';
                 if (retried) showUnavailable();
                 return;
             }

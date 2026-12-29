@@ -671,7 +671,8 @@ async (page) => {
     check(!await urlParam('job') && (await ids('#company-list')).length > 1, 'New search was trapped in one job');
     for (const job of [8, 9, 13]) {
         await page.goto('http://localhost:8080/?job=' + job);
-        await page.waitForFunction(() => document.querySelector('.empty-state')?.textContent.includes('no longer available'));
+        const message = job === 9 ? 'no longer on the board' : 'no longer available';
+        await page.waitForFunction(text => document.querySelector('.empty-state')?.textContent.includes(text), message);
         check(!(await page.locator('.pp-action-link').count()), 'Closed or excluded link appeared as an active job');
     }
     await page.goto('http://localhost:8080/?job=1234');

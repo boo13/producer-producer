@@ -2773,7 +2773,7 @@
                 normalized.forEach(opp => setLocalStatus(opp.id, opp.user_status));
             }
 
-            return dedupeListings(normalized).map(checkedAvailability);
+            return dedupeListings(normalized).map(checkedAvailability).map(rememberFeedWindow);
         }
 
         return fetchFeed();
@@ -2798,7 +2798,7 @@
             if (batch.length < PAGE_SIZE) break;
         }
 
-        return dedupeListings(items).map(checkedAvailability);
+        return dedupeListings(items).map(checkedAvailability).map(rememberFeedWindow);
     }
 
     // Browsing and guest history can need the same page before either has
@@ -2870,7 +2870,7 @@
                 try {
                     const job = await window.api.getOpportunity(id);
                     if (generation !== guestHistoryGeneration) return;
-                    if (job?.id === id) guestHistory.set(id, checkedAvailability(job));
+                    if (job?.id === id) guestHistory.set(id, rememberFeedWindow(checkedAvailability(job)));
                     else guestHistoryIncomplete = true;
                 } catch (error) {
                     if (generation !== guestHistoryGeneration) return;
@@ -2959,25 +2959,73 @@
             day + 86400000 <= Date.now();
     }
 
+    // An accepted result can age out while a tab is open. Preserve the
+    // server's decision at load, and update only known public feed cutoffs.
+    const feedWindows = new WeakMap();
+
+    function rememberFeedWindow(job) {
+        if (!job || job.in_current_feed === false || feedWindows.has(job)) return job;
+        const now = Date.now();
+        const seen = listingTimestamp(job.first_seen);
+        if (!Number.isFinite(seen) || seen > now) return job;
+        const posted = listingTimestamp(job.posted_date);
+        const updated = listingTimestamp(job.source_updated_at);
+        const checked = listingTimestamp(job.employer_verified_at);
+        const day = 86400000;
+        const verified = checked <= now && (['greenhouse', 'smartrecruiters', 'workday'].includes(job.source)
+            || job.source === 'successfactors' && ['bbc', 'paramount'].includes(job.source_company));
+        const recheck = verified ? checked + 2 * day : -Infinity;
+        let recent = seen + 21 * day;
+        let end = recent;
+        if (posted <= now) {
+            const revised = job.source === 'greenhouse' && updated > posted && updated <= now;
+            const edit = revised ? updated + 21 * day : -Infinity;
+            end = Math.max(end, Math.min(posted + 120 * day, Math.max(edit, recheck)));
+            if (job.filter_tier === 'regional') end = Math.min(end, Math.max(posted + 21 * day, recheck));
+            if (!revised) recent = Math.max(recent, Math.min(posted + 21 * day, recheck));
+            recent = Math.min(recent, end);
+        }
+        // Missing metadata or a clock mismatch must not hide an accepted row.
+        if (end >= now) feedWindows.set(job, { end, recent });
+        return job;
+    }
+
+    function outsideFeed(opp) {
+        return opp.in_current_feed === false || feedWindows.get(opp)?.end < Date.now();
+    }
+
+    function inBrowseWindow(opp) {
+        if (opp.is_active === false || deadlinePassed(opp) || outsideFeed(opp)) return false;
+        return state.includeOlder || !(feedWindows.get(opp)?.recent < Date.now());
+    }
+
     function availabilityNotice(opp) {
-        return opp.in_current_feed === false && opp.is_active === true
+        return outsideFeed(opp) && opp.is_active === true
             ? 'Outside the current feed. Check the employer’s posting before applying.'
             : '';
     }
 
-    function guardDeadline(link, opp) {
+    function disableUnavailableLink(link, opp, sharing) {
+        const expired = deadlinePassed(opp);
+        if (!expired && (!sharing || !outsideFeed(opp))) return false;
+        link.removeAttribute('href');
+        link.removeAttribute('role');
+        if (link.nextElementSibling?.classList.contains('pp-manual-share')) link.nextElementSibling.remove();
+        link.setAttribute('aria-disabled', 'true');
+        link.setAttribute('aria-label', expired ? 'Application deadline passed' : 'Outside the current feed');
+        link.textContent = expired ? 'Deadline passed' : 'Outside the current feed';
+        $id('job-link-status').textContent = expired ? 'The application deadline has passed.' : availabilityNotice(opp);
+        return true;
+    }
+
+    function guardAvailability(link, opp, sharing = false) {
         // A card can stay open across the cutoff. The Saved picker also
         // checks availability at the moment a person shares.
-        if (!opp.closing_at && !opp.closing_date) return link;
+        if (!sharing && !opp.closing_at && !opp.closing_date) return link;
         link.addEventListener('click', event => {
-            if (!deadlinePassed(opp)) return;
+            if (!disableUnavailableLink(link, opp, sharing)) return;
             event.preventDefault();
             event.stopImmediatePropagation();
-            link.removeAttribute('href');
-            link.setAttribute('aria-disabled', 'true');
-            link.setAttribute('aria-label', 'Application deadline passed');
-            link.textContent = 'Deadline passed';
-            $id('job-link-status').textContent = 'The application deadline has passed.';
         }, true);
         return link;
     }
@@ -2992,7 +3040,7 @@
         link.rel = 'noopener noreferrer';
         link.textContent = mobile ? 'View original posting' : 'View posting ↗';
         link.setAttribute('aria-label', (mobile ? 'View original posting for ' : 'View posting for ') + shareContext(opp) + ' in a new tab');
-        return guardDeadline(link, opp);
+        return guardAvailability(link, opp);
     }
 
     function sharedJobLabel(opp) {
@@ -3215,7 +3263,7 @@
 
     function jobLink(opp) {
         const link = shareLink(publicJobUrl(opp), 'job', shareContext(opp, true), opp.title?.trim() || 'this role', sharedJobLabel(opp));
-        return guardDeadline(link, opp);
+        return guardAvailability(link, opp, true);
     }
 
     function shareLink(url, kind, description, title, shareTitle) {
@@ -3225,6 +3273,7 @@
         const name = kind === 'job' ? 'Job' : 'Search';
         const subject = title ? ' for ' + title : '';
         const label = text => {
+            if (link.getAttribute('aria-disabled') === 'true') return;
             link.textContent = text;
             link.setAttribute('aria-label', text + (kind === 'job' ? ' for ' + description : subject));
         };
@@ -3627,7 +3676,7 @@
             appendDataCell(body, 'pp-department', notice);
         } else if (opp.is_active === false) {
             appendDataCell(body, 'pp-closed-note', opp.unavailable
-                ? 'This posting is no longer available. You can remove it from your list.'
+                ? 'This posting is no longer on the board. You can remove it from your list.'
                 : 'This opening has closed. Your history is still available.');
         }
 
@@ -4895,8 +4944,7 @@
         const ranks = new Map();
         const tracked = state[currentStatusFilter().store];
         const matches = listings.filter(function(opp) {
-            if (state.statusFilter === 'all' && (state.passedIds.has(opp.id) || opp.is_active === false ||
-                deadlinePassed(opp))) return false;
+            if (state.statusFilter === 'all' && (state.passedIds.has(opp.id) || !inBrowseWindow(opp))) return false;
             if (state.statusFilter === 'all' && state.locationScope === 'remote' && opp.is_remote !== true) return false;
             if (tracked && !tracked.has(opp.id)) return false;
             if (!ignoreScore && state.statusFilter === 'all' && state.minScore && Math.round(opp.score ?? -1) < state.minScore) return false;
@@ -4930,6 +4978,7 @@
             return { title: 'Results could not load.', body: 'Select Retry to load the missing jobs.' };
         }
         if (state.sharedId) {
+            if (state.sharedJob === undefined) return { title: 'This job is no longer on the board.', body: '' };
             return { title: state.sharedId === 'invalid' ? 'This job link is invalid.' : 'This job is no longer available.', body: '' };
         }
         if (status === 'all' && state.minScore > 0) {
@@ -5103,7 +5152,7 @@
 
     function hasPublicPreview(opp) {
         return Number.isSafeInteger(opp.id) && opp.id > 0 && opp.id <= 2147483647 &&
-            opp.in_current_feed !== false && opp.is_active === true && ['pass', 'exception'].includes(opp.filter_status);
+            !outsideFeed(opp) && opp.is_active === true && ['pass', 'exception'].includes(opp.filter_status);
     }
 
     function shareableJob(opp) {
@@ -5373,7 +5422,40 @@
         container.appendChild(nav);
     }
 
+    let renderedAt = 0;
+
+    function refreshReturnedTab() {
+        if (!renderedAt || document.hidden || loadingListings || loadingGuestHistory) return;
+        const now = Date.now();
+        if (now <= renderedAt) return;
+        const jobs = state.sharedId ? [state.sharedJob] : availableListings();
+        const changed = jobs.filter(job => {
+            if (!job || job.is_active === false) return false;
+            const window = feedWindows.get(job);
+            if (!window) return false;
+            const crossed = time => renderedAt <= time && time < now;
+            return crossed(window.end) || (state.statusFilter === 'all' && !state.includeOlder && crossed(window.recent));
+        });
+        if (!changed.length) return;
+        const feed = state.isMobile ? $id('m-feed') : els.companyList;
+        // Keep the user's place in an open description or dialog. Retire its
+        // stale preview immediately, without removing a live employer link.
+        if (document.querySelector('dialog[open], .pp-card-wrap.is-expanded')) {
+            for (const job of changed) {
+                const card = feed?.querySelector('[data-opportunity-id="' + job.id + '"]');
+                const link = card?.querySelector('.pp-job-link');
+                if (link) disableUnavailableLink(link, job, true);
+            }
+            return;
+        }
+        const focus = document.activeElement?.closest('.pp-card-wrap')?.dataset.opportunityId;
+        renderListings();
+        if (state.statusFilter === 'all') renderFeaturedCompanies();
+        if (focus) focusListing(focus);
+    }
+
     function renderListings() {
+        renderedAt = Date.now();
         searchExcerpts = new WeakMap();
         document.body.classList.toggle('is-shared-job', Boolean(state.sharedId));
         updateListingError();
@@ -5458,11 +5540,19 @@
         els.companyList.appendChild(cards);
     }
 
+    function hasOlderResults() {
+        const matches = job => inBrowseWindow(job) && (state.locationScope === 'local' ? job.filter_status === 'pass' :
+            state.locationScope !== 'remote' || job.is_remote === true);
+        const recentlyMoved = job => feedWindows.get(job)?.recent < Date.now() && matches(job);
+        return state.olderJobs.some(matches) || state.listings.some(recentlyMoved) ||
+            (state.locationScope !== 'local' && state.extraJobs?.some(recentlyMoved));
+    }
+
     function updateResultsCaption(count) {
         const status = state.statusFilter;
         const label = status === 'all' ? 'jobs' : status;
         const total = state.sharedId ? count : status === 'all'
-            ? availableListings().filter(opp => !state.passedIds.has(opp.id) && opp.is_active !== false && !deadlinePassed(opp) &&
+            ? availableListings().filter(opp => !state.passedIds.has(opp.id) && inBrowseWindow(opp) &&
                 (state.locationScope !== 'remote' || opp.is_remote === true)).length
             : state[currentStatusFilter().store].size;
         const caption = count === total ? fmtInteger(count) : fmtInteger(count) + ' of ' + fmtInteger(total);
@@ -5472,8 +5562,7 @@
             state.locationScope === 'remote' ? ' · Remote only' :
             state.extraJobs?.length === 0 ? ' · No additional matches today' : ' · All locations';
         const older = status !== 'all' || !state.includeOlder || !state.olderJobs ? '' :
-            state.olderJobs?.some(job => state.locationScope === 'local' ? job.filter_status === 'pass' :
-                state.locationScope !== 'remote' || job.is_remote === true) ? ' · Includes older posts' : ' · No older posts';
+            hasOlderResults() ? ' · Includes older posts' : ' · No older posts';
         if (els.resultsCaption) {
             els.resultsCaption.textContent = state.sharedId ? '' : loadingListings ? 'Loading jobs…' : loadingGuestHistory ? 'Loading tracked jobs…' :
                 countText + score +
@@ -5508,7 +5597,7 @@
         const counts = new Map();
         state.listings.forEach(function(opp) {
             const name = (opp.company_name || '').trim();
-            if (!name || opp.is_active === false || deadlinePassed(opp)) return;
+            if (!name || !inBrowseWindow(opp)) return;
             counts.set(name, (counts.get(name) || 0) + 1);
         });
 
@@ -5566,10 +5655,13 @@
                 if (typeof job.title !== 'string' || !job.title.trim() || typeof job.url !== 'string' || !job.url.trim()) {
                     throw new Error('Could not read the job response.');
                 }
-                return directAvailability(job);
+                return rememberFeedWindow(directAvailability(job));
             }
         } catch (error) {
             if (error.status !== 404) throw error;
+            // A regional listing can age out of the API while the employer is
+            // still accepting applications. Reserve null for a known closure.
+            return undefined;
         }
         return null;
     }
@@ -6683,8 +6775,12 @@
         else refreshGuestStatuses();
     });
     window.addEventListener('pageshow', updateSelectionLinks);
+    window.addEventListener('pageshow', refreshReturnedTab);
     document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) updateSelectionLinks();
+        if (!document.hidden) {
+            updateSelectionLinks();
+            refreshReturnedTab();
+        }
         if (document.hidden || !guestStorageChanged) return;
         guestStorageChanged = false;
         refreshGuestStatuses();
