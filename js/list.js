@@ -5719,7 +5719,11 @@
             return { title: 'Loading more jobs…', body: '' };
         }
         if (listingLoadFailed || guestHistoryIncomplete || failedAdditionalResults().length) {
-            return { title: 'Results could not load.', body: 'Select Retry to load the missing jobs.' };
+            return {
+                title: 'Results could not load.',
+                body: 'Select Retry to load the missing jobs.',
+                employerSearch: listingLoadFailed && status === 'all' && !state.sharedId,
+            };
         }
         if (state.sharedId) {
             if (state.sharedJob === undefined) return { title: 'This job is no longer on the board.', body: '' };
@@ -5771,6 +5775,7 @@
         return {
             title: 'No jobs to show right now.',
             body: 'Check back for new listings.',
+            employerSearch: true,
         };
     }
 
@@ -5847,6 +5852,16 @@
     }
 
     function addSearchAction(container, copy) {
+        // Keep this route independent of the feed. Never forward search or personal state.
+        if (copy.employerSearch) {
+            const link = document.createElement('a');
+            link.className = 'pp-browse-all';
+            link.href = '/jobs/employers/';
+            link.rel = 'noreferrer';
+            link.textContent = 'Search employer sites for producer jobs';
+            container.appendChild(link);
+            return;
+        }
         if (copy.withoutPay) {
             const button = document.createElement('button');
             button.type = 'button';
