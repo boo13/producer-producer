@@ -1130,14 +1130,6 @@
         if (opp.is_remote && !city && region && /^[A-Za-z ]+\s*-\s*Remote\b/i.test(raw)) {
             return raw.replace(/,\s*United States(?: of America)?$/i, '').replace(/\s*-\s*/, ' · ');
         }
-        // The iHeartMedia Workday listing can show a studio address alongside
-        // a US remote designation. Keep the address as context, not a commute.
-        if (opp.is_remote && opp.country === 'US' && city && region && !choices.length &&
-            opp.source === 'workday' && opp.company_name === 'iHeartMedia' &&
-            (opp.url || '').startsWith('https://iheartmedia.wd5.myworkdayjobs.com/External_iHM/job/') &&
-            /^[^,]+, [A-Z]{2}, United States of America$/.test(raw)) {
-            return 'Remote (US) · ' + place;
-        }
         const work = opp.is_remote ? 'Remote' : /\bhybrid\b/i.test(raw) ? 'Hybrid' : '';
         if (work && !place.toLowerCase().includes(work.toLowerCase())) {
             place = [place, work].filter(Boolean).join(' · ');
@@ -1197,6 +1189,9 @@
         // Each place already travels with its pay on the card and in public text.
         if (officePay(opp)) return { place: '', familiar: true, fullPlace: getLocation(opp) };
         const record = baseCardLocation(opp, showOffice);
+        if (opp.employer_workplace === 'conflict') {
+            return { ...record, place: [record.place, 'Confirm work arrangement'].filter(Boolean).join(' · ') };
+        }
         if (!record.place && !record.fullPlace) return record;
         // Shared jobs need their full location even when the sender's familiar city is hidden.
         if ((showOffice || state.sharedId) && !opp.is_remote) {
@@ -2042,7 +2037,7 @@
         if (lines.includes('Valid driver’s license, proof of insurance and a clean driving record required.')) {
             apply.push('Valid driver’s license, proof of insurance and a clean driving record required.');
         }
-        const employerHybrid = taggedHybrid(opp, schedule);
+        const employerHybrid = opp.employer_workplace === 'hybrid' || taggedHybrid(opp, schedule);
         // Preserve stronger terms and do not displace a schedule or travel note.
         if (!mode && !schedule && !requirement && !onsite && !possibleRemote && !weekly && !remoteDay &&
             workplace.length < 2 && employerHybrid) {
@@ -3174,8 +3169,13 @@
     }
 
     function checkedAvailability(job) {
-        if (job?.is_active !== true || !window.ppAvailability?.withdrawn(job, listingTimestamp)) return job;
-        return { ...job, is_active: false };
+        if (job?.is_active !== true) return job;
+        if (window.ppAvailability?.withdrawn(job, listingTimestamp)) return { ...job, is_active: false };
+        const mode = window.ppAvailability?.employerWorkplace?.(job, listingTimestamp);
+        if (!mode) return job;
+        // The cached match score and its explanation assume remote work.
+        // Avoid a new score or an unsupported remote-work promise.
+        return { ...job, is_remote: false, employer_workplace: mode, score: null, match_reasons: [] };
     }
 
     function dedupeListings(listings) {
@@ -6585,11 +6585,12 @@
             if (job?.id !== id || typeof job.is_active !== 'boolean' || job.filter_status === undefined) {
                 throw new Error('Could not read the job response.');
             }
-            if (checkedAvailability(job).is_active && ['pass', 'exception'].includes(job.filter_status) && !deadlinePassed(job)) {
+            const checked = checkedAvailability(job);
+            if (checked.is_active && ['pass', 'exception'].includes(job.filter_status) && !deadlinePassed(job)) {
                 if (typeof job.title !== 'string' || !job.title.trim() || typeof job.url !== 'string' || !job.url.trim()) {
                     throw new Error('Could not read the job response.');
                 }
-                return rememberFeedWindow(directAvailability(job));
+                return rememberFeedWindow(directAvailability(checked));
             }
         } catch (error) {
             if (error.status !== 404) throw error;

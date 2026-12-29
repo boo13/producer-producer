@@ -71,6 +71,8 @@
         if (/^new york$/i.test(region)) region = 'NY';
         if (region.toLowerCase() === town.toLowerCase()) region = '';
         const city = [town, region].filter(Boolean).join(', ');
+        const arrangement = window.ppAvailability?.employerWorkplace?.(job, timestamp);
+        if (arrangement && city) return city + (arrangement === 'hybrid' ? ' · Hybrid' : ' · Confirm work arrangement');
         const remote = job.is_remote === true;
         const us = job.country === 'US';
         const { splitPlaces, officeName } = window.ppJobLabels;
@@ -121,11 +123,6 @@
         }
         if (/^Remote \([A-Z]{2}\)$/i.test(offices[0])) return offices[0];
         if (city && /\bremote\b/i.test(raw)) return city + ' · Remote';
-        if (us && city && job.source === 'workday' && job.company_name === 'iHeartMedia' &&
-            clean(job.url).startsWith('https://iheartmedia.wd5.myworkdayjobs.com/External_iHM/job/') &&
-            /^[^,]+, [A-Z]{2}, United States of America$/.test(raw)) {
-            return 'Remote (US) · ' + city;
-        }
         const national = /^(?:remote(?:\s*[-,]?\s+(?:us|usa|united states(?: of america)?))?|(?:us\s*-\s*)?(?:us|usa|united states(?: of america)?))?$/i;
         if (us && national.test(raw)) return 'Remote (US)';
         if (!city && raw) return /\bremote\b/i.test(raw) ? offices[0] : 'Remote · ' + offices[0];
@@ -169,6 +166,12 @@
             return outsideResult(id, signal);
         }
         const posted = page.content.querySelector('meta[name="producer-producer:posted-date"]')?.content;
+        if (window.ppAvailability?.checkWorkplacePreview?.(id, title)) {
+            const job = await publicDetail(id, signal);
+            if (!job) return job;
+            return { title: window.ppJobLabels.sharedJobLabel(job), description:
+                [outsidePlace(job), postingLabel(job.posted_date)].filter(Boolean).join(' · ') };
+        }
         if (window.ppAvailability?.needsDetail(id, title, posted) && !await publicDetail(id, signal)) return null;
         return { title, description: [meta('description'), postingLabel(posted)].filter(Boolean).join(' · ') };
     }

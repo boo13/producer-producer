@@ -133,6 +133,47 @@
         // generated dates end
     ]);
 
+    // Workday can mark every city on a board TELECOMMUTE in its search
+    // metadata, even when the actual requisition says Hybrid or In-Office.
+    // Only the same opening and location can use an employer detail check.
+    const workplaceChecks = new Map([
+        [56633, {
+            url: "https://iheartmedia.wd5.myworkdayjobs.com/External_iHM/job/Charlotte-NC/Part-time-traffic-producer-anchor_Req39906-3",
+            externalId: "Req39906",
+            source: "workday",
+            board: "https://iheartmedia.wd5.myworkdayjobs.com/wday/cxs/iheartmedia/External_iHM",
+            title: "Part time traffic producer/anchor",
+            employer: "iHeartMedia",
+            posted: "2026-12-22",
+            city: "Charlotte",
+            region: "NC",
+            workplace: "hybrid",
+            checked: "2026-12-29T15:38:18Z",
+        }],
+    ]);
+
+    function employerWorkplace(job, timestamp) {
+        const proof = workplaceChecks.get(job?.id);
+        if (!proof || job.is_active !== true || job.is_remote !== true || job.url !== proof.url ||
+            job.source !== proof.source || job.source_company !== proof.board || job.external_id !== proof.externalId ||
+            job.title !== proof.title || job.company_name !== proof.employer || job.city !== proof.city ||
+            job.state !== proof.region || typeof job.posted_date !== 'string' || job.posted_date.slice(0, 10) !== proof.posted ||
+            job.country !== 'US' || job.workplace_confirmed === true ||
+            newerEmployerSignal(job, proof, timestamp)) return '';
+        const elapsed = Date.now() - Date.parse(proof.checked);
+        // Retire the exact label after two days. The conflicting old data
+        // still cannot establish that an applicant may work from home.
+        if (elapsed < 0 || !Number.isFinite(elapsed)) return '';
+        return elapsed < 48 * 60 * 60 * 1000 ? proof.workplace : 'conflict';
+    }
+
+    function checkWorkplacePreview(id, title) {
+        // A cached preview does not carry the source, city or requisition.
+        // Consult the public detail before accepting its Remote label.
+        const proof = workplaceChecks.get(Number(id));
+        return !!proof && title === proof.title + ' at ' + proof.employer;
+    }
+
     function newerEmployerSignal(job, proof, timestamp) {
         const checked = Date.parse(proof.checked);
         return [job.source_updated_at, job.posted_date, job.employer_verified_at]
@@ -171,5 +212,5 @@
         return !/^\d{4}-\d{2}-\d{2}$/.test(posted || '') || posted <= proof.checked.slice(0, 10);
     }
 
-    window.ppAvailability = Object.freeze({ withdrawn, needsDetail, employerDay });
+    window.ppAvailability = Object.freeze({ withdrawn, needsDetail, employerDay, employerWorkplace, checkWorkplacePreview });
 })();
