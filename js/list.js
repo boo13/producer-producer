@@ -695,10 +695,14 @@
     function closingLabel(opp, compact = false) {
         if (opp.is_active === false || deadlinePassed(opp)) return '';
         const timed = Boolean(opp.closing_at);
-        const value = timed ? opp.closing_at : opp.closing_date;
-        // A posting can state a deadline even before the API has a timestamp.
-        // Only use the display text when both structured fields are absent.
-        if (opp.closing_at == null && opp.closing_date == null) return statedDeadlineLabel(postingNotes(opp).sourceClosing);
+        let value = timed ? opp.closing_at : opp.closing_date;
+        if (opp.closing_at == null && opp.closing_date == null) {
+            // Prefer the complete statement, including any time and zone.
+            // A saved employer date can only supply a missing display label.
+            const stated = postingNotes(opp).sourceClosing;
+            if (stated) return statedDeadlineLabel(stated);
+            value = window.ppAvailability?.employerDay?.(opp, listingTimestamp);
+        }
         if (!value || (!timed && !/^\d{4}-\d{2}-\d{2}$/.test(value))) return '';
         const stamp = listingTimestamp(value);
         if (!Number.isFinite(stamp) || (!timed && new Date(stamp).toISOString().slice(0, 10) !== value)) return '';
