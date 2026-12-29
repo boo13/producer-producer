@@ -4,7 +4,7 @@ async page => {
     page.setDefaultTimeout(5200);
     const errors = [];
     const assert = (ok, message) => { if (!ok) throw Error(message); };
-    const checked = Date.parse('2026-12-28T22:17:49Z');
+    const checked = Date.parse('2026-12-28T23:17:49Z');
     const salaryEnd = Date.parse('2026-12-30T21:01:45Z');
     const localEnd = Date.parse('2026-12-30T22:17:49Z');
     const job = {
@@ -14,6 +14,10 @@ async page => {
         first_seen: '2026-12-28T10:00:00Z', score: 90, is_active: true, url: 'https://example.invalid/1',
         description: 'Write and produce news stories for a weekly program.',
     };
+    const jobs = [job, ...['Video Producer', 'Broadcast News Producer'].map((title, i) => ({
+        ...job, title, id: i + 2, city: 'Atlanta', state: 'GA', filter_status: 'exception',
+        url: 'https://example.invalid/' + (i + 2),
+    }))];
     page.on('pageerror', error => errors.push(error.message));
     await page.addInitScript(time => {
         window.at = time;
@@ -25,7 +29,7 @@ async page => {
         if (u.hostname === 'fonts.googleapis.com') return route.abort();
         if (!u.pathname.endsWith('/opportunities/feed') && !u.pathname.endsWith('/health')) return route.abort();
         const result = u.pathname.endsWith('/health') ? { status: 'ok' } :
-            (u.searchParams.get('filter_status') || 'pass') === 'pass' && !u.searchParams.get('window') ? [job] : [];
+            u.searchParams.get('window') ? [] : jobs.filter(j => j.filter_status === (u.searchParams.get('filter_status') || 'pass'));
         return route.fulfill({ contentType: 'application/json', body: JSON.stringify(result) });
     });
     const at = async (time, event = 'visibilitychange') => page.evaluate(([now, name]) => {
@@ -91,6 +95,49 @@ async page => {
         await page.locator('[data-status="saved"]:visible').click();
         await page.locator('[data-status="saved"][aria-pressed="true"]:visible').waitFor();
         assert(!await link.count(), 'An employer selection appeared in saved history');
+        for (const [query, path, size] of [
+            ['video producer', 'video-journalism', 4],
+            ['broadcast news producer', 'producer-schedules', 3],
+        ]) {
+            await at(checked + 3600000);
+            await page.goto(origin + search(query));
+            await link.waitFor();
+            const share = page.locator('.pp-search-link:visible');
+            assert(await share.getAttribute('href') === origin + '/?q=' + query.replaceAll(' ', '+') +
+                '&locations=extended', 'The comparison replaced the shared search');
+            assert(await link.getAttribute('href') === '/jobs/' + path + '/', 'Wrong comparison for ' + query);
+            const box = await link.boundingBox();
+            const shareBox = await share.boundingBox();
+            assert(box.height >= 44 && box.x + box.width <= width && shareBox.x + shareBox.width <= width &&
+                box.x + box.width <= shareBox.x && Math.abs(shareBox.y - box.y) <= 1, 'Crowded links ' + width);
+            await link.click();
+            await page.locator('#edition article:visible').first().waitFor();
+            assert(await page.locator('#edition article:visible').count() === size, 'Wrong comparison size');
+            const start = Date.parse(await page.locator('#edition').getAttribute('data-checked'));
+            const end = start + 48 * 3600000;
+            await page.goBack();
+            await link.waitFor();
+            await at(start - 1);
+            assert(!await link.count(), 'Comparison appeared before its check');
+            await at(end - 1);
+            assert(await link.count() === 1, 'Comparison expired early');
+            await at(end);
+            assert(!await link.count() && await share.count() === 1, 'Expired comparison or missing share');
+        }
+        await at(checked + 3600000);
+        await page.goto(origin + search('video journalism'));
+        await link.waitFor();
+        assert(await link.getAttribute('href') === '/jobs/video-journalism/', 'Missing empty search recovery');
+        for (const url of [
+            search('video producer') + '&min_score=80', search('news producer') + '&older=1',
+            search('news producer') + '&sort=pay', search('video producer') + '&category=news',
+            search('video producer in Atlanta'), search('video producer $100k'), search('social video producer'),
+            '/?q=video+producer', '/?q=video+producer&locations=remote',
+        ]) {
+            await page.goto(origin + url);
+            await page.locator('.pp-card-wrap:visible, .empty-state:visible, .m-empty:visible').first().waitFor();
+            assert(!await link.count(), 'Unexpected comparison for ' + url);
+        }
     }
     assert(!errors.length, errors.join(' / '));
     return 'Relevant and expired employer selections, keyboard focus, mobile and desktop navigation';

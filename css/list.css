@@ -2675,7 +2675,10 @@ input {
     gap: 0.4rem 1rem;
 }
 
-.pp-search-options .pp-search-remote {
+.pp-search-options .pp-search-remote,
+.pp-search-options .pp-selection {
+    display: inline-flex;
+    align-items: center;
     min-height: 44px;
     margin: 0;
 }

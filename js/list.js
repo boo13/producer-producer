@@ -4965,11 +4965,21 @@
         return state.locationScope === 'local' && searchIntent(state.search).conditions.includes('remote');
     }
 
-    // The two curated pages are dated employer selections. Keep their links
-    // inside producer searches, and retire them even in an open tab.
+    // Keep employer selections within the searches they answer. Retire
+    // their links even if the visitor leaves the tab open.
     const producerSelections = [
         { path: 'under-100k', label: 'Under $100k', checked: '2026-12-28T21:01:45Z' },
         { path: 'local-producers', label: 'Local jobs', checked: '2026-12-28T22:17:49Z' },
+    ];
+    const producerComparisons = [
+        {
+            path: 'video-journalism', label: 'Video journalism', checked: '2026-12-28T22:52:17Z',
+            search: /^(?:video (?:news )?producers?|video journalism|video journalists?)$/i,
+        },
+        {
+            path: 'producer-schedules', label: 'Compare shifts', checked: '2026-12-28T18:13:11Z',
+            search: /^(?:(?:broadcast (?:news )?|news )producers?|producer (?:schedules?|shifts?))$/i,
+        },
     ];
     let selectionTimer;
 
@@ -5000,6 +5010,16 @@
         return link;
     }
 
+    function addProducerComparison(container) {
+        if (state.locationScope !== 'extended' || state.category !== 'all' ||
+            state.minScore || state.includeOlder || state.sort !== 'recommended') return;
+        const query = state.search.trim().replace(/\s+/g, ' ');
+        const comparison = producerComparisons.find(item => item.search.test(query));
+        if (!comparison) return;
+        container.appendChild(producerSelectionLink(comparison));
+        updateSelectionLinks();
+    }
+
     function addSearchAction(container, copy) {
         if (state.statusFilter === 'all' && state.locationScope === 'extended' && !state.sharedId &&
             !state.minScore && !loadingListings && !loadingMoreJobs() && !listingLoadFailed && !failedAdditionalResults().length) {
@@ -5010,6 +5030,7 @@
                 container.appendChild(producerSelectionLink(producerSelections[0], 'See producer jobs under $100k'));
                 updateSelectionLinks();
             }
+            if (!pay) addProducerComparison(container);
         }
         if (!copy.expandSearch && !copy.expandOlder && !copy.expandRemote) return;
         const button = document.createElement('button');
@@ -5257,6 +5278,7 @@
         const searchTitle = preview?.title || [category, scope[state.locationScope]].filter(Boolean).join(' · ');
         const share = shareLink(url, 'search', text, '', searchTitle);
         if (wantsRemoteScope()) addSearchAction(options, { expandRemote: true });
+        if (!pay) addProducerComparison(options);
         if (options.childElementCount) {
             options.appendChild(share);
             container.appendChild(options);
