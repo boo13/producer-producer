@@ -7,6 +7,8 @@ async page => {
     const expires = checked + 48 * 60 * 60 * 1000;
     const links = [
     "https://job-boards.greenhouse.io/propublica/jobs/4737536006",
+    "https://atlanticmedia.wd1.myworkdayjobs.com/Careers/job/New-York---Prince-St/Producer_R770",
+    "https://atlanticmedia.wd1.myworkdayjobs.com/Careers/job/New-York---Prince-St/Staff-Writer-Producer_R769",
     "https://www.businessinsider.com/work-at-business-insider?gh_jid=6307396004",
     "https://www.businessinsider.com/work-at-business-insider?gh_jid=6307392004",
     "https://job-boards.greenhouse.io/semafor/jobs/4762565005",
@@ -22,6 +24,8 @@ async page => {
 ];
     const pay = [
     "$90,000–$105,000",
+    "$85,000–$105,000",
+    "$105,000–$175,000",
     "$100,000",
     "$135,000–$160,000",
     "$90,000–$115,000",
@@ -105,7 +109,9 @@ async page => {
             state.links.every(url => url.startsWith('https://')), 'Wrong or repeated application link');
         check(state.pay.join('|') === pay.join('|') && !/NaN|undefined|null|Pay unknown/.test(state.text), 'Changed compensation');
         check(state.posts.length === 10 && state.posts.every(d => Date.parse(d) < checked), 'Recheck date used as posting date');
-        check(/preferred/.test(state.text) && /three office days/i.test(state.text) &&
+        check(/Washington, DC candidates also considered/.test(state.text) &&
+            /motion graphics from templates required/.test(state.text) && /Occasional travel/.test(state.text) &&
+            /preferred/.test(state.text) && /three office days/i.test(state.text) &&
             /Sunday through Thursday/.test(state.text) && /clean driving record/.test(state.text) &&
             /Spanish & English/.test(state.text) && /temporary/i.test(state.text), 'Missing work conditions');
         await share.focus();
