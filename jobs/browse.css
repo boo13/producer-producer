@@ -116,6 +116,26 @@ h2 {
 
 .topics a + h2 { margin-top: .85rem; }
 
+.employer-search .topics {
+    grid-template-columns: 1fr 1fr 1.1fr .75fr;
+    column-gap: 1.3rem;
+}
+.employer-search .topics a {
+    text-decoration: underline;
+    text-decoration-color: var(--ink-faint);
+    text-underline-offset: .22em;
+}
+.employer-search .topics a:hover { text-decoration-color: currentColor; }
+.employer-search .lead { max-width: 54ch; line-height: 1.5; color: var(--ink-body); }
+.employer-search .all-media { border-top: 1px solid var(--rule); padding-top: .75rem; }
+@media (max-width: 52rem) {
+    .employer-search .topics { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 1rem; }
+}
+@media (max-width: 25rem) {
+    .employer-search .topics { grid-template-columns: 1fr; gap: 1rem; }
+    .employer-search .all-media { display: flex; }
+}
+
 #comparisons {
     padding: 1rem 1.3rem .8rem;
     background: var(--card);

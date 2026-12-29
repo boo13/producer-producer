@@ -89,7 +89,8 @@ async page => {
     await page.locator('article a').first().click();
     assert(await page.locator('#expired').isVisible() && !await page.locator('article a').first().isVisible() &&
         !await page.locator('#share').isVisible() && !reached.length, 'Stale open tab');
-    assert(await page.locator('nav a').count() === 3, 'No current jobs to browse');
+    assert(await page.locator('nav a').count() === 4 &&
+            await page.locator('nav a[href="/jobs/employers/"]').isVisible(), 'Missing fallback for an expired guide');
     await page.evaluate(now => {
         window.now = now;
         document.querySelectorAll('section:first-of-type article').forEach(job => {
