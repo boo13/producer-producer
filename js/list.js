@@ -1474,6 +1474,30 @@
         if ((/^on[- ]?site\s*:/i.test(line) || officeOption.test(line)) && onSiteRequirement(line)) return 'On-site';
     }
 
+    // Count only employer markers on their own line or in a Workday
+    // hiring footer. Treat conflicting arrangements as unknown.
+    function taggedHybrid(opp, schedule) {
+        const text = listingDescription(opp);
+        if (!/#LI-Hybrid\b/i.test(text) || opp.is_remote !== false || !opp.city || !opp.state) return false;
+        const marker = /^(?:#LI-Hybrid|\(\(#LI-Hybrid\)\))$/im;
+        const footer = /\b(?:benefits|referral program) #LI-Hybrid Equal Opportunity Employer\b/i;
+        if (!marker.test(text) && !(opp.source === 'workday' && footer.test(text))) return false;
+        const rest = [opp.title, opp.location_raw, text.replace(/#LI-Hybrid\b/i, '')].join(' ');
+        // A partial-week office requirement can coexist with a hybrid
+        // marker. Search can use both. Show the exact days once on the card.
+        const partialWeek = schedule && /\b(?:office|attendance)\b/i.test(schedule) &&
+            /\b(?:one|two|three|four|[1-4]) days (?:a|per|each) week\b/i.test(schedule) &&
+            !/\b(?:five|[5-7]|six|seven|every|all|daily)\b/i.test(schedule);
+        if (/#LI-|\b(?:hybrid|(?:only|fully|exclusively|100%) (?:remote|on[- ]?site)|(?:remote|on[- ]?site) only)\b/i.test(rest)) return false;
+        if (partialWeek) return true;
+        const arrangement = /\b(?:remote(?:ly)?|on[- ]?site|off[- ]?site|work(?:ed|ing)?[- ]from[- ]home|WFH|office[- ]based|tele(?:work|commut)\w*)\b/i;
+        if (arrangement.test(rest)) return false;
+        if (locationChoices(opp.location_raw || '').length) return false;
+        const office = /\b(?:in[- ](?:office|person)|office (?:attendance|requirement|policy|daily|is required)|(?:at|in) (?:our|the) (?:campus|studio) daily|commut(?:e|ing) to|(?:days?|times?) (?:a|per|each|every) week|every (?:day|weekday|workday))\b/i;
+        const presence = /\b(?:(?:working|work|attendance|present|attendance required) (?:at|in|from)|attend|report to) (?:an?|the|our|your|their) (?:[a-z.-]+ ){0,4}(?:office|campus|studios?|newsroom|headquarters)\b/i;
+        return !office.test(rest) && !presence.test(rest);
+    }
+
     function remoteOffice(opp, lines) {
         // A remote job can offer an office without requiring attendance.
         // Only describe it as hybrid when the employer uses that term.
@@ -1569,6 +1593,108 @@
         return instructions;
     }
 
+    // A new marker does not end a clause if the next words continue it.
+    function qualificationContinuation(text) {
+        const plain = (text || '').replace(/^[·•▪●-]\s*/, '');
+        return qualificationContinues.test(plain.split(/[.!?]/, 1)[0]) ||
+            /^(?:provided|when|without|subject to|conditions? apply|this applies|for (?:[a-z-]+ ){0,4}(?:those|positions?|roles?|only)|and|but|not|instead|applicable only|upon approval|conditional|alternatives?|(?:applicants?|candidates?) (?:can|may) substitute|(?:required|preferred) (?:in|for|only))\b/i.test(plain);
+    }
+
+    const conditionalQualification = /[!?]|\b(?:no|never|waiv\w+|if|unless|except|only|not|instead|optional|otherwise|provided|subject to|rather than|in lieu of)\b/i;
+
+    // A list heading sometimes remains on the preceding line. Keep its
+    // scope for one complete item only, with no intervening soft heading.
+    function listSection(before, heading) {
+        const label = before?.match(heading);
+        if (!label || before.length - label.index > 1400) return;
+        const section = before.slice(Math.max(0, label.index - 70));
+        if (conditionalQualification.test(section) || optionalQualification.test(section) ||
+            /\b(?:without|responsibilities|duties|perks|benefits)\b/i.test(section)) return;
+        return before.slice(label.index).replace(/[.;]$/, '');
+    }
+
+    // A feed may lose list markers. Require a complete left item (group 1)
+    // and independent evidence of a new item on the right. Leave the listing intact.
+    function completeListItem(text, pattern, following = '', related) {
+        const match = text.match(pattern);
+        if (!match) return;
+        const rest = text.slice(match.index + match[0].length);
+        // The peer can survive on a separate line, or join the same line
+        // when the feed loses a list marker. Require the same proof either way.
+        const separate = /^[.;]?$/.test(rest);
+        const next = separate ? following : rest.match(/^[.;]? (.+)/)?.[1];
+        if (!next || qualificationContinuation(next) || related?.test(next.slice(0, 130))) return;
+        if (/^[·•▪●] \S/.test(next)) return match[1];
+        if (/^; /.test(rest) && /^[A-Z][^.;]{3,96}; [A-Z]/.test(next)) return match[1];
+        if (separate && /[·•▪●] /.test(match[0]) && /^[A-Z][a-z]+ (?:[a-z]+ ){1,6}[a-z]+ [·•▪●] /.test(next)) return match[1];
+        if (/\bYou /.test(match[0]) && /^You [a-z]+ /.test(next)) return match[1];
+        if (/^Our [A-Z][a-z]+(?: [A-Z][a-z]+|:)/.test(next)) return match[1];
+        // Parallel descriptors, an infinitive skill, or a skill followed
+        // by a second independent item (years of experience or a field).
+        const series = /^[A-Z][a-z-]+, (?:[a-z]+ to [a-z]+|[a-z-]+, and [a-z]+ [a-z]+ing)\b/.test(next);
+        const skill = /^[A-Z][a-z]+(?:able|ible) to [a-z]+ [a-z ]{2,43} [A-Z][a-z]+ to [a-z]+\b/.test(next);
+        const quantified = /^[A-Z][a-z]+ly [A-Z][a-z]+ \([^()]{3,72}\) (?:[A-Z][a-z]+(?: [a-z]+)? )?\d{1,2}\+? years?\b/.test(next);
+        const field = /^[A-Z][a-z]+ [a-z]+ is required (?:[A-Z][a-z]+ ){0,1}[A-Z][a-z]+:/.test(next);
+        // Without a second skill for context, require a concrete schedule.
+        // "Transferable to satisfy all credits" could still qualify the degree.
+        const schedule = /^[A-Z][a-z]+(?:able|ible) to (?:work|cover|take|handle) (?:any|each|all) (?:shifts?|hours?|(?:week)?days?|nights?|weekends?|holidays?)\.?$/.test(next);
+        // A standalone language skill can name its two languages directly.
+        // A trailing qualifier or an unqualified location pair is ambiguous.
+        const languages = /^(?:[A-Z][a-z]+ly )?[A-Z][a-z]*lingual in [A-Z][a-z-]+ and [A-Z][a-z-]+\.?$/.test(next);
+        if (series || skill || quantified || field || schedule || languages) return match[1];
+    }
+
+    // Quoting what an applicant's portfolio should demonstrate is different
+    // from telling them to upload it. Skip optional or unfinished alternatives.
+    function portfolioGuidance(lines) {
+        if (!lines.some(line => /\b(?:portfolio|reel)\b/i.test(line))) return;
+        let basic = false, soft = false;
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i].replace(/\s+/g, ' ').trim();
+            if (/^(?:basic|required|minimum) qualifications(?: and job requirements)?(?:\s*[:|]|$)/i.test(line)) {
+                basic = true;
+                soft = false;
+            } else if (/^(?:preferred|optional|desired|nice to have|bonus|a plus)\b/i.test(line)) {
+                soft = true;
+            } else if (/^(?:benefits|responsibilities|about (?:us|the role)|what you(?:['’]ll| will) do|perks|how to apply)\b/i.test(line)) {
+                basic = false;
+            }
+            if (soft || !/\b(?:portfolio|reel)\b/i.test(line) ||
+                /\b(?:not|no|unless|except|only|if|optional|preferred|instead|must|attach|submit|upload|send|include|link|or similar|may|helpful|when|bonus|plus|conditional|desired|recommended|suggested|subject to|encouraged|acceptable|waived)\b/i.test(line)) continue;
+            let prev = i - 1, next = i + 1;
+            while (prev >= 0 && !lines[prev].trim()) prev--;
+            while (next < lines.length && !lines[next].trim()) next++;
+            const before = (lines[prev] || '').replace(/^[·•-]\s*/, '');
+            const after = (lines[next] || '').replace(/^[·•-]\s*/, '');
+            if (/^(?:or|if|unless|except|alternative(?:ly)?|instead|only|no|not|this|these|please|submit|upload|include|provide|attach|link|otherwise|however|in lieu of|applications? without|preferred(?=\.?$))\b/i.test(after) ||
+                /\b(?:also acceptable|may substitute|may be accepted|not required|optional|waived|instead|(?:applicants?|candidates?) may)\b/i.test(after) ||
+                /^(?:if|unless|except|not|no|optional|alternatively|instead|in lieu of)\b|\b(?:only|optional)\b/i.test(before)) continue;
+
+            if (qualificationContinuation(after) ||
+                /\b(?:alternative|substitut\w+|waiver|in lieu of|in its place|exempt|skip|omit|replace|contingent|you have to|different combination)\b/i.test(line + ' ' + after)) continue;
+            // In flattened lists take a complete clause only between two
+            // distinct applicant skills. Avoid an employer's portfolio of brands.
+            const moreWork = /\b(?:portfolio|examples?|clips?|samples?|reel|link|upload|send|submit)\b/i;
+            const own = completeListItem(line, /\bYou have a (portfolio of [a-z-]{3,26} work that demonstrates [a-z-]{2,24}(?: [a-z-]{2,24}){1,6})\b/, after, moreWork);
+            if (own && !/\b(?:or|without|provided|for|under|plus)\b/.test(own)) return 'A ' + own + '.';
+            if (basic && (/^Education:/i.test(line) ||
+                (/^A portfolio demonstrating /i.test(line) && listSection(before, /^Education:/i)))) {
+                const design = completeListItem(line, /\b(A portfolio demonstrating [^.!?]{8,116} (?:campaigns|visuals|design work))\b/i, after, moreWork);
+                if (design) return design + '.';
+            }
+            if (/^A strong background in [^.!?]{3,159}, a portfolio that demonstrates /i.test(line)) {
+                const visual = line.match(/, a (portfolio that demonstrates [^.!?]{8,129} across (?:campaigns|projects) and formats)\.?$/i);
+                if (visual) return 'A ' + visual[1] + '.';
+            }
+            if (/^Experience (?:producing|writing|editing|reporting) [^.!?]{5,85}, with a strong portfolio\.?$/i.test(line)) return line;
+            if (basic && /^(?:Design portfolio featuring [^.!?]{3,78} work|Strong (?:reel|portfolio) of (?:[a-z-]+ ){0,4}(?:graphics|footage|visuals?|sources|stories|work|samples)|A portfolio that demonstrates you [^.!?]{12,125})\.?$/i.test(line) &&
+                !/\b(?:or|brands?|clients?|newsrooms?|organizations?|accounts?|investments?)\b/i.test(line) &&
+                /\b(?:design|edit|graphics|footage|visuals?|topics|sources|stories|news|reporting|production)\b/i.test(line)) {
+                return line.replace(/\bof of\b/i, 'of').replace(/\.?$/, '.');
+            }
+        }
+    }
+
     function applicationDetails(lines, allLines, hasClosingTime) {
         // Prefer submission instructions for this opening over a general
         // list of file types accepted by the employer's application portal.
@@ -1630,6 +1756,10 @@
                 if (prompt && closesQuote.test(next)) break;
                 length += next.length;
             }
+        }
+        if (!details.size) {
+            const samples = portfolioGuidance(allLines);
+            if (samples) details.add(samples);
         }
         return Array.from(details);
     }
@@ -1700,6 +1830,51 @@
             }
         }
         return labels.size === 1 ? [...labels][0] : '';
+    }
+
+    // The card can already say "weekends" while omitting holidays or
+    // specific extra duties. Add one short line in the expanded job only.
+    function additionalTiming(lines, workplace) {
+        const already = workplace.join(' ');
+        const signal = /\b(?:holidays?|travel\s+(?:approximately|about|roughly)|odd\s+hours)\b/i;
+        if (!lines.some(line => signal.test(line))) return;
+        let optional = false;
+        const context = n => (lines[n] || '').replace(/\s+/g, ' ').trim();
+        for (let i = 0; i < lines.length; i++) {
+            const text = context(i);
+            if (/^(?:preferred|desired|optional|nice to have|bonus|a plus|would be helpful|additional preferred|desirable)\b/i.test(text)) optional = true;
+            if (/^(?:working conditions|responsibilities|essential duties(?: include)?|(?:required|basic|minimum) qualifications)[: ]?$/i.test(text)) optional = false;
+            if (optional || !signal.test(text) ||
+                /\b(?:not|never|without|unless|except|if|only|optional|preferred|benefits?|limited to|instead of|employees who|doesn[’']t|don[’']t|was|previously|historically|other departments|another team|examples? of|could|might|may|rarely|for example|waived|paid holidays?|instead|otherwise|subject to|can be waived|may opt out|or equivalent|voluntary|volunteer|no)\b/i.test(text)) continue;
+            let j = i + 1;
+            while (j < lines.length && !context(j)) j++;
+            if (/^(?:if|unless|except|only|or|not|this is|this applies|(?:staff|employees?|candidates?|you|we) (?:may|can|might|can choose|can opt)|when |as a (?:voluntary|preferred)|other roles|restricted to|for the purposes of|exceptions? (?:include|may)|opt out|preferred(?=\.?$)|subject to|otherwise|provided that|in lieu of|a waiver|voluntary|as an alternative|waived)\b/i.test(context(j).replace(/^[•·-]\s*/, ''))) continue;
+
+            // Preserve both rates and their shared period. They can describe
+            // different commitments. Do not silently combine mixed periods.
+            const travel = text.match(/^Ability to travel (?:approximately|about|roughly) (once|twice) per (week|month|quarter|year), (?:attend|participate in) (?:approximately|about|roughly) ((\d{1,2}|[a-z]{3,5}) to (\d{1,2}|[a-z]{3,5}) (?:events|meetings|productions|shoots)) per \2, and (occasionally|sometimes) work outside (?:traditional|regular|normal) business hours(?: to support [^.!?]{6,100})?\.?$/i);
+            if (travel && !/\b(?:once|twice|events?|meetings?|shoots?|weekly|monthly|quarterly|annually)\b/i.test(already)) {
+                const [, rate, period, duties, low, high, frequency] = travel.map(word => word.toLowerCase());
+                const count = n => /^[1-9]\d?$/.test(n) ? Number(n) :
+                    'one two three four five six seven eight nine ten'.split(' ').indexOf(n) + 1;
+                if (!count(low) || count(low) >= count(high)) continue;
+                return 'Ability to travel about ' + rate + ' a ' + period + ', attend about ' + duties + ' per ' +
+                    period + ' and ' + frequency + ' work outside normal business hours.';
+            }
+            // Never infer what "do so" refers to from a title or schedule alone.
+            if (/^Available to do so at odd hours and in difficult circumstances\.?$/i.test(text) && !/\bodd hours\b/i.test(already)) {
+                const previous = context(i - 1).match(/^(?:Troubleshoots?|Resolves?) (remote (?:production|broadcast|recording|studio) (?:problems|issues|failures)) as they (?:arise|appear|occur)\.?$/i);
+                if (previous) return 'Availability to troubleshoot ' + previous[1].toLowerCase() + ' at odd hours and in difficult circumstances.';
+            }
+            if (/\bholidays?\b/i.test(already) || !/\bweekends?\b/i.test(already)) continue;
+            if (/^(?:The (?:leader|candidate|person) in this role|You|Candidates?) must be willing to work (?:on )?weekends, holidays, and (?:different|varying) shifts (?:throughout the work week )?(?:as necessary|as needed)(?: to ensure [^.!?]{10,120})?\.?$/i.test(text)) {
+                return 'Must be willing to work holidays and different shifts as needed.';
+            }
+            if (!/\b(?:occasionally|potentially|potential|sometimes|as available)\b/i.test(text) &&
+                /^You will\b[^.!?]{15,280} (?:provide|providing) (?:additional )?support for (?:stories|coverage) that (?:move or break|develop or break) at night, on weekends or holidays\.?$/i.test(text)) {
+                return 'Support for developing or breaking stories can include holidays.';
+            }
+        }
     }
 
     function postingNotes(opp) {
@@ -1785,7 +1960,7 @@
         addWork(shift || days || weekends, true);
         if (shift || days) addWork(weekends, true);
         addWork(early);
-        const mode = !opp.is_remote && lines.find(line => line !== 'Part-time position.' && workMode(line));
+        let mode = !opp.is_remote && lines.find(line => line !== 'Part-time position.' && workMode(line));
         const studio = !opp.is_remote && !possibleRemote && !schedule && !mode && lines.find(line => {
             const match = line.match(requiredStudio);
             return match && cityKey(match[1]) === cityKey(getLocation(opp));
@@ -1846,6 +2021,8 @@
             && !workplace.some(line => /\bweekends?\b/i.test(line))) {
             workplace.push('Travel may include weekends and holidays.');
         }
+        const timing = additionalTiming(allLines, workplace);
+        if (timing) workplace.push(timing);
         if (lines.some(line => /^No relocation assistance will be provided\.?$/i.test(line))) {
             workplace.push('No relocation assistance.');
         }
@@ -1865,7 +2042,14 @@
         if (lines.includes('Valid driver’s license, proof of insurance and a clean driving record required.')) {
             apply.push('Valid driver’s license, proof of insurance and a clean driving record required.');
         }
-        const notes = { requirement, sourceClosing, representation: roleRepresentation(lines), workplace, apply, lines, allLines, schedule, duration, hours, term, shift, onsite, mode, partTime, remoteDay, weekly,
+        const employerHybrid = taggedHybrid(opp, schedule);
+        // Preserve stronger terms and do not displace a schedule or travel note.
+        if (!mode && !schedule && !requirement && !onsite && !possibleRemote && !weekly && !remoteDay &&
+            workplace.length < 2 && employerHybrid) {
+            mode = 'Hybrid position.';
+            addWork(mode);
+        }
+        const notes = { requirement, sourceClosing, employerHybrid, representation: roleRepresentation(lines), workplace, apply, lines, allLines, schedule, duration, hours, term, shift, onsite, mode, partTime, remoteDay, weekly,
             alternative, remoteTravel, travelLimit, offices, possibleRemote, early, occasional, project, contract, time, nights, studio, noBenefits };
         postingNotesCache.set(opp, notes);
         return notes;
@@ -2507,45 +2691,56 @@
 
     // Some education alternatives occupy two lines, while others sit inside
     // a flattened list. Quote both routes together, with a clear end boundary.
-    function educationAlternative(opp, line, lines, following) {
+    function educationAlternative(opp, line, lines, following, previous) {
         const next = lines[following] || '';
         const degree = line.replace(/^(?:[•·-]\s*)?(?:You Have:?\s+)?/i, '');
-        const continues = text => {
-            const plain = (text || '').replace(/^[•·-]\s*/, '');
-            return qualificationContinues.test(plain) ||
-                /^(?:provided|when|without|subject to|conditions? apply|this applies|for (?:those|positions?)|and|but|not|instead|applicable only|upon approval)\b/i.test(plain);
-        };
         if (/^(?:bachelor[’']s? degree|BA\/BS|BS\/BA)\b/i.test(degree) &&
             /^(?:Equivalent (?:work |professional )?experience is acceptable|Will accept (?:(?:any|a) )?(?:suitable )?combination of education, experience and training)\.?$/i.test(next)) {
             let after = following + 1;
             while (after < lines.length && !lines[after].trim()) after++;
-            if (!continues(lines[after])) return degree.replace(/\.?$/, '.') + ' ' + next;
+            if (!qualificationContinuation(lines[after])) return degree.replace(/\.?$/, '.') + ' ' + next;
             return;
         }
-        if (continues(next)) return;
+        if (qualificationContinuation(next)) return;
         // postingLines can replace the whole list with a sample instruction.
         // Inspect the original only at the matching qualifications boundary.
         if (line === 'Writing sample required.') {
             const flat = listingDescription(opp).replace(/\s+/g, ' ');
-            const match = flat.match(/\bWhat You[’']ll Need: ([^.!?]{1,1400}) (Four[- ]year college degree, preferably in [^.!?]{3,70} or the equivalent work experience) Writing sample is required Location:/i);
-            if (match && !/\b(?:if|unless|except|without|optional|preferred|not|only|otherwise|no)\b/i.test(match[1])) return match[2];
+            const list = flat.match(/\bWhat You[’']ll Need: ([^.!?]{1,1400}?)[.;]? (?=Four[- ]year college degree\b)/i);
+            if (list && !conditionalQualification.test(list[1]) && !optionalQualification.test(list[1]) && !/\bwithout\b/i.test(list[1])) {
+                const start = list.index + list[0].length;
+                return completeListItem(flat.slice(start), /^(Four[- ]year college degree, preferably in [^.!?]{3,70} or the equivalent work experience)\b/i);
+            }
             return;
         }
         if (/^(?:BA\/BS|BS\/BA)\b.* preferred or equivalent in experience\.?$/i.test(degree)) return degree;
 
-        // Match the end of an experience alternative only at a new bullet,
-        // skill or benefits heading. Another word could qualify the offer.
         if (/\b(?:preferred|desired|without|a plus|nice to have)\b[^!?]{0,950}\bdegree\b/i.test(line)) return;
-        const bullet = line.match(/\bRequirements:\s+·\s+(Bachelor[’']s? degree [^·.!?]{3,120} or equivalent experience may substitute)\s+·/i);
-        if (bullet) return bullet[1];
-        if (/^You Have: (?:BA\/BS|BS\/BA)\b/i.test(line)) {
-            return degree.match(/^(?:BA\/BS|BS\/BA) [^.!?]{3,115} or equivalent (?:work )?experience(?= Fully Bilingual\b)/i)?.[0];
+        line = line.replace(/\b(You Have|Requirements):; /i, '$1: ');
+        const intro = listSection(previous, /\b(?:You Have|Requirements):/i);
+        if (intro && /^(?:BA\/BS|BS\/BA|A university degree|Bachelor[’']s? degree)\b/i.test(line)) {
+            // postingLines consumes bullets and line endings. At a
+            // standalone requirements label, preserve explicit separators.
+            if (/^Requirements:$/i.test(intro)) {
+                const marked = listingDescription(opp).replace(/\s*[\n·•▪●;.]\s*/g, ' · ').replace(/\s+/g, ' ');
+                const start = marked.indexOf(intro + ' · ' + line.replace(/\.$/, '') + ' · ');
+                if (start < 0) return;
+                line = marked.slice(start);
+            } else {
+                line = intro + ' ' + line;
+            }
+        }
+        if (/\bRequirements:\s+(?:[·•▪●]\s+)?Bachelor/i.test(line)) {
+            return completeListItem(line, /\bRequirements:\s+(?:[·•▪●]\s+)?(Bachelor[’']s? degree [^·.!?]{3,120} or equivalent experience may substitute)\b/i, next);
+        }
+        if (/^You Have: (?:[·•▪●;] )?(?:BA\/BS|BS\/BA)\b/i.test(line)) {
+            return completeListItem(line.replace(/^You Have: (?:[·•▪●;] )?/i, ''), /^((?:BA\/BS|BS\/BA) [^.!?]{3,115} or equivalent (?:work )?experience)\b/i, next);
         }
         if (/^Requirements & Skills\b/i.test(line)) {
-            return line.match(/\b(Bachelor[’']s? degree in [^.!?]{3,86} or an equivalent combination of education and work-related experience) (?=Flexible to work\b)/i)?.[1];
+            return completeListItem(line, /\b(Bachelor[’']s? degree in [^.!?]{3,86} or an equivalent combination of education and work-related experience)\b/i, next);
         }
-        const skills = line.match(/\bYou Have: (.{1,980}?) Our Benefits\b/i)?.[1];
-        return skills?.match(/\bA university degree -OR- (?:relevant )?professional experience$/i)?.[0];
+        const skills = (line + ' ' + next).match(/\bYou Have: .{1,980}? Our [A-Z][a-z]+(?: [A-Z][a-z]+|:)/)?.[0];
+        if (skills) return completeListItem(skills, /\b(A university degree -OR- (?:relevant )?professional experience)\b/i);
     }
 
     // Look for one more screening detail when a reader opens the listing.
@@ -2579,11 +2774,11 @@
             const next = allLines[following] || '';
             const soft = /^(?:preferred|desired|optional|nice to have)\b/i.test(section);
             if (!education && !shownDegree && !soft && /\b(?:degree|BA\/BS|BS\/BA)\b|^Writing sample required\.$/i.test(line) &&
-                !/[!?]|\b(?:no|never|waived|if|unless|except|only|not|instead|optional|otherwise|provided|subject to|rather than|in lieu of)\b/i.test(line)) {
+                !conditionalQualification.test(line)) {
                 let prior = i - 1;
                 while (prior >= 0 && !allLines[prior].trim()) prior--;
                 const conditional = /^(?:if|otherwise|unless|except|only|preferred|optional|nice to have|desired)\b/i.test(allLines[prior] || '');
-                const route = !conditional && educationAlternative(opp, line, allLines, following);
+                const route = !conditional && educationAlternative(opp, line, allLines, following, allLines[prior]);
                 if (route && route.length <= 170 && !/\bwithout\b/i.test(route) &&
                     !allLines.some(part => /\b(?:no|without|waived|optional)\b[^.!?]{0,40}\bdegree\b|\bdegree\s+(?:(?:is )?not (?:needed|required)|waived)\b/i.test(part))) {
                     education = route.replace(/\.?$/, '.');
@@ -2595,7 +2790,7 @@
             const folded = line.match(/\bQualifications:\s*((?:one|two|three|four|five|six|seven|eight|nine|ten) to \w+ years? of experience [^.!?]{20,190}\.)/i);
             const wording = folded?.[1] || line.replace(/^(?:[•·-]\s*)?(?:(?:Education(?:\/Experience)?|Qualifications|You Have):?\s+)?(?:[•·-]\s*)?/i, '');
             if (!wording || /[!?]|\b(?:no|never|waived|unless|except|rather than|not (?!including intern)|doesn.t require)\b/i.test(wording)) continue;
-            if (!education && !shownDegree && diploma.test(wording) && wording.length <= 170 &&
+            if (!education && !shownDegree && diploma.test(wording) && !qualificationContinuation(next) && wording.length <= 170 &&
                 /\bor (?:(?:an? )?equivalent|relevant (?:professional )?work experience)\b/i.test(wording) &&
                 !/\b(?:without|may substitute)\b/i.test(wording)) {
                 const optional = soft && !optionalQualification.test(wording);
@@ -4180,8 +4375,8 @@
         }
         if (notes.noBenefits && !conditions.includes('fixedterm')) conditions.push('fixedterm');
         if (!conditions.includes('temporary') && conditions.some(type => type.endsWith('term'))) conditions.push('temporary');
-        const hybrid = /\bhybrid(?:[- ]permitted| (?:position|schedule|work model|work arrangement|workplace)| \d\s*(?:x|days?))\b|#li-hybrid\b/i;
-        if (!excludedHybrid.test(text) && (/\bhybrid\b/.test(location) || hybrid.test(text) || hybridSchedule.test(text)
+        const hybrid = /\bhybrid(?:[- ]permitted| (?:position|schedule|work model|work arrangement|workplace)| \d\s*(?:x|days?))\b/i;
+        if (!excludedHybrid.test(text) && (/\bhybrid\b/.test(location) || hybrid.test(text) || notes.employerHybrid || hybridSchedule.test(text)
             || notes.mode && workMode(notes.mode) === 'Hybrid' || notes.remoteDay || notes.alternative?.hybrid)) conditions.push('hybrid');
         if (notes.possibleRemote) conditions.push('remote');
         if (postingNotes(opp).onsite) conditions.push('onsite');
