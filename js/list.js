@@ -813,6 +813,32 @@
         return cardPayCache.get(opp);
     }
 
+    // Keep an explicit pay period even when the dollar range is compacted.
+    // A nearby annual bonus or an unrelated office's quote is not evidence.
+    function hasAnnualQuote(opp, raw) {
+        if (!raw || otherCurrency.test(raw) || nonAnnualRate.test(raw)) return false;
+        const bounds = annualBounds(opp, raw);
+        if (!bounds) return false;
+        if (/(?:\(yearly\)|per year|annually|\/yr)$/i.test(raw)) return true;
+        const text = listingDescription(opp).replace(/\s+/g, ' ');
+        if (!/\b(?:annual(?:ly)?|per year)\b/i.test(text)) return false;
+        const range = /\$(\d[\d,]*(?:\.\d{1,2})?) *(?:[-–—]|to) *\$?(\d[\d,]*(?:\.\d{1,2})?)(?![.,]\d|\w)(?: USD\b)?/gi;
+        for (const match of text.matchAll(range)) {
+            if (!bounds.every((n, i) =>
+                Number(match[i + 1].replace(/,/g, '')) === Number(n))) continue;
+            const before = text.slice(Math.max(0, match.index - 100), match.index);
+            const after = text.slice(match.index + match[0].length, match.index + match[0].length + 55);
+            if (otherCurrency.test(before.slice(-5) + '$') || /\bNZD? ?$/i.test(before) ||
+                /^ *(?:CAD|AUD|NZD|EUR|GBP|INR|JPY|MXN)\b/i.test(after)) continue;
+            if (/\b(?:bonus|incentive|stipend|commission|equity|benefits?|budget|reimbursement|expenses?)\b[^.!?;]{0,28}$/i.test(before)) continue;
+            if (/^ (?:per (?:hour|day|week|month|shift|project)|hourly|weekly|monthly)\b|^\/\s*(?:hr|day|wk|mo)\b/i.test(after)) continue;
+            const follows = /^ (?:(?:annually|per year)\b|annual(?: base)?(?=[.,;:]|$| the actual salary\b))/i;
+            const precedes = /\b(?:annually|annual (?:base )?(?:salary|pay)(?: hiring)?(?: range)?(?: for this (?:role|position))?(?: is(?: between)?)?:?) $/i;
+            if (follows.test(after) || precedes.test(before)) return true;
+        }
+        return false;
+    }
+
     function computeCardPay(opp) {
         const raw = listedPay(opp);
         let label = formatSalary(opp.salary_min, opp.salary_max, raw);
@@ -831,6 +857,7 @@
                 || /\b(?:hiring|salary|pay) range\b[^.!?]{0,115}\$\d[\d,]+\s+per year\b/i.test(listingDescription(opp));
             if (annual) label += '/yr';
         }
+        if (!/\b(?:annual|yearly|per year)\b|\/yr\b/i.test(label) && hasAnnualQuote(opp, raw)) label += '/yr';
         // Keep qualifications with the amount on cards, overlays and shared links.
         const { scope, commission, hourBasis } = payNotes(opp);
         if (scope) return label + ' · ' + scope;
@@ -4321,17 +4348,21 @@
 
     // Structured salary bounds may be rounded to whole dollars. Use the
     // employer's exact upper figure when present and reject conflicting ranges.
-    function annualMaximum(opp, raw) {
+    function annualBounds(opp, raw) {
         const low = Number(opp.salary_min);
         const high = Number(opp.salary_max);
         if (!(high >= 10000 && high < 10000000) || !(low > 0 && low <= high) || nonAnnualRate.test(raw)) return null;
-        if (!raw) return high;
+        if (!raw) return [low, high];
         const range = raw.match(/^\$?([\d,]+(?:\.\d{1,2})?)(?:\s*(?:[-–—]|to)\s*\$?([\d,]+(?:\.\d{1,2})?))?(?:\s*USD)?(?:\s*(?:\(yearly\)|per year|annually|\/yr))?$/i);
         if (!range) return null;
         const quotedLow = Number(range[1].replace(/,/g, ''));
         const quotedHigh = Number((range[2] || range[1]).replace(/,/g, ''));
         return quotedLow <= quotedHigh && Math.round(quotedLow) === low && Math.round(quotedHigh) === high
-            ? quotedHigh : null;
+            ? [quotedLow, quotedHigh] : null;
+    }
+
+    function annualMaximum(opp, raw) {
+        return annualBounds(opp, raw)?.[1] ?? null;
     }
 
     function matchesPay(opp, pay) {
