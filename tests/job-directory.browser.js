@@ -34,7 +34,8 @@ async page => {
         Object.defineProperty(navigator, 'clipboard', {configurable: true, value: clipboard});
     });
     const share = page.locator('#share');
-    const picks = page.locator('#comparisons a');
+    const picks = page.locator('#comparisons a[data-checked]');
+    const salary = page.locator('#comparisons a[href="/jobs/under-100k/"]');
     const visible = page.locator('nav a:visible');
     const layout = async width => check(await page.evaluate(() => {
         const links = Array.from(document.querySelectorAll('a,button')).filter(a => a.getClientRects().length);
@@ -46,7 +47,7 @@ async page => {
     for (const width of [320, 390, 768, 1024, 1440]) {
         await page.setViewportSize({width, height: 800});
         await page.goto(origin + '/jobs/?ref=private&width=' + width + '#notes');
-        check(await visible.count() === 29 && await picks.count() === 5, 'Missing links at ' + width);
+        check(await visible.count() === 29 && await picks.count() === 4 && await salary.isVisible(), 'Missing links at ' + width);
         await layout(width);
         const data = await page.evaluate(() => ({
             title: document.querySelector('h1').textContent,
@@ -93,16 +94,16 @@ async page => {
         await move(cutoff, 'visibilitychange');
         check(!await picks.nth(index).isVisible(), 'Still visible ' + path);
     }
-    check(!await page.locator('#comparisons').isVisible() && await visible.count() === 24, 'Expired section');
+    check(await salary.isVisible() && await visible.count() === 25, 'Only the salary link should remain');
     await move(Date.parse(times[0][1]) - 1, 'pageshow');
-    check(!await page.locator('#comparisons').isVisible(), 'Future issue');
+    check(await salary.isVisible() && await visible.count() === 25, 'Future issue');
     await move(Date.parse(times[0][1]), 'pageshow');
-    check(await visible.count() === 25, 'First issue missing');
+    check(await visible.count() === 26, 'First issue missing');
     await page.evaluate(() => { window.now += 48 * 60 * 60 * 1000; document.querySelector('#comparisons a').click(); });
     check(page.url().endsWith('/jobs/?ref=private&width=1440#notes') && !await picks.first().isVisible(), 'Stale click');
     noScript = true;
     await page.goto(origin + '/jobs/');
     check(await visible.count() === 24 && !await share.isVisible(), 'No-script navigation failed');
     check(!errors.length && !extra.length, JSON.stringify({errors, extra}));
-    return {widths: 5, searches: 24, comparisons: times.length, errors, extra};
+    return {widths: 5, searches: 24, comparisons: times.length + 1, errors, extra};
 }

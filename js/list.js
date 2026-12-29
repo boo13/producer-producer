@@ -5096,7 +5096,7 @@
     // Keep employer selections within the searches they answer. Retire
     // their links even if the visitor leaves the tab open.
     const producerSelections = [
-        { path: 'under-100k', label: 'Under $100k', checked: '2026-12-28T21:01:45Z' },
+        { path: 'under-100k', label: 'Under $100k' },
         { path: 'local-producers', label: 'Local jobs', checked: '2026-12-28T22:17:49Z' },
     ];
     const producerComparisons = [
@@ -5129,7 +5129,7 @@
         const link = document.createElement('a');
         link.className = 'pp-browse-all pp-selection';
         link.href = '/jobs/' + selection.path + '/';
-        link.dataset.selectionChecked = selection.checked;
+        if (selection.checked) link.dataset.selectionChecked = selection.checked;
         link.textContent = label;
         link.addEventListener('click', event => {
             updateSelectionLinks();
@@ -5154,7 +5154,8 @@
             const pay = state.search.trim() && paySearch(state.search);
             const producer = (state.category === 'producer' && !pay?.query) ||
                 (state.category === 'all' && /^producers?$/i.test(pay?.query || ''));
-            if (producer && pay?.ceiling && pay.unit === 'yr' && pay.amount === 100000) {
+            if (producer && pay?.under && pay.unit === 'yr' && pay.amount === 100000 &&
+                !state.includeOlder && state.sort === 'recommended') {
                 container.appendChild(producerSelectionLink(producerSelections[0], 'See producer jobs under $100k'));
                 updateSelectionLinks();
             }

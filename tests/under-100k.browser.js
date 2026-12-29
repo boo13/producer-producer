@@ -16,6 +16,7 @@ async page => {
         const url = new URL(route.request().url());
         if (url.origin === origin) return route.continue();
         if (url.hostname === 'fonts.googleapis.com') return route.fulfill({contentType:'text/css',body:''});
+        if (url.pathname === '/v1/opportunities/producer-pay') return route.fulfill({status: 404, json: {detail: 'Not Found'}});
         reached.push([url.href, route.request().headers().referer]);
         return route.fulfill({contentType:'text/html',body:'Employer'});
     });

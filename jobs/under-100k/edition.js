@@ -3,8 +3,6 @@
     const expired = document.getElementById('expired');
     const share = document.getElementById('share');
     const status = document.getElementById('status');
-    const checked = Date.parse(edition.dataset.checked);
-    const limit = checked + 48 * 60 * 60 * 1000;
     const url = document.querySelector('link[rel="canonical"]').href;
     const canShare = navigator.share || navigator.clipboard?.writeText;
     let timer;
@@ -14,10 +12,12 @@
     function refresh() {
         clearTimeout(timer);
         const now = Date.now();
-        let next = limit;
+        let next = Infinity;
         for (const article of edition.querySelectorAll('article')) {
-            const end = article.dataset.until ? Date.parse(article.dataset.until) : limit;
-            article.hidden = !(checked <= now && now < limit && now < end);
+            const checked = Date.parse(article.dataset.checked || edition.dataset.checked);
+            const limit = checked + 48 * 60 * 60 * 1000;
+            const end = article.dataset.until ? Math.min(limit, Date.parse(article.dataset.until)) : limit;
+            article.hidden = !(checked <= now && now < end);
             if (!article.hidden) next = Math.min(next, end);
         }
         for (const section of edition.querySelectorAll('section')) {
@@ -51,7 +51,17 @@
             if (error.name !== 'AbortError') status.textContent = 'Copy this link to share it. ' + url;
         }
     });
-    window.addEventListener('pageshow', refresh);
-    document.addEventListener('visibilitychange', refresh);
-    refresh();
+    function start() {
+        window.addEventListener('pageshow', refresh);
+        document.addEventListener('visibilitychange', refresh);
+        refresh();
+    }
+
+    if (edition.hasAttribute('data-live-pay')) {
+        // On a failed request keep the original dated selection, subject to
+        // the same application deadlines and 48-hour limit as every edition.
+        import('./producer-pay.js?v=8faf8476475ca761').then(module => module.loadProducerPay(edition)).catch(() => {}).finally(start);
+    } else {
+        start();
+    }
 })();

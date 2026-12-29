@@ -98,7 +98,7 @@ async page => {
         check(await browse.count() === 1 && await browse.getAttribute('href') === '/jobs/', 'Missing directory');
         await browse.click();
         await page.waitForURL(published + '/jobs/');
-        const shortcuts = await page.locator('nav a:not([data-checked])').evaluateAll(links => links.map(a => a.pathname).sort());
+        const shortcuts = await page.locator('nav:not(#comparisons) a').evaluateAll(links => links.map(a => a.pathname).sort());
         check(shortcuts.join() === routes.map(([slug]) => '/jobs/' + slug + '/').sort().join(), 'Directory differs from searches');
         check(requests.join() === 'pass', 'Directory fetched listings');
         requests.length = 0;
