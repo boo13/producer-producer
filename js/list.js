@@ -4428,11 +4428,33 @@
             sort: field === 'posted_date' ? 'posted' : 'newest' };
     }
 
+    // A request to see a figure is different from a threshold. A regional
+    // quote or an amount without a period is still useful when left labeled.
+    const listedPayPhrase = new RegExp([
+        /(?:^|\s)(?:(?:jobs?|roles?|positions?)\s+)?(with\s+(?:a\s+)?)?/,
+        /(?:(listed|posted|disclosed)\s+)?(?:(pay|salary)|(hourly|daily|weekly)\s+(?:pay|rates?))/,
+        /(?:\s+(listed|posted|disclosed))?(?=$|\s+(?:in|near|at|for|remote|hybrid|onsite)\b)/,
+    ].map(part => part.source).join(''), 'i');
+    function listedPaySearch(input) {
+        if (/[\d$]/.test(input)) return null;
+        // Recognize "with pay", "salary listed" or "hourly rate". Keep
+        // a bare "hourly" work type and phrases like "pay transparency" intact.
+        const query = input.match(listedPayPhrase);
+        if (!query) return null;
+        const [phrase, withPay, before, pay, period, after] = query;
+        if (!withPay && !before && !period && !after) return null;
+        if (/\b(?:without|no|not|unpaid|avoid|except|excluding)\s*$/i.test(input.slice(0, query.index))) return null;
+        const listed = (pay || period).toLowerCase();
+        const label = { pay: 'Pay listed', salary: 'Salary listed', hourly: 'Hourly pay', daily: 'Daily pay', weekly: 'Weekly pay' };
+        return { listed, label: label[listed], query: input.replace(phrase, ' ').trim() };
+    }
+
     // A minimum uses the starting rate. An explicit upper bound checks the whole range.
     // Parse the units and punctuation before normalizing search text.
     function paySearch(value) {
         const text = String(value || '').trim();
         const numbers = [...text.matchAll(/(^|\s|[<>=≥≤])(\$?)((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(?:\s*(k\b))?(?=\s|[+/,]|$)/gi)];
+        if (!numbers.length) return listedPaySearch(text);
         if (numbers.length !== 1) return null;
         const [match, boundary, symbol, number, thousands] = numbers[0];
         // In production, a day rate is a pay unit. “Daily news” is a format.
@@ -4466,6 +4488,9 @@
         const daily = /\b(?:day|daily)\b/i.test(period);
         const annual = /\b(?:annual|annually|yearly|year|yr|annum)\b/i.test(period);
         if ((hourly && daily) || ((hourly || daily) && annual)) return null;
+        // Do not discard a second, incompatible period after an explicit unit.
+        if ((hourly || daily) && /^(?:annual(?:ly)?|yearly|year|yr)\b/i.test(tail)) return null;
+        if (annual && /^(?:hourly|daily|hours?|days?|hrs?)\b/i.test(tail)) return null;
         const unit = hourly ? 'hr' : daily ? 'day' : 'yr';
         const amount = Math.round(Number(number.replace(/,/g, '')) * (thousands ? 100000 : 100)) / 100;
         if (!(amount > 0) || (unit === 'yr' ? amount < 10000 || amount > 9999999 : amount > 99999)) return null;
@@ -4497,8 +4522,53 @@
         return annualBounds(opp, raw)?.[1] ?? null;
     }
 
+    const payPeriod = {
+        hour: 'hourly', hr: 'hourly', hourly: 'hourly', day: 'daily', daily: 'daily',
+        wk: 'weekly', week: 'weekly', weekly: 'weekly', year: 'salary', yr: 'salary',
+        yearly: 'salary', annually: 'salary', annual: 'salary',
+    };
+    const rateNumber = /((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)/.source;
+    const rateUnits = /(?:(?:per\s+|\/\s*)(hour|hr|day|week|wk|month|mo|year|yr)|(hourly|weekly|daily|monthly|annually|yearly|annual))?/.source;
+    const quotedRate = new RegExp('^\\$\\s*' + rateNumber + '(?:\\s*(?:[-–—]|to)\\s*\\$?' + rateNumber +
+        '|\\+)?\\s*(?:(?:USD|CAD|AUD|EUR|GBP|INR|MXN|JPY)\\s*)?' + rateUnits + '$', 'i');
+    function disclosedRate(raw) {
+        // A foreign quote counts as information. Leave its original currency
+        // on the card and keep it out of dollar comparisons.
+        const amount = raw
+            .replace(/^(?:USD|CAD|AUD|EUR|GBP|INR|MXN|JPY)\s+(?=\$|[£€¥])/i, '')
+            .replace(/^(?:(?:CA|C|AU)\$|[£€¥])/i, '$').match(quotedRate);
+        if (!amount) return null;
+        const start = Number(amount[1].replace(/,/g, ''));
+        const end = Number((amount[2] || amount[1]).replace(/,/g, ''));
+        if (!(start > 0 && end >= start && Number.isFinite(end))) return null;
+        const unit = (amount[3] || amount[4] || '').toLowerCase();
+        return { start, end, kind: payPeriod[unit] || 'amount' };
+    }
+
+    function listedPayKind(opp) {
+        const raw = listedPay(opp);
+        const low = Number(opp.salary_min || 0);
+        const high = Number(opp.salary_max || 0);
+        if (officePay(opp) || annualBounds(opp, raw)) return 'salary';
+        if (![low, high].every(Number.isFinite) || low < 0 || high < 0 || (low && high && high < low)) return '';
+        if (!raw && (low || high) && [low, high].every(n => !n || (n >= 10000 && n < 10000000))) return 'salary';
+        const quote = disclosedRate(raw);
+        if (!quote) return '';
+        // Some imports contain annualized bounds for an actual hourly
+        // quote. Prefer the explicit rate. An unlabeled conflicting range
+        // cannot override a different figure printed on the card.
+        if ((low || high) && !nonAnnualRate.test(raw) &&
+            ((low && Math.round(quote.start) !== low) || (high && Math.round(quote.end) !== high))) return '';
+        return quote.kind;
+    }
+
     function matchesPay(opp, pay, intent = {}) {
         const markets = officePay(opp);
+        if (pay.listed) {
+            if (markets && !relevantRanges(markets, intent).length) return false;
+            const kind = listedPayKind(opp);
+            return pay.listed === 'pay' ? Boolean(kind) : kind === pay.listed;
+        }
         if (markets) {
             if (pay.unit !== 'yr') return false;
             // With no single market selected, every possible office must pass.
@@ -4526,11 +4596,10 @@
             }
         } else {
             // A quoted day or hour is never estimated from an annual total.
-            const rate = raw.match(/^\$([\d,]+(?:\.\d{1,2})?)(?:\s*(?:[-–—]|to)\s*\$?([\d,]+(?:\.\d{1,2})?)|\+)?\s*(?:USD\s*)?(?:per\s+|\/\s*)(hour|hr|day)$/i);
-            if (!rate || (rate[3].toLowerCase() === 'day') !== (pay.unit === 'day')) return false;
-            start = Number(rate[1].replace(/,/g, ''));
-            const maximum = rate[2] ? Number(rate[2].replace(/,/g, '')) : start;
-            if (!(maximum >= start)) return false;
+            const rate = disclosedRate(raw);
+            if (!rate || rate.kind !== (pay.unit === 'day' ? 'daily' : 'hourly')) return false;
+            start = rate.start;
+            const maximum = rate.end;
             if (pay.ceiling) {
                 if (raw.includes('+')) return false;
                 return pay.under ? maximum < pay.amount : maximum <= pay.amount;
@@ -5922,7 +5991,7 @@
 
     function renderVisibleCounts(listings) {
         const employers = new Set(listings.map(job => job.company_name?.trim()).filter(Boolean));
-        const paid = listings.filter(job => Boolean(job.salary_min || job.salary_max || job.salary_raw?.trim()));
+        const paid = listings.filter(listedPayKind);
         const recent = listings.filter(job => {
             const age = jobAge(job);
             return age !== null && age < 7;
