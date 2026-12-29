@@ -18,7 +18,7 @@ async page => {
         return route.abort();
     });
     await page.addInitScript(() => {
-        window.now = Date.parse('2026-12-29T01:00:00Z');
+        window.now = Date.parse('2026-12-29T05:30:00Z');
         Date.now = () => window.now;
         window.sent = [];
         const width = Number(new URLSearchParams(location.search).get('width'));
@@ -47,7 +47,7 @@ async page => {
     for (const width of [320, 390, 768, 1024, 1440]) {
         await page.setViewportSize({width, height: 800});
         await page.goto(origin + '/jobs/?ref=private&width=' + width + '#notes');
-        check(await visible.count() === 29 && await picks.count() === 4 && await salary.isVisible(), 'Missing links at ' + width);
+        check(await visible.count() === 30 && await picks.count() === 5 && await salary.isVisible(), 'Missing links at ' + width);
         await layout(width);
         const data = await page.evaluate(() => ({
             title: document.querySelector('h1').textContent,

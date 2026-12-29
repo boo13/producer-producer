@@ -5234,6 +5234,7 @@
     const producerSelections = [
         { path: 'under-100k', label: 'Under $100k' },
         { path: 'local-producers', label: 'Local jobs', checked: '2026-12-28T22:17:49Z' },
+        { path: 'producer-openings', label: 'Employer picks', checked: '2026-12-29T04:57:09Z' },
     ];
     const producerComparisons = [
         {
