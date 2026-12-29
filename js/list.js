@@ -5088,6 +5088,7 @@
         ['?q=sports+producer&locations=extended', { path: 'sports-producers', title: 'Sports producer jobs' }],
         ['?q=broadcast+news+producer&locations=extended', { path: 'broadcast-producers', title: 'Broadcast news producer jobs' }],
         ['?q=radio+producer&locations=extended', { path: 'radio-producers', title: 'Radio producer jobs' }],
+        ['?q=podcast+producer&locations=extended', { path: 'podcast-producers', title: 'Podcast producer jobs' }],
         ['?q=video+producer&locations=extended', { path: 'video-producers', title: 'Video producer jobs' }],
         ['?q=producer+who+can+shoot+and+edit&locations=extended&older=1', { path: 'shoot-and-edit', title: 'Producers who shoot and edit' }],
         ['?q=producer+who+can+line+produce&locations=extended&older=1', { path: 'line-producing', title: 'Line producing jobs' }],
@@ -5096,6 +5097,7 @@
         ['?q=executive+producer&locations=extended', { path: 'executive-producers', title: 'Executive producer jobs' }],
         ['?q=union+producer&locations=extended', { path: 'union-producers', title: 'Union producer jobs' }],
         ['?q=fixed+term+producer&locations=extended', { path: 'fixed-term-producers', title: 'Fixed-term producer jobs' }],
+        ['?q=temporary+producer&locations=extended', { path: 'temporary-producers', title: 'Temporary producer jobs' }],
         ['?q=producer+%24120k&locations=extended', { path: 'producers-120k', title: 'Producer jobs starting at $120,000 a year' }],
     ]);
 
@@ -5793,8 +5795,12 @@
         score.addEventListener('change', () => commitMinScore(score.value));
         views.appendChild(score);
         const label = document.createElement('span');
-        label.className = 'filter-label';
+        label.className = 'filter-label category-label';
         label.textContent = 'Category';
+        const browse = document.createElement('a');
+        browse.href = '/jobs/';
+        browse.textContent = 'Browse searches';
+        label.appendChild(browse);
         el.appendChild(label);
 
         const categories = document.createElement('div');

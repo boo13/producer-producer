@@ -1085,6 +1085,28 @@ input {
     margin-bottom: 0.75rem;
 }
 
+.category-label {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: .5rem;
+    margin-bottom: .35rem;
+}
+
+.category-label a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 30px;
+    color: var(--ink-body);
+    font: 500 .85rem var(--font-sans);
+    letter-spacing: normal;
+    text-transform: none;
+    text-underline-offset: .2em;
+}
+
+.category-label a:hover { color: var(--accent); }
+.category-label a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
 .slider-container {
     display: flex;
     align-items: center;
@@ -2159,8 +2181,13 @@ input {
 }
 
 .m-filters .filter-label {
-    margin: 0.35rem 0 0;
+    margin: 0;
     font-size: 0.79rem;
+}
+
+.m-filters .category-label a {
+    min-height: 40px;
+    font-size: .9rem;
 }
 
 .m-filters .city-settings {
