@@ -166,6 +166,32 @@ async page => {
             await page.goto(preview + '?private=1#private', { waitUntil: 'commit' });
             await page.waitForURL(target);
             check(await readBoard() === original, 'Different results ' + slug);
+            const label = page.locator('#mobile-browse .pp-search-label');
+            const compact = { 'shoot-and-edit': 'Shoot and edit', 'line-producing': 'Line produce',
+                'broadcast-producers': 'Broadcast news' }[slug];
+            if (mobile && compact) {
+                const input = page.locator('#mobile-browse .listing-search');
+                const full = new URL(target).searchParams.get('q');
+                check(await label.innerText() === compact && await label.evaluate(el =>
+                    el.scrollWidth <= el.clientWidth + 1 && el.getAttribute('aria-hidden') === 'true'), 'Clipped search ' + slug);
+                check(await input.inputValue() === full, 'Lost the original query');
+                if (slug === 'line-producing') {
+                    await page.emulateMedia({ forcedColors: 'active' });
+                    check(!await label.isVisible() && await input.evaluate(el =>
+                        getComputedStyle(el).color !== 'rgba(0, 0, 0, 0)'), 'Overlapping high-contrast search');
+                    await page.emulateMedia({ forcedColors: 'none' });
+                }
+                await input.click();
+                check(!await label.isVisible() && await input.evaluate(el =>
+                    getComputedStyle(el).color !== 'rgba(0, 0, 0, 0)'), 'Hidden query when typing');
+                await input.press('Enter');
+                check(await readBoard() === original && await share.getAttribute('href') === preview, 'Editing changed the link');
+                await input.fill('producer');
+                await input.press('Enter');
+                check(!await label.isVisible() && await input.inputValue() === 'producer', 'Previous query survived');
+            } else {
+                check(!await label.isVisible(), 'Unexpected abbreviated query ' + slug);
+            }
             checks++;
         }
         for (const query of ['category=producer&q=news', 'min_score=55&category=producer',

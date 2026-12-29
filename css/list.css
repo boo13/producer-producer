@@ -1827,7 +1827,7 @@ input {
     gap: 0.75rem;
     padding-top: 0.85rem;
     border-top: 1px solid var(--rule);
-    font-size: 0.68rem;
+    font-size: 0.75rem;
 }
 
 .pp-swipe-row-pass,
@@ -1840,7 +1840,7 @@ input {
 
 .pp-swipe-row-pass {
     color: var(--neg);
-    opacity: 0.72;
+    opacity: 0.8;
 }
 
 .pp-swipe-row-save {
@@ -2517,6 +2517,39 @@ input {
     .listing-search {
         font-size: 16px;
         padding: 0.4rem 0.5rem;
+    }
+
+    .pp-search-label:not([hidden]) {
+        grid-area: 1 / 1;
+        pointer-events: none;
+        color: var(--ink);
+        font: 500 1rem var(--font-sans);
+        margin-inline: 0.55rem;
+        min-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+    }
+
+    .listing-search.has-short-label {
+        grid-area: 1 / 1;
+    }
+
+    .listing-search.has-short-label:not(:focus) {
+        color: transparent;
+    }
+
+    .listing-search:focus + .pp-search-label {
+        display: none;
+    }
+
+    @media (forced-colors: active) {
+        .pp-search-label:not([hidden]) {
+            display: none;
+        }
+        .listing-search.has-short-label:not(:focus) {
+            color: FieldText;
+        }
     }
 
     .listing-sort,
