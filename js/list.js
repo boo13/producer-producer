@@ -3181,8 +3181,11 @@
         } finally {
             if (generation === locationLoadGeneration) {
                 loadingExtras.delete(field);
+                const needed = needsExtraJobs(field);
+                const restore = needed && readingPosition();
                 syncFilterControls();
-                renderListings();
+                if (needed) renderListings({ more: true });
+                if (restore) restore();
             }
         }
     }
@@ -3704,7 +3707,7 @@
         card.querySelectorAll('[data-status-action]').forEach(button => updateStatusButton(button, status));
     }
 
-    function createListingCard(opp, mode, showOffice, dateSort, searchCity) {
+    function createListingCard(opp, mode, showOffice, dateSort, searchCity, reopen) {
         var wrap = document.createElement('div');
         wrap.className = 'pp-card-wrap';
         wrap.setAttribute('data-opportunity-id', opp.id);
@@ -3960,7 +3963,7 @@
             });
             toggle.setAttribute('aria-expanded', String(expanded));
             // Keep the title in view while revealing newly opened actions near the fold.
-            if (expanded && !state.sharedId && state.statusFilter === 'all') {
+            if (expanded && wrap.isConnected && !state.sharedId && state.statusFilter === 'all') {
                 const feed = mode === 'swipe' ? $id('m-feed') : null;
                 const bounds = feed?.getBoundingClientRect();
                 const bottom = bounds?.bottom ?? window.innerHeight;
@@ -3976,7 +3979,11 @@
         toggle.addEventListener('click', toggleDetails);
         card.appendChild(body);
         wrap.appendChild(card);
-        if (state.sharedId === opp.id) toggleDetails();
+        if (state.sharedId === opp.id || reopen) toggleDetails();
+        if (reopen?.full) {
+            const details = body.querySelector('details.pp-full-description');
+            if (details) details.open = true;
+        }
 
         if (mode === 'swipe' && opp.is_active !== false && state.statusFilter === 'all' && !state.sharedId) {
             var saveStamp = document.createElement('div');
@@ -5927,12 +5934,11 @@
             } else if (wantsRemoteScope(intent)) addSearchAction(options, { expandRemote: true });
         }
         if (!pay) addProducerComparison(options);
-        if (options.childElementCount) {
-            options.appendChild(share);
-            container.appendChild(options);
-        } else {
-            container.appendChild(share);
-        }
+        // A mobile search link can arrive after the first group of jobs.
+        const control = options.childElementCount ? options : share;
+        if (control === options) options.appendChild(share);
+        if (state.isMobile) container.prepend(control);
+        else container.appendChild(control);
     }
 
     function relatedSearch(job) {
@@ -6022,7 +6028,102 @@
         if (focus) focusListing(focus);
     }
 
-    function renderListings() {
+    // The final page can insert results ahead of the reader and replace
+    // the loading caption with filters above the list. Measure before either.
+    function readingPosition() {
+        const feed = state.isMobile ? $id('m-feed') : els.companyList;
+        const focused = document.activeElement?.closest('.pp-card-wrap');
+        if (!feed) return;
+        const focus = feed.contains(focused) ? document.activeElement : null;
+        let active = focus || feed.querySelector('.pp-card-wrap.is-expanded');
+        const bounds = feed.getBoundingClientRect();
+        // While browsing with a finger or wheel, focus may still be on an
+        // earlier job. Anchor a visible result once the reader has scrolled.
+        const topEdge = Math.max(bounds.top, 0);
+        const bottomEdge = Math.min(bounds.bottom, window.innerHeight);
+        const box = active?.getBoundingClientRect();
+        if (bottomEdge > topEdge && (!box || box.bottom < topEdge || box.top > bottomEdge) &&
+            (state.isMobile ? feed.scrollTop > 0 : bounds.top < 0)) {
+            const middle = document.elementFromPoint(bounds.left + bounds.width / 2, (topEdge + bottomEdge) / 2);
+            const visible = middle?.closest('.pp-card-wrap');
+            if (feed.contains(visible)) active = visible;
+        }
+        if (!active) return;
+        const card = active.closest('.pp-card-wrap');
+        const top = active.getBoundingClientRect().top;
+        const id = card.dataset.opportunityId;
+        return () => {
+            const current = card.isConnected ? card :
+                Array.from(feed.querySelectorAll('.pp-card-wrap')).find(row => row.dataset.opportunityId === id);
+            if (!current) return;
+            let target = active;
+            if (focus === active && document.activeElement !== active) {
+                target = current.querySelector('.pp-card-toggle');
+                const action = active.dataset.statusAction;
+                if (action) target = current.querySelector('[data-status-action="' + action + '"]') || target;
+                if (active.matches('summary')) target = current.querySelector('details.pp-full-description summary') || target;
+                if (active.matches('.pp-action-link')) target = current.querySelector('.pp-action-link') || target;
+                if (active.matches('.pp-job-link')) target = current.querySelector('.pp-job-link') || target;
+                target.focus({ preventScroll: true });
+            } else if (current !== card) target = current;
+            const delta = target.getBoundingClientRect().top - top;
+            if (Math.abs(delta) >= 1) (state.isMobile ? feed : window).scrollBy(0, delta);
+        };
+    }
+
+    // Reuse cards only while adding a page to the same results. A filter,
+    // account, city or feed refresh still builds a new list.
+    const pendingCards = new WeakMap();
+
+    function drawCards(host, listings, offices, dateSort, searchCity, more) {
+        const existing = new Map();
+        if (more) {
+            for (const view of host.querySelectorAll('.pp-card-wrap')) {
+                const job = pendingCards.get(view)?.job;
+                if (job) existing.set(job, view);
+            }
+        }
+
+        const waiting = loadingMoreJobs();
+        const mode = state.isMobile ? 'swipe' : 'feed';
+        const cards = listings.map((job, index) => {
+            const old = existing.get(job);
+            // A new result can make a second office or job number essential.
+            const office = offices.has(job.id);
+            const repeated = repeatedTitles.has(job.title);
+            const reference = visibleReferences.has(job.id);
+            const excerpt = searchExcerpts.get(job);
+            const previous = pendingCards.get(old);
+            if (old && previous.office === office && previous.repeated === repeated &&
+                previous.reference === reference && previous.excerpt === excerpt &&
+                previous.dateSort === dateSort && previous.searchCity === searchCity) {
+                existing.delete(job);
+                return old;
+            }
+            const reopen = old?.classList.contains('is-expanded') && {
+                full: old.querySelector('details.pp-full-description')?.open,
+            };
+            const card = createListingCard(job, mode, office, dateSort, searchCity, reopen);
+            if (waiting) pendingCards.set(card, { job, office, repeated, reference, excerpt, dateSort, searchCity });
+            if (!state.isMobile && index < 6 && !more) card.style.animationDelay = index * 25 + 'ms';
+            return card;
+        });
+
+        // Insert new rows around retained controls. Detaching a focused node
+        // (even temporarily) loses keyboard focus and interrupts mobile taps.
+        for (const stale of existing.values()) stale.remove();
+        let next = more && host.querySelector('.pp-card-wrap');
+        const batch = document.createDocumentFragment();
+        for (const card of cards) {
+            if (next === card) {
+                if (batch.childElementCount) host.insertBefore(batch, card);
+                next = card.nextElementSibling;
+            } else batch.appendChild(card);
+        }
+        if (batch.childElementCount) host.appendChild(batch);
+    }
+
+    function renderListings({ more = false } = {}) {
         renderedAt = Date.now();
         searchExcerpts = new WeakMap();
         document.body.classList.toggle('is-shared-job', Boolean(state.sharedId));
@@ -6050,7 +6151,7 @@
             clearListingList();
             var feed = document.getElementById('m-feed');
             if (!feed) return;
-            feed.innerHTML = '';
+            if (!more || !filtered.length || !feed.querySelector('.pp-card-wrap')) feed.innerHTML = '';
             addBrowseAllButton(feed);
             updateSearchLink(filtered);
 
@@ -6072,16 +6173,14 @@
                 return;
             }
 
-            const cards = document.createDocumentFragment();
-            filtered.forEach(opp => cards.appendChild(createListingCard(opp, 'swipe', showOffices.has(opp.id), dateSort, searchCity)));
-            feed.appendChild(cards);
+            drawCards(feed, filtered, showOffices, dateSort, searchCity, more);
             updateMobileCounts();
             return;
         }
 
         if (!els.companyList) return;
         clearMobileFeed();
-        clearListingList();
+        if (!more || !filtered.length || !els.companyList.querySelector('.pp-card-wrap')) clearListingList();
         if (loadingListings && !state.sharedId && !filtered.length && els.skeletonList) {
             els.skeletonList.classList.remove('is-hidden');
             return;
@@ -6099,13 +6198,7 @@
             return;
         }
 
-        const cards = document.createDocumentFragment();
-        filtered.forEach(function(opp, index) {
-            var card = createListingCard(opp, 'feed', showOffices.has(opp.id), dateSort, searchCity);
-            if (index < 6) card.style.animationDelay = index * 25 + 'ms';
-            cards.appendChild(card);
-        });
-        els.companyList.appendChild(cards);
+        drawCards(els.companyList, filtered, showOffices, dateSort, searchCity, more);
     }
 
     function hasOlderResults() {
