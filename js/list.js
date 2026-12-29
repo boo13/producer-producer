@@ -2894,10 +2894,17 @@
                 if (result.status === 'fulfilled') state[pages[i][0]] = result.value;
             });
             missing = missingIds();
-            if (missing.length > 3 && results.some(result => result.status === 'rejected')) {
-                // Avoid a burst of per-job requests when a whole page is down.
-                guestHistoryIncomplete = true;
-                missing.length = 3;
+            if (missing.length && results.some(result => result.status === 'rejected')) {
+                // When every needed page failed, each already exhausted its
+                // public hosts. Let the reader retry instead of repeating the
+                // outage for each tracked ID. Keep any successful page.
+                if (results.every(result => result.status === 'rejected')) {
+                    guestHistoryIncomplete = true;
+                    missing = [];
+                } else if (missing.length > 3) {
+                    guestHistoryIncomplete = true;
+                    missing.length = 3;
+                }
             }
         }
         // Look up only this device's missing listings. Limit concurrent requests

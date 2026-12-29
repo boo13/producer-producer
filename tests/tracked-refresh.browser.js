@@ -10,6 +10,7 @@ async page => {
     let holdPages;
     let pageStarted;
     let requests = [];
+    const outage = { extra: [], older: [] };
     const rows = () => Array.from({ length: 8 }, (_, i) => ({
         id: i + 1, title: 'Producer ' + (i + 1), company_name: 'Studio', city: 'New York', state: 'NY',
         location_raw: 'New York, NY', source: 'greenhouse', is_active: true,
@@ -34,7 +35,12 @@ async page => {
                 await holdPages;
             }
             if (key === 'older' && delayOlder) await delayOlder;
-            if (unavailable && key !== 'main') return json({ detail: 'Unavailable' }, 503);
+            if (unavailable && key !== 'main') {
+                outage[key].push(url.origin);
+                // Let the other feed move to a fallback first.
+                if (key === 'older') await new Promise(resolve => setTimeout(resolve, 60));
+                return json({ detail: 'Unavailable' }, 503);
+            }
             if (key === 'older') return json(jobs.slice(4, 8));
             if (key === 'extra') return json(jobs.slice(1, 4));
             return json(jobs.slice(0, 1));
@@ -71,14 +77,14 @@ async page => {
             await card(id).locator('.pp-match summary').click();
             check((await card(id).locator('.pp-match').innerText()).includes(text), 'Wrong explanation for ' + id);
         };
-        await page.goto(root + '/');
+        await page.goto(root + '/?api=prod');
         await page.evaluate(() => {
             localStorage.clear();
             localStorage.setItem('pp_guest_savedIds', JSON.stringify([1, 2]));
             localStorage.setItem('pp_guest_appliedIds', JSON.stringify([3, 4, 5, 6, 7, 8]));
             localStorage.setItem('pp_guest_passedIds', JSON.stringify([9]));
         });
-        await page.goto(root + '/?locations=extended&older=1');
+        await page.goto(root + '/?api=prod&locations=extended&older=1');
         await card(8).waitFor();
         await status('saved', mobile);
         await reason(2, 'outside');
@@ -101,11 +107,16 @@ async page => {
         await status('applied', mobile);
         await card(8).waitFor();
         requests = [];
+        outage.extra.length = outage.older.length = 0;
+        const hosts = await page.evaluate(() => window.api.baseUrls.slice());
         unavailable = true;
         await refresh(mobile);
         const banner = page.locator(mobile ? '#m-error' : '#error-banner');
         await banner.getByText('Retry').waitFor();
-        check(requests.filter(x => typeof x === 'number').length <= 3, 'Too many requests during outage');
+        check(hosts.length === 3 && outage.extra.join() === hosts.join() && outage.older.join() === hosts.join(),
+            'Parallel pages should try each production host once');
+        check(requests.length === 1 + 2 * hosts.length && requests[0] === 'main' &&
+            !requests.some(id => typeof id === 'number'), 'Per-job requests during a full outage');
         unavailable = false;
         await banner.getByText('Retry').click();
         await card(8).waitFor();
@@ -125,7 +136,7 @@ async page => {
         requests = [];
         const ready = new Promise(resolve => { pageStarted = resolve; });
         holdPages = new Promise(resolve => { resume = resolve; });
-        await page.goto(root + '/?locations=extended&older=1');
+        await page.goto(root + '/?api=prod&locations=extended&older=1');
         await ready;
         await status('applied', mobile);
         await status('all', mobile);
