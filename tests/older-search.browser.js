@@ -23,7 +23,8 @@ async page => {
         url: 'https://example.com/jobs/4',
     };
     let olderRequests = 0;
-    let failOnce = false;
+    const attempts = [];
+    let unavailable = false, dropPrimary = false;
     await page.addInitScript(() => {
         window.shares = [];
         Object.defineProperty(navigator, 'share', { value: async value => window.shares.push(value) });
@@ -38,7 +39,11 @@ async page => {
         if (path === '/opportunities/feed') {
             if (url.searchParams.get('window') === 'older') {
                 olderRequests++;
-                if (failOnce) { failOnce = false; return json({ detail: 'Unavailable' }, 503); }
+                attempts.push(url.origin);
+                if (unavailable || dropPrimary) {
+                    dropPrimary = false;
+                    return json({ detail: 'Unavailable' }, 503);
+                }
                 return json([older]);
             }
             return json(url.searchParams.get('filter_status') === 'exception' ? regional : [{ ...base, id: 1 }]);
@@ -64,17 +69,25 @@ async page => {
         await include.waitFor();
         check(await include.textContent() === 'Include older posts', 'No clear action for an older role');
         check(olderRequests === before && !new URL(page.url()).searchParams.has('older'), 'Older requests started without a click');
-        failOnce = mobile;
+        // A single 503 now recovers on another public host. Only a failure
+        // across all hosts should require an explicit retry by the reader.
+        const hosts = await page.evaluate(() => window.api.baseUrls.slice());
+        check(hosts.length >= 2, 'Public fallback hosts missing');
+        unavailable = mobile;
+        dropPrimary = !mobile;
         await include.focus();
         await page.keyboard.press('Enter');
         if (mobile) {
             const retry = page.locator('#m-error .listing-retry');
             await retry.waitFor();
             check(!(await include.count()), 'Empty suggestion shown during failure');
+            check(attempts.slice(before).join() === hosts.join(), 'Older failure skipped a host or retried one twice');
+            unavailable = false;
             await retry.click();
         }
         await card(4).waitFor();
-        check(olderRequests === before + (mobile ? 2 : 1), 'Older feed was requested more than necessary');
+        const expected = mobile ? [...hosts, hosts[0]] : hosts.slice(0, 2);
+        check(attempts.slice(before).join() === expected.join(), 'Older posts retry order: ' + attempts.slice(before));
         const params = new URL(page.url()).searchParams;
         check(params.get('older') === '1' && params.get('q') === query && params.get('sort') === 'pay' &&
             params.get('locations') === 'extended' && params.get('category') === 'producer' && params.get('min_score') === '70',

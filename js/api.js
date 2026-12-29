@@ -301,9 +301,14 @@ class APIClient {
 
         const triedBaseUrls = [];
         const maxAttempts = Math.max(this.baseUrls.length, 1);
+        // Regional jobs, older posts and tracked jobs can load in parallel.
+        // Another request must not move this one past a host it hasn't tried
+        // or back to one it already tried. Remember only a validated reply.
+        const publicHosts = publicRead ? [this.baseUrl, ...this.baseUrls.filter(url => url !== this.baseUrl)] : null;
 
         for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-            const activeBaseUrl = this.baseUrl;
+            const activeBaseUrl = publicRead ? publicHosts[attempt] : this.baseUrl;
+            const tryNext = () => publicRead ? attempt + 1 < publicHosts.length : this.switchToNextBaseUrl(activeBaseUrl);
             triedBaseUrls.push(activeBaseUrl);
 
             const url = `${activeBaseUrl}${endpoint}`;
@@ -314,7 +319,7 @@ class APIClient {
             };
 
             // Add auth token if available
-            if (this.token) {
+            if (this.token && !publicRead) {
                 headers['Authorization'] = `Bearer ${this.token}`;
             }
 
@@ -334,7 +339,7 @@ class APIClient {
                 // The host can fail on a later regional or older page even after
                 // the first public page succeeded. Never retry writes or a 429.
                 if (publicRead && [502, 503, 504].includes(response.status)) {
-                    if (this.switchToNextBaseUrl(activeBaseUrl)) continue;
+                    if (tryNext()) continue;
                     badPublicReply = true;
                 }
                 // Handle 401 Unauthorized. Auth verification endpoints return
@@ -351,21 +356,25 @@ class APIClient {
                     // Only a specific job response establishes that a posting is missing.
                     const detail = typeof data === 'string' ? data : data?.detail;
                     if (typeof detail !== 'string' || !/^(?:Opportunity not found|Closed)\.?$/i.test(detail.trim())) {
-                        if (publicRead && this.switchToNextBaseUrl(activeBaseUrl)) continue;
+                        if (publicRead && tryNext()) continue;
                         badPublicReply = publicRead;
                         throw new Error('Could not read the job response.');
                     }
-                    if (initialRead) this.baseUrlResolved = true;
+                    if (publicRead) {
+                        this.baseUrl = activeBaseUrl;
+                        this.baseUrlResolved = true;
+                    }
                 }
                 if (publicRead && response.ok) {
                     // A gateway can return a maintenance page with HTTP 200.
                     const valid = isFeed ? Array.isArray(data) : data?.id === Number(endpoint.split('/').pop()) &&
                         typeof data.is_active === 'boolean' && data.filter_status !== undefined;
                     if (!valid) {
-                        if (this.switchToNextBaseUrl(activeBaseUrl)) continue;
+                        if (tryNext()) continue;
                         badPublicReply = publicRead;
                         throw new Error('Could not read the job response.');
                     }
+                    this.baseUrl = activeBaseUrl;
                     this.baseUrlResolved = true;
                 }
 
@@ -378,7 +387,7 @@ class APIClient {
                 return data;
             } catch (err) {
                 const networkError = !err.status && isNetworkError(err);
-                if (networkError && this.switchToNextBaseUrl(activeBaseUrl)) continue;
+                if (networkError && tryNext()) continue;
                 if ((initialRead && (isFeed || err.status !== 404)) || badPublicReply || (publicRead && networkError)) {
                     // A user-initiated retry should start from the first host again.
                     this.baseUrl = this.baseUrls[0];
