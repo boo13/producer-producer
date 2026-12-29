@@ -4120,6 +4120,40 @@
         return null;
     }
 
+    // Only an explicit choice of a place or remote work is a union.
+    // Use the same office names and state rules as an ordinary place search.
+    function remoteAlternative(text, listings) {
+        if (!text.includes(' or ') || /\bremote interviews?\b/.test(text)) return null;
+        const choice = text.match(/\b(?:or remote|remote or)\b/);
+        if (!choice) return null;
+        const before = text.slice(0, choice.index).trim();
+        const after = text.slice(choice.index + choice[0].length).trim();
+        const cityFirst = choice[0] === 'or remote';
+        const side = cityFirst ? before : after;
+        if (!side || /\bremote\b/.test(before + ' ' + after)) return null;
+        const named = cityNames.some(([, pattern]) => {
+            const place = side.match(pattern);
+            return place && (cityFirst ? place.index + place[0].length === side.length : place.index === 0);
+        });
+        if (named) return { text: (before + ' ' + after).trim() };
+        if (!listings.length) return null;
+        if (cityFirst) {
+            const market = regionalSearch(before, listings);
+            if (market?.city) return { market: { ...market, prefix: (market.prefix + ' ' + after).trim() } };
+        } else {
+            // “Remote or Charlotte producer” has the office before the role.
+            // Bound the number of lookups even on a long pasted search.
+            const words = after.split(/\s+/);
+            for (let n = Math.min(words.length, 5); n; n--) {
+                const market = regionalSearch(words.slice(0, n).join(' '), listings);
+                if (market?.city && !market.prefix) {
+                    return { market: { ...market, prefix: [before, ...words.slice(n)].join(' ').trim() } };
+                }
+            }
+        }
+        return null;
+    }
+
     function queryReference(literal) {
         return /^(?:req ?\d+|r ?\d{3,})$/.test(literal) ? literal.replace(' ', '') : '';
     }
@@ -4286,6 +4320,16 @@
         // additions, while "posted today" requires a date from the employer.
         const recent = searchDates(literal);
         let text = (recent ? literal.replace(recent.phrase, ' ') : literal).trim().replace(/\bcbs morning show\b/g, 'cbs mornings');
+        // Keep the underlying role, duties and location when someone writes a
+        // first-person request. Only strip a lead-in before a recognized topic.
+        text = text.replace(/^(?:im|i am) (?:a|an) (?=(?:[a-z]+ ){0,3}(?:producer|editor|journalist)\b)/, '')
+            .replace(/^(?:i want to )?work (?:on|in) (?:a )?(?:podcast|podcasting)\b/, 'podcast')
+            .replace(/^i want to produce (?:a )?(video )?podcast\b/, '$1podcast producer')
+            .replace(/^i want to produce videos?\b/, 'video producer')
+            .replace(/^i (?:want to |can )?(?=book (?:guests?|talent)\b)/, '')
+            .replace(/^(?:(?:im |i am )?looking for|find(?: me)?|show me|i (?:need|want)(?: to be)?) (?:a |an )?(?=(?:[a-z]+ ){0,4}(?:producer|editor|journalist|podcast|jobs?)\b)/, '')
+            .replace(/\b(?:work(?:ing)? )?remotely$/, 'remote')
+            .replace(/\bwith remote work\b/g, 'remote');
         // A station's list of shows is weaker evidence than the job's actual assignment.
         text = text.replace(/\bcbs (?:news )?streaming(?: network)?\b/g, 'cbs news streaming')
             .replace(/\bcbs news 60 minutes\b/g, 'cbs 60 minutes')
@@ -4316,6 +4360,7 @@
             .map(word => 'no' + word).join(' '))
             .replace(/\b(?:(?:on |work |working )?weekdays? only|(?:on |work |working )?(?:m|mon|monday) (?:(?:through|thru|to) )?(?:f|fri|friday))\b/g, 'noweekend')
             .replace(/\b(?:on |work |working )?weekdays?\b(?= (?:only|jobs?|producer|editor|roles?|positions?)\b|$)/g, 'noweekend');
+        text = text.replace(/\b(?:on|working) (?=(?:weekend|night|overnight|evening)\b)/g, '');
         // Only convert a work arrangement, not the people interviewed or the
         // subject of a story.
         if (/\b(?:producer|editor|journalist|jobs?|roles?|positions?|director)\b/.test(text) ||
@@ -4358,7 +4403,9 @@
         text = text.replace(/\bd c\b/g, 'dc')
             .replace(/\b(?:washington state|state of washington|wa state)\b/g, 'wa')
             .replace(/\b(?:new york state|state of new york|ny state)\b/g, 'ny');
-        const market = regionalSearch(text.trim(), listings, /\bjobs? (?:in|near)\b/.test(literal));
+        const alternatives = remoteAlternative(text, listings);
+        if (alternatives?.text) text = alternatives.text;
+        const market = alternatives?.market || regionalSearch(text.trim(), listings, /\bjobs? (?:in|near)\b/.test(literal));
         if (market) text = market.prefix;
         const city = market?.city ? [market.city] : cityNames.find(([, pattern]) => pattern.test(text))
             || (/\bwashington\b/.test(text) ? ['washington', /\bwashington\b/] : null);
@@ -4383,7 +4430,7 @@
         const conditions = words.filter(term => qualifiers.includes(term));
         // "Remote editor" describes the opening. "Remote interviews" is a skill.
         if (words.includes('remote') && !/\bremote interviews?\b/.test(text) && (words.length === 1 || city || company || conditions.length ||
-            words.some(word => roleNames.includes(word)))) {
+            words.includes('podcast') || words.some(word => roleNames.includes(word)))) {
             conditions.push('remote');
         }
         const hasQualifier = city || company || region || conditions.length || program || recent || office ||
@@ -4395,7 +4442,8 @@
         const query = rest.join(' ');
         const production = /\b(?:producer|guest|talent|book|booking|produce)\b/.test(query) ? productionRequest(query) : null;
         return { literal, reference, company, program, assignment, recent, pay, office, city: city?.[0], region, conditions,
-            exactOffice: Boolean(market?.city && market.region), query, production, terms: [...new Set(rest)] };
+            exactOffice: Boolean(market?.city && market.region), cityOrRemote: Boolean(alternatives && city),
+            query, production, terms: [...new Set(rest)] };
     }
 
     const rolePattern = target => new RegExp('(?:\\b(?:seeking|hiring|looking for|serve as|role for|you(?:ll| will) (?:work|act) as)\\b|^(?:work|act) as\\b|^as (?:a|an|the)\\b)' +
@@ -4709,10 +4757,11 @@
             }
         }
         const { title, company, metadata, cities, conditions, remoteCities } = searchFields(opp);
-        if (intent.city && !cities.has(intent.city)) return 0;
+        const remoteMatch = intent.cityOrRemote && opp.is_remote === true;
+        if (!remoteMatch && intent.city && !cities.has(intent.city)) return 0;
         // When two offices are listed, the city and state must belong to the same office.
-        if (intent.exactOffice && !regionalOffices(opp).some(o => o.key === intent.city && o.state === intent.region)) return 0;
-        if (!intent.exactOffice && intent.region && intent.region !== (opp.state || '').toLowerCase() &&
+        if (!remoteMatch && intent.exactOffice && !regionalOffices(opp).some(o => o.key === intent.city && o.state === intent.region)) return 0;
+        if (!remoteMatch && !intent.exactOffice && intent.region && intent.region !== (opp.state || '').toLowerCase() &&
             !locationChoices(opp.location_raw || '').some(place => place.toLowerCase().endsWith(', ' + intent.region))) return 0;
         if (intent.company && !employerMatches(opp, intent.company, company, title)) return 0;
         if (intent.program && !contains(title, intent.program) &&
@@ -4726,13 +4775,15 @@
         if (!query) return intent.program && contains(title, intent.program) ? 6 : 1;
         // A remote role that involves interviews doesn't establish the skill.
         if (/\bremote interviews?\b/.test(query)) {
-            if (!/\bremote interviews?\b/.test(title)) {
+            const filming = /\b(?:(?:who (?:can )?|can )?(?:shoots?|shooting|films?|filming)) remote interviews?\b/;
+            const skill = filming.test(query) ? /\b(?:shoots?|shooting|films?|filming) remote interviews?\b/ : /\bremote interviews?\b/;
+            if (!skill.test(title)) {
                 const line = postingNotes(opp).lines.find(item =>
-                    !employerIntro.test(item) && /\bremote interviews?\b/.test(searchText(item)));
+                    !employerIntro.test(item) && skill.test(searchText(item)));
                 if (!line) return 0;
                 searchExcerpts.set(opp, shortExcerpt(line, 'remote interview'));
             }
-            const other = terms.filter(term => !['remote', 'interview', 'interviews'].includes(term));
+            const other = query.replace(filming, ' ').split(/\s+/).filter(term => term && !['remote', 'interview', 'interviews'].includes(term));
             return other.every(word => contains(title, word)) ? 3 : 0;
         }
         // A media chip already establishes the format, including video podcasts.
@@ -4992,9 +5043,10 @@
         const scheduleHint = intent?.office ? 'Only jobs with a stated office schedule match.' :
             intent?.conditions.some(term => shiftExclusions.includes(term)) ? 'A job needs a stated schedule to match.' : '';
         if (status === 'all' && state.search.trim() && state.locationScope !== 'extended') {
-            if (wantsRemoteScope()) return { title: 'No matches in the NYC area.', body: scheduleHint, expandRemote: true };
+            if (wantsRemoteScope(intent)) return { title: 'No matches in the NYC area.', body: scheduleHint, expandRemote: true };
             const place = state.locationScope === 'local' ? 'the NYC area' : 'remote jobs';
-            return { title: 'No matches for ' + place + '.', body: scheduleHint, expandSearch: true };
+            return { title: 'No matches for ' + place + '.', body: scheduleHint, expandSearch: true,
+                includeRemote: state.locationScope === 'local' && intent?.cityOrRemote && intent.city === 'new york' };
         }
         if (status === 'all' && state.locationScope === 'extended' && !state.includeOlder &&
             (state.search.trim() || state.category !== 'all') && state.olderJobs?.length !== 0) {
@@ -5037,8 +5089,8 @@
         if (feed) feed.innerHTML = '';
     }
 
-    function wantsRemoteScope() {
-        return state.locationScope === 'local' && searchIntent(state.search).conditions.includes('remote');
+    function wantsRemoteScope(intent = searchIntent(state.search)) {
+        return state.locationScope === 'local' && intent?.conditions.includes('remote');
     }
 
     // Keep employer selections within the searches they answer. Retire
@@ -5114,7 +5166,7 @@
             copy.expandRemote ? 'pp-search-remote' : 'pp-search-everywhere');
         button.type = 'button';
         button.textContent = copy.expandOlder ? 'Include older posts' :
-            copy.expandRemote ? 'Remote only' : 'Search all locations';
+            copy.expandRemote ? 'Remote only' : copy.includeRemote ? 'Add remote jobs' : 'Search all locations';
         button.addEventListener('click', () => {
             if (copy.expandOlder) toggleOlderPosts();
             else changeLocationScope(copy.expandRemote ? 'remote' : 'extended');
@@ -5357,7 +5409,12 @@
         ].filter(Boolean).join(' · ');
         const searchTitle = preview?.title || [category, scope[state.locationScope]].filter(Boolean).join(' · ');
         const share = shareLink(url, 'search', text, '', searchTitle);
-        if (wantsRemoteScope()) addSearchAction(options, { expandRemote: true });
+        if (state.locationScope === 'local' && state.search) {
+            const intent = searchIntent(state.search);
+            if (intent.cityOrRemote) {
+                addSearchAction(options, { expandSearch: true, includeRemote: intent.city === 'new york' });
+            } else if (wantsRemoteScope(intent)) addSearchAction(options, { expandRemote: true });
+        }
         if (!pay) addProducerComparison(options);
         if (options.childElementCount) {
             options.appendChild(share);
