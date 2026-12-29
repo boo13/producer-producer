@@ -47,7 +47,7 @@ async page => {
         await escapeLink(list).focus();
         await page.keyboard.press('Enter');
         await page.waitForURL(home + searches.slice(1));
-        if (await page.locator('a[rel~="external"]').count() !== 13 || tries !== lookups || await page.evaluate(() => document.referrer)) {
+        if (await page.locator('a[rel~="external"]').count() !== 21 || tries !== lookups || await page.evaluate(() => document.referrer)) {
             fail('Employer searches depended on the board or carried prior state');
         }
         failed = false;
@@ -73,7 +73,7 @@ async page => {
         await entry.waitFor();
         await entry.click();
         await tab.waitForURL(home + searches.slice(1));
-        if (await tab.locator('a[rel~="external"]:visible').count() !== 13) fail('No-script searches unavailable');
+        if (await tab.locator('a[rel~="external"]:visible').count() !== 21) fail('No-script searches unavailable');
     } finally {
         await plain.close();
     }

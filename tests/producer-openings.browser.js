@@ -5,6 +5,7 @@ async page => {
     const clean = 'https://producer-producer.com' + path;
     const checked = Date.parse('2026-12-29T04:57:09Z');
     const updated = Date.parse("2026-12-29T11:31:41Z");
+    const added = Date.parse("2026-12-29T15:09:16Z");
     const expires = checked + 48 * 60 * 60 * 1000;
     const links = [
         "https://job-boards.greenhouse.io/propublica/jobs/4737536006",
@@ -32,9 +33,17 @@ async page => {
         "https://nexstar.wd5.myworkdayjobs.com/nexstar/job/IN-Indianapolis6910-Network-Place-Tribune-WXINWTTV/News-Producer_REQ-42604",
         "https://nexstar.wd5.myworkdayjobs.com/nexstar/job/TX-Wichita-Falls/Producer-I--News_REQ-43277",
         "https://nexstar.wd5.myworkdayjobs.com/nexstar/job/TX-Wichita-Falls/Digital-Producer_REQ-43389",
+        "https://nexstar.wd5.myworkdayjobs.com/nexstar/job/NY-Albany/Executive-Producer--News_REQ-44038",
         "https://univision.wd1.myworkdayjobs.com/External/job/Salt-Lake-City-UT/Multimedia-Producer_R021610",
         "https://univision.wd1.myworkdayjobs.com/External/job/Dallas-TX/Assignment-Editor-and-Producer---Temp_R021563",
-        "https://univision.wd1.myworkdayjobs.com/External/job/San-Antonio-TX/Multimedia-Video-Producer---Temp_R021410"
+        "https://univision.wd1.myworkdayjobs.com/External/job/San-Antonio-TX/Multimedia-Video-Producer---Temp_R021410",
+        "https://univision.wd1.myworkdayjobs.com/External/job/Sacramento-CA/Executive-Producer_R021531",
+        "https://dowjones.wd1.myworkdayjobs.com/Dow_Jones_Career/job/NYC---1211-Ave-of-the-Americas/Video-Producer-Editor--Investor-s-Business-Daily_Job_Req_56400",
+        "https://meredith.wd5.myworkdayjobs.com/EXT/job/New-York-NY---225-Liberty-Street/Associate-Producer_JR15778",
+        "https://nexstar.wd5.myworkdayjobs.com/nexstar/job/NY-New-York/NewsNation-Field-Producer--New-York--NY-_REQ-44054",
+        "https://nexstar.wd5.myworkdayjobs.com/nexstar/job/Remote---Georgia/NewsNation-Field-Producer--Atlanta-_REQ-44055-1",
+        "https://iheartmedia.wd5.myworkdayjobs.com/External_iHM/job/Sacramento-CA-River-Park/Producer_Req39698-3",
+        "https://iheartmedia.wd5.myworkdayjobs.com/External_iHM/job/San-Diego-CA-Granite/Executive-Producer_Req39492-2"
     ];
     const pay = [
         "$90,000–$105,000",
@@ -53,7 +62,15 @@ async page => {
         "$100,326–$130,000",
         "$80,700–$108,100/yr",
         "$84,500–$113,300/yr",
-        "$117,200–$157,100/yr"
+        "$117,200–$157,100/yr",
+        "$20–$26/hr",
+        "$75,000–$85,000",
+        "$80,000–$95,000",
+        "$33.65/hr",
+        "$65,000–$95,000",
+        "$65,000–$85,000",
+        "$17.40–$18/hr",
+        "$72,384"
     ];
     const widths = [320, 375, 390, 768, 1440];
     const check = (ok, message) => { if (!ok) throw new Error(message); };
@@ -79,7 +96,7 @@ async page => {
         Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
             writeText: async url => { window.sent.push({url}); },
         }});
-    }, updated);
+    }, added);
     const move = async time => page.evaluate(stamp => {
         window.now = stamp;
         document.dispatchEvent(new Event('visibilitychange'));
@@ -142,10 +159,10 @@ async page => {
         check(state.officeFits && JSON.stringify(state.offices) === JSON.stringify([
             ['Washington, DC', '$80,700–$108,100/yr'], ['New York, NY', '$84,500–$113,300/yr'],
         ]), 'Pay separated from its office at ' + width);
-        check(links.length === 28 && state.links.length === 28 && state.text.includes('working reel link') &&
+        check(links.length === 36 && state.links.length === 36 && state.text.includes('working reel link') &&
             state.text.includes('four days a week in the office') && state.text.includes('National Geographic') &&
             state.posts.includes('2026-12-22'), 'Producer and editor requirements disappeared');
-        check(state.posts.length === 21 && state.posts.every(d => Date.parse(d) < updated), 'Recheck date used as posting date');
+        check(state.posts.length === 29 && state.posts.every(d => Date.parse(d) < updated), 'Recheck date used as posting date');
         check(/Washington, DC candidates also considered/.test(state.text) &&
             /motion graphics from templates required/.test(state.text) && /Occasional travel/.test(state.text) &&
             /preferred/.test(state.text) && /three office days/i.test(state.text) &&
@@ -179,15 +196,29 @@ async page => {
     await move(updated);
     check(await openings.count() === 28 && await cards.count() === 27 && await stream.isVisible(),
         'Direct application disappeared or repeated');
+    await move(Date.parse("2026-12-29T15:08:56Z") - 1);
+    check(await openings.count() === 28, 'The December additions appeared before the employer check');
+    await move(added - 1);
+    check(await openings.count() === 35, 'The last employer check appeared early');
+    await move(added);
+    check(await openings.count() === 36 && await cards.count() === 35, 'Wrong number of separate applications');
+    const atlanta = page.locator('article:has(a[href*="REQ-44055-1"])');
+    check((await atlanta.innerText()).includes('fieldwork from the Atlanta bureau'), 'Remote label obscured the field requirement');
+    for (const [role, schedule] of [['Req39698-3','Part time'], ['Req39492-2','Full time']]) {
+        const note = await page.locator('article:has(a[href*="' + role + '"]) .note').innerText();
+        check(note.startsWith(schedule + ', in office.') && !/remote/i.test(note), 'Workplace label conflicts with the employer');
+    }
+    const partTime = page.locator('article:has(a[href*="JR15778"])');
+    check((await partTime.innerText()).includes('11 a.m.–7 p.m. Eastern'), 'Los Angeles hours lost their time zone');
     await move(Date.parse('2026-12-30T22:53:28Z') - 1);
-    check(await openings.count() === 28, 'Employer evidence retired early');
+    check(await openings.count() === 36, 'Employer evidence retired early');
     await move(Date.parse('2026-12-30T22:53:28Z'));
-    check(await openings.count() === 27 && !await page.locator('article:has(a[href*="JR-90275959"])').isVisible(),
+    check(await openings.count() === 35 && !await page.locator('article:has(a[href*="JR-90275959"])').isVisible(),
         'Retain only jobs with evidence in the last 48 hours');
     await move(Date.parse('2026-12-30T23:13:00Z') - 1);
-    check(await openings.count() === 27, 'Employer evidence retired early');
+    check(await openings.count() === 35, 'Employer evidence retired early');
     await move(Date.parse('2026-12-30T23:13:00Z'));
-    check(await openings.count() === 26 && !await page.locator('article:has(a[href*="REQ-42604"])').isVisible(),
+    check(await openings.count() === 34 && !await page.locator('article:has(a[href*="REQ-42604"])').isVisible(),
         'Retain only jobs with evidence in the last 48 hours');
     const film = page.locator('article:has(a[href*="/101967826576"])');
     const deadline = Date.parse('2026-12-31T00:00:00Z');
