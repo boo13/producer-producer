@@ -5300,12 +5300,12 @@
         ['?category=podcast&locations=extended', { path: 'podcasts', title: 'Podcast jobs across all locations' }],
         ['?locations=extended', { path: 'all-locations', title: 'Media jobs across all locations' }],
         ['?q=sports+producer&locations=extended', { path: 'sports-producers', title: 'Sports producer jobs' }],
-        ['?q=broadcast+news+producer&locations=extended', { path: 'broadcast-producers', title: 'Broadcast news producer jobs' }],
+        ['?q=broadcast+news+producer&locations=extended', { path: 'broadcast-producers', title: 'Broadcast news producer jobs', mobileLabel: 'Broadcast news' }],
         ['?q=radio+producer&locations=extended', { path: 'radio-producers', title: 'Radio producer jobs' }],
         ['?q=podcast+producer&locations=extended', { path: 'podcast-producers', title: 'Podcast producer jobs' }],
         ['?q=video+producer&locations=extended', { path: 'video-producers', title: 'Video producer jobs' }],
-        ['?q=producer+who+can+shoot+and+edit&locations=extended&older=1', { path: 'shoot-and-edit', title: 'Producers who shoot and edit' }],
-        ['?q=producer+who+can+line+produce&locations=extended&older=1', { path: 'line-producing', title: 'Line producing jobs' }],
+        ['?q=producer+who+can+shoot+and+edit&locations=extended&older=1', { path: 'shoot-and-edit', title: 'Producers who shoot and edit', mobileLabel: 'Shoot and edit' }],
+        ['?q=producer+who+can+line+produce&locations=extended&older=1', { path: 'line-producing', title: 'Line producing jobs', mobileLabel: 'Line produce' }],
         ['?q=live+events+producer&locations=extended', { path: 'event-producers', title: 'Live event producer jobs' }],
         ['?q=senior+producer&locations=extended', { path: 'senior-producers', title: 'Senior producer jobs' }],
         ['?q=executive+producer&locations=extended', { path: 'executive-producers', title: 'Executive producer jobs' }],
@@ -6004,6 +6004,16 @@
         document.querySelectorAll('.listing-search').forEach(input => {
             if (input.value !== state.search) input.value = state.search;
         });
+        const mobileSearch = $id('mobile-browse')?.querySelector('.listing-search');
+        const mobileLabel = mobileSearch?.nextElementSibling;
+        if (mobileLabel?.classList.contains('pp-search-label')) {
+            const url = new URL('/', location.origin);
+            setBrowseParams(url);
+            const label = searchPreviews.get(url.search)?.mobileLabel;
+            mobileLabel.textContent = label || '';
+            mobileLabel.hidden = !label;
+            mobileSearch.classList.toggle('has-short-label', Boolean(label));
+        }
         document.querySelectorAll('.listing-sort').forEach(input => input.value = state.sort);
         document.querySelectorAll('.listing-reset').forEach(button => {
             button.disabled = !browsingIsFiltered() && state.sort === 'recommended' && state.locationScope === 'local';
@@ -6153,6 +6163,13 @@
                 applyBrowseFilters();
             });
             if (id === 'mobile-browse') {
+                // Preserve the full, editable query while showing the directory's
+                // shorter wording on a phone when the input has no focus.
+                const label = document.createElement('span');
+                label.className = 'pp-search-label';
+                label.hidden = true;
+                label.setAttribute('aria-hidden', 'true');
+                search.after(label);
                 $id('m-filters').appendChild(sort);
                 const filters = document.createElement('button');
                 filters.type = 'button';
