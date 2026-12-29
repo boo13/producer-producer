@@ -27,6 +27,7 @@ async page => {
         const u = new URL(route.request().url());
         if (u.origin === origin) return route.continue();
         if (u.hostname === 'fonts.googleapis.com') return route.abort();
+        if (u.pathname === '/v1/opportunities/producer-pay') return route.fulfill({status: 404, json: {detail: 'Not Found'}});
         if (!u.pathname.endsWith('/opportunities/feed') && !u.pathname.endsWith('/health')) return route.abort();
         const result = u.pathname.endsWith('/health') ? { status: 'ok' } :
             u.searchParams.get('window') ? [] : jobs.filter(j => j.filter_status === (u.searchParams.get('filter_status') || 'pass'));
@@ -58,9 +59,9 @@ async page => {
             assert(await a.evaluate(el => el === document.activeElement), 'Inaccessible shortcut');
         }
         await at(salaryEnd);
-        assert(await link.count() === 1 && await link.textContent() === 'Local jobs', 'Salary link outlived selection');
+        assert(await link.count() === 2, 'Salary link was tied to a dated edition');
         await at(localEnd, 'pageshow');
-        assert(!await link.count(), 'Local shortcut outlived selection');
+        assert(await link.count() === 1 && await link.textContent() === 'Under $100k', 'Local shortcut outlived selection');
         await at(checked);
         await link.last().click();
         await page.locator('#edition article:visible').first().waitFor();
@@ -75,7 +76,7 @@ async page => {
         await at(salaryEnd - 1);
         assert(await link.count() === 1, 'Hidden early');
         await at(salaryEnd);
-        assert(!await link.count(), 'Expired link remained in results');
+        assert(await link.count() === 1, 'Live salary link disappeared');
         await at(checked);
         await link.click();
         await page.locator('#edition article:visible').first().waitFor();
@@ -84,6 +85,8 @@ async page => {
             search('podcast producer under $100k'), search('producer under $100k in Los Angeles'),
             search('producer under $100k remote'), search('producer under $90k'), search('producer under $112k'),
             search('producer under $100k') + '&min_score=95', search('producer under $100k') + '&category=video',
+            search('producer under $100k') + '&older=1', search('producer under $100k') + '&sort=pay',
+            search('producer up to $100k'), search('producer $100k or less'),
             '/?locations=remote&q=producer+under+%24100k', '/?q=producer+under+%24100k',
         ]) {
             await page.goto(origin + url);

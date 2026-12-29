@@ -15,7 +15,7 @@
             if (now < start) next = Math.min(next, start);
             else if (now < end) next = Math.min(next, end);
         }
-        comparisons.hidden = links.every(link => link.hidden);
+        comparisons.hidden = !comparisons.querySelector('a:not([hidden])');
         if (Number.isFinite(next)) timer = setTimeout(refresh, Math.min(2147483647, next - now));
     }
 
