@@ -63,9 +63,9 @@ async page => {
         await page.goto(origin + '/');
         await card(1).waitFor();
         const pay = id => card(id).locator('.pp-data-sal').textContent();
-        check(await pay(1) === '$191.3k–$256.5k · Anaheim range', 'Other office quoted as local pay');
-        check(await pay(2) === '$191.3k–$256.5k', 'Matching office received an unnecessary qualifier');
-        check(await pay(3) === '$165k–$190k · Commission eligible', 'Base and commission were conflated');
+        check(await pay(1) === '$191.3k–$256.5k/yr · Anaheim range', 'Other office quoted as local pay');
+        check(await pay(2) === '$191.3k–$256.5k/yr', 'Matching office received an unnecessary qualifier');
+        check(await pay(3) === '$165k–$190k/yr · Commission eligible', 'Base and commission were conflated');
         check((await pay(4)).endsWith('Varies by location'), 'The compensation range varies by location');
         check(await pay(5) === '$65k–$80k', 'An ordinary variable offer was treated as a scoped range');
         check(await pay(9) === '$78,640–$108,130/yr · 40 hr/week basis', 'Lost the weekly pay basis');
@@ -97,7 +97,7 @@ async page => {
             'Original posting chronology was lost');
         await card(1).locator('.pp-job-link').click();
         const share = await page.evaluate(() => window.sent.at(-1));
-        check(share.url === origin + '/?job=1' && share.text.endsWith('Burbank, CA · $191.3k–$256.5k · Anaheim range'),
+        check(share.url === origin + '/?job=1' && share.text.endsWith('Burbank, CA · $191.3k–$256.5k/yr · Anaheim range'),
             'Share lost the other city or leaked a filter');
         await page.goto(origin + '/?job=1');
         await card(1).locator('.pp-data-sal').waitFor();
