@@ -33,6 +33,13 @@ async page => {
             window: params.get('window'), filter: params.get('filter_status'), method: request.method() });
         if (path === '/health') return json({ status: 'ok' });
         if (path === '/auth/magic-link') return json({ detail: 'Network unavailable' }, 503);
+        if (host === 0 && params.get('filter_status') === 'exception') {
+            if (scenario === 'later-gateway') return json({ detail: 'Unavailable' }, 503);
+            if (scenario === 'later-maintenance') return route.fulfill({ status: 200, contentType: 'text/html', body: 'Maintenance' });
+            if (scenario === 'later-limited') return json({ detail: 'Try later' }, 429);
+            if (scenario === 'later-all-failed') return json({ detail: 'Unavailable' }, 503);
+        }
+        if (scenario === 'later-all-failed' && params.get('filter_status') === 'exception') return json({}, 504);
         if (scenario === 'interrupted' && params.get('offset') === '100') return route.abort('internetdisconnected');
         if (scenario === 'offline' || (scenario === 'primary' && host !== 0)) return route.abort('internetdisconnected');
         if (scenario === 'blocked') {
@@ -82,6 +89,30 @@ async page => {
         await card.locator('.pp-card-toggle').click();
         check((await card.textContent()).includes(text), 'Lost employer text for ' + id);
     }
+    // A healthy primary page does not guarantee the same host can serve an expansion.
+    for (const failure of ['later-gateway', 'later-maintenance']) {
+        scenario = failure;
+        await go('?api=prod&locations=extended');
+        await show(102);
+        check(contacted() === '0,0,0,1', 'Did not recover the additional page after ' + failure);
+        check(requests[3].filter === 'exception' && requests[3].compact === 'true', 'Retried the wrong page');
+        check(await page.locator('#error-banner').isHidden(), 'An error survived recovery');
+    }
+    scenario = 'later-limited';
+    await go('?api=prod&locations=extended');
+    await page.locator('#error-banner .listing-retry').waitFor();
+    check(contacted() === '0,0,0' && (await cards.count()) === 101, 'Retried a rate-limited regional lookup');
+
+    scenario = 'later-all-failed';
+    await go('?api=prod&locations=extended');
+    await page.locator('#error-banner .listing-retry').waitFor();
+    check(contacted() === '0,0,0,1,2' && (await cards.count()) === 101, 'Lost usable jobs after a later outage');
+    scenario = 'primary';
+    requests.length = 0;
+    await page.locator('#error-banner .listing-retry').click();
+    await show(102);
+    check(contacted() === '0' && requests[0].filter === 'exception', 'Resent successful pages or missed the restored host');
+
     scenario = 'blocked';
     await go();
     await show(101);
