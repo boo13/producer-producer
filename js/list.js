@@ -4343,8 +4343,10 @@
         const rest = words.filter(term => !(office && /^(?:jobs?|roles?|positions?|with)$/.test(term))
             && !conditions.includes(term) && !(multipleRoles && term === 'and')
             && !(hasQualifier && ['in', 'at', 'for', 'and'].includes(term)) && !(city && term === 'near'));
+        const query = rest.join(' ');
+        const production = /\b(?:producer|guest|talent|book|booking|produce)\b/.test(query) ? productionRequest(query) : null;
         return { literal, reference, company, program, assignment, recent, pay, office, city: city?.[0], region, conditions,
-            exactOffice: Boolean(market?.city && market.region), query: rest.join(' '), terms: [...new Set(rest)] };
+            exactOffice: Boolean(market?.city && market.region), query, production, terms: [...new Set(rest)] };
     }
 
     const rolePattern = target => new RegExp('(?:\\b(?:seeking|hiring|looking for|serve as|role for|you(?:ll| will) (?:work|act) as)\\b|^(?:work|act) as\\b|^as (?:a|an|the)\\b)' +
@@ -4444,12 +4446,28 @@
 
     // Match hands-on production work by the employer's verbs. Keep the requested
     // role and seniority in the title, and quote the work the applicant will do.
-    function productionDutyRank(opp, title, query) {
+    function productionRequest(query) {
         const role = query.match(/\b(?:(?:senior|assistant|associate|executive|field|supervising) )?(?:video )?producer\b/)?.[0];
         const request = query.replace(role || '', '').trim();
-        const duty = request.replace(/^(?:who|that) /, '')
+        // Keep the same evidence requirements for “producer who can shoot
+        // and edit”, “shoot and edit producer” and “producer/shooter/editor”.
+        const duty = request.replace(/^(?:(?:who|that) )?(?:can )?/, '')
+            .replace(/^(?:shooter (?:and )?editor|editor (?:and )?shooter)$/, 'shoots and edits')
+            .replace(/^(shoots?|edits?) (?:videos?|footage) (?:(?:and )?(?:then )?)(edits?|shoots?)(?: videos?| footage| it)?$/, '$1 and $2 video')
+            .replace(/^(?:film|films) (?:and )?edits?(?: videos?| footage)?$/, 'shoots and edits')
+            .replace(/^(shoots?|edits?) (?:and )?then (shoots?|edits?)(?= |$)/, '$1 and $2')
+            .replace(/^(shoots? and edits?|edits? and shoots?) footage$/, '$1 video')
+            .replace(/^(shoot|edit|write|cut)(?= |$)/, '$1s')
+            .replace(/^(shoots|edits) (?:and )?(edit|shoot)(?= |$)/, '$1 and $2s')
             .replace(/^(shoots|edits) (edits|shoots)(?= |$)/, '$1 and $2')
             .replace(/^edits video audio$/, 'edits video and audio');
+        return { role, request, duty };
+    }
+
+    function productionDutyRank(opp, title, intent) {
+        const { query, production } = intent;
+        if (!production) return;
+        const { role, request, duty } = production;
         const guests = /^(?:book(?:s|ing)? guests?|guest booking)$/.test(duty);
         const talent = /^(?:book(?:s|ing)? talent|talent booking)$/.test(duty);
         const camera = role && (/^(?:shooter|shoots?)(?: videos?)?$/.test(duty) ||
@@ -4458,18 +4476,21 @@
         const edits = role && /^(?:edits(?: (?:videos?|audio|scripts?|video and audio))?|cuts videos?)$/.test(duty);
         const both = role && /^(?:shoots and edits|edits and shoots)(?: videos?)?$/.test(duty);
         const operator = role && /^(?:with )?camera experience$/.test(request);
+        const lineProducing = role && /^line produc(?:es?|ing)$/.test(duty);
         const segments = !role && query === 'produce segments';
-        if (!guests && !camera && !talent && !writes && !edits && !both && !operator && !segments) return;
+        if (!guests && !camera && !talent && !writes && !edits && !both && !operator && !segments && !lineProducing) return;
         if (role && !role.split(' ').every(word => containsTerm(title, word))) return 0;
         if (camera && containsTerm(title, 'shooter')) return 4;
+        if (lineProducing && containsTerm(title, 'line producer')) return 4;
         let evidence;
         if (guests) evidence = /\b(?:guest booking|guests (?:we|you) book|book(?:s|ing)? (?:interview |on[- ]air |high[- ]profile )?guests?|book(?:s|ing)? [^.!?;]{0,36}\b(?:interviews?|talent|hosts?)\b[^.!?;]{0,16} and guests)\b/i;
-        if (both) evidence = /\b(?:shoot(?:s|ing)?(?:, (?:and )?| and )edit(?:s|ing)?|edit(?:s|ing)? and shoot(?:s|ing)?|filming, and editing)\b/i;
+        if (both) evidence = /\b(?:shoot(?:s|ing)?(?:, (?:and )?| and )edit(?:s|ing)?|edit(?:s|ing)? and shoot(?:s|ing)?|filming, and editing|shooting and non[- ]linear editing)\b/i;
         if (camera) evidence = /\b(?:(?:as|be|seeking|hiring|looking for) (?:a )?(?:[a-z]+ ){0,3}shooter|shoot(?:s|ing)?, (?:and )?(?:edit(?:s|ing)?|writes?|produce)|shoots? and edits?|shoot(?:s|ing)? (?:videos?|interviews?|footage|content)|film(?:s|ing)? (?:with talent|and help produce)|filming, and editing|(?:field producing|directing) and shooting|(?:operate|being) (?:a )?b-camera|shooting (?:pilots?|and non-linear editing experience is a must))\b/i;
         if (talent) evidence = /\b(?:talent booking|book(?:s|ing)? (?:of |and (?:direct|manage) )?(?:on[- ]camera |celebrity |high[- ]profile )?talent)\b/i;
         if (writes) evidence = /\b(?:write(?:s)?|writing) (?:and (?:edit(?:ing)?|publish(?:ing|es)?) )?(?:[\w-]+,? ){0,2}(?:scripts?|stories|copy|headlines?|teases|news articles?|show opens|rundowns?|interview questions?)\b|\bwrite, (?:shoot, edit|edit, and manage approvals for social copy)|\bpitch, write and edit\b|\bwrite, shoot, and produce stories\b/i;
         if (edits) evidence = /\b(?:(?:edit(?:s|ing)?|cut(?:s|ting)?) (?:and (?:post|repurpose|publish|produc(?:e|ing)) )?(?:(?!for |or |of |on |in |to |and |with |at )[\w-]+,? (?:(?:and|or) )?){0,4}(?:videos?|clips?|audio|scripts?|stories|footage|content|packages?|news (?:reports?|events?)|copy|material|interviews?)|edit, and (?:produce|present))\b/i;
         if (operator) evidence = /\b(?:camera operation|do camera work|operate (?:[\w-]+ ){0,3}cameras?(?: systems| equipment)?|expertise with different cameras|(?:being|operate) (?:a )?b-camera|standing in for second camera operator|with either a TV camera|advanced knowledge of [^.!?;]{0,30}cameras)\b/i;
+        if (lineProducing) evidence = /\bline[- ]produc(?:es?|ing)\b/i;
         if (segments) evidence = /\bproduce(?:s|ing)? (?:live |special |assigned |live cut-ins, special )?segments\b/i;
         for (const line of postingLines(opp)) {
             const match = evidence.exec(line);
@@ -4488,6 +4509,13 @@
             if ((edits || both) && /\b(?:oversee a team of|producing or editing|such as editing software|editing software|editing tools)\b/i.test(context)) continue;
             if (edits && /\b(?:teams?|staff|vendors?|contractors?|editors?|producers?) (?:who |that )?(?:are )?responsible for\s*$/i.test(before)) continue;
             if (edits && /\b(?:write|writing|direct|directing|prepare|preparing|draft|drafting|create|creating|supply|provide|providing) (?:or (?:write|writing|direct|directing) )?(?:the |an? )?$/i.test(before)) continue;
+            if (lineProducing && /^\s+(?:teams?|staff|departments?|managers?)\b/i.test(line.slice(match.index + match[0].length))) continue;
+            if (both || lineProducing) {
+                // Keep delegated assignments separate from the applicant’s duties.
+                if (/\b(?:manage|supervise|direct|hire|assign|oversee|coach|instruct|lead|contract|with) [^.!?;]{1,80}\b(?:to|who|that|responsible for|experienced in|with experience in) (?:can |will |must |are |is )?(?:be able to |responsible for )?$/i.test(before)) continue;
+                if (/\b(?:team|others|vendors?|colleagues?|freelancers?|staff|contractors?|reporters?|editors?|photographers?|operators?) (?:who |that )?(?:are |is )?(?:can |will |responsible for |to )?$/i.test(before)) continue;
+                if (/\b(?:not (?:expected|needed|required) to|(?:does|do) not (?:include|involve|require|expect you to)|no (?:need to|experience in)|no|need not|without|not)\s*$/i.test(before)) continue;
+            }
             // A role that edits scripts and mixes audio has two separate duties.
             // Only count media named as the object of the edit, including a
             // list such as "edit video and audio".
@@ -4497,8 +4525,7 @@
             if (duty === 'edits video and audio' && !/\bvideo and audio\b/i.test(object)) continue;
             if (edits && duty.endsWith(' audio') && !/\baudio\b/i.test(object)) continue;
             if ((edits || writes) && /scripts?$/.test(duty) && !/\bscripts?\b/i.test(object)) continue;
-            if (both && /^\s+(?:[\w-]+ ){0,2}(?:scripts?|copy)\b/i.test(line.slice(match.index + match[0].length)) &&
-                !/\b(?:videos?|footage|clips?)\b/i.test(context)) continue;
+            if (both && /^\s+(?:[\w-]+ ){0,2}(?:scripts?|copy)\b/i.test(line.slice(match.index + match[0].length))) continue;
             if (operator && /\b(?:on[- ]camera|camera operator to|direct(?:ing)? (?:a |the )?camera|experience with cameras preferred)\b/i.test(context)) continue;
             const phrase = match[0].replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
             searchExcerpts.set(opp, shortExcerpt(line, phrase));
@@ -4700,7 +4727,7 @@
                 return 3;
             }
         }
-        const duty = productionDutyRank(opp, title, query);
+        const duty = productionDutyRank(opp, title, intent);
         if (duty !== undefined) return duty;
         const assignment = producerAssignmentRank(opp, title, terms);
         if (assignment !== undefined) return assignment;
@@ -5062,6 +5089,8 @@
         ['?q=broadcast+news+producer&locations=extended', { path: 'broadcast-producers', title: 'Broadcast news producer jobs' }],
         ['?q=radio+producer&locations=extended', { path: 'radio-producers', title: 'Radio producer jobs' }],
         ['?q=video+producer&locations=extended', { path: 'video-producers', title: 'Video producer jobs' }],
+        ['?q=producer+who+can+shoot+and+edit&locations=extended&older=1', { path: 'shoot-and-edit', title: 'Producers who shoot and edit' }],
+        ['?q=producer+who+can+line+produce&locations=extended&older=1', { path: 'line-producing', title: 'Line producing jobs' }],
         ['?q=live+events+producer&locations=extended', { path: 'event-producers', title: 'Live event producer jobs' }],
         ['?q=senior+producer&locations=extended', { path: 'senior-producers', title: 'Senior producer jobs' }],
         ['?q=executive+producer&locations=extended', { path: 'executive-producers', title: 'Executive producer jobs' }],
