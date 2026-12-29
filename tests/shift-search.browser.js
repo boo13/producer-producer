@@ -26,6 +26,25 @@ async page => {
         ['Weekend Producer', day],
         ['Editor', 'Work in a newsroom, including weekends.'],
         ['Producer', 'The news program airs on weekends.'],
+        // 20–36. Distinguish the applicant's schedule from the show,
+        // the hours of other staff, and paid time off.
+        ['Producer', 'Available for early mornings, nights, overnights, weekends, holidays.'],
+        ['Associate Producer', 'The standard work schedule for this opportunity is Monday through Friday from 2 pm ET - 10 pm ET.\nProduce an early morning newscast.'],
+        ['Producer', 'Must be willing to work mornings, evenings and weekends.'],
+        ['Executive Producer', 'This role will at times include night, early-morning, and weekend work.'],
+        ['Senior Producer', 'Ability to work nights, weekends, and holidays.'],
+        ['Producer', 'Plan holiday shows and manage a team working early mornings.'],
+        ['Producer', 'Annual benefits include paid holidays.'],
+        ['Editorial Producer', 'No early mornings.'],
+        ['Producer', 'No early mornings.\nMust be willing to work rotating shifts.'],
+        ['Video Producer', 'Holidays off.'],
+        ['Producer', 'No holiday shifts.\nOccasional holiday shifts may be required.'],
+        ['Early Morning Show Producer', 'Work on an early morning show produced in the afternoon.'],
+        ['Producer', 'Must be open to early morning shifts.'],
+        ['Digital Producer', 'Morning shifts required.'],
+        ['Editor', 'Must be available to work early mornings, nights, weekends, and holidays.'],
+        ['Producer', 'No morning shifts.'],
+        ['Producer', 'Holidays are optional. You may work with the early morning team.'],
     ];
     const jobs = rows.map(([title, description], index) => ({
         title, description, is_remote: index === 13, company_name: 'Studio', id: index + 1, first_seen: new Date().toISOString(),
@@ -41,15 +60,25 @@ async page => {
         return route.abort();
     });
     const cases = [
-        ['producer without weekends', '1,2,4,10,15'],
-        ['no weekends producer', '1,2,4,10,15'], ['producer without working weekends', '1,2,4,10,15'],
-        ['weekday producer', '1,2,4,10,15'], ['weekdays only producer', '1,2,4,10,15'],
-        ['producer M-F', '1,2,4,10,15'], ['producer with weekends off', '1,2,4,10,15'],
-        ['no weekends or nights', '1,10'], ['producer without weekends or overnights', '1,2'],
-        ['weekend producer', '3,7,9,11,12,16,17'], ['night producer', '7,15'],
+        ['producer without weekends', '1,2,4,10,15,21'],
+        ['no weekends producer', '1,2,4,10,15,21'], ['producer without working weekends', '1,2,4,10,15,21'],
+        ['weekday producer', '1,2,4,10,15,21'], ['weekdays only producer', '1,2,4,10,15,21'],
+        ['producer M-F', '1,2,4,10,15,21'], ['producer with weekends off', '1,2,4,10,15,21'],
+        ['no weekends or nights', '1,10'], ['producer without weekends or overnights', '1,2,21'],
+        ['weekend producer', '3,7,9,11,12,16,17,20,22,23,24'], ['night producer', '7,15,20,23,24'],
         ['work from home producer', '14'], ['producer WFH', '14'], ['producer work remotely', '14'],
         ['remote interviews', '13'], ['remote interview', '13'], ['producer remote interviews', '13'], ['remote interview', '13'], ['producer remote interviews', '13'], ['producer no weekends or nights NYC', '1,10'],
         ['producer no weekends or nights remote', ''],
+        ['early morning producer', '20,23,32'], ['producer early mornings', '20,23,32'],
+        ['producer with early morning shifts', '20,23,32'], ['producer working early mornings', '20,23,32'],
+        ['morning shift producer', '20,22,23,32,33'], ['producer work mornings', '20,22,23,32,33'],
+        ['early morning show producer', '31'], ['producer morning show', '31'],
+        ['early-morning editor', '34'], ['overnight producer', '20'],
+        ['producer holiday shifts', '20,24,30'], ['producer work on holidays', '20,24,30'],
+        ['producer no early mornings', '27,35'], ['producer with early mornings off', '27,35'],
+        ['producer without morning shifts', '35'], ['producer no mornings', '35'],
+        ['producer no holidays', '29'], ['producer with holidays off', '29'],
+        ['producer without working holidays', '29'], ['producer without working early mornings or holidays', ''],
     ];
     let checks = 0;
     for (const width of [390, 1360]) {
@@ -73,7 +102,15 @@ async page => {
         }
         await page.goto(root + '/?q=producer+without+weekends&locations=extended');
         await cards.first().waitFor();
-        check(await ids() === '1,2,4,10,15', 'A shared search omitted the schedule constraint');
+        check(await ids() === '1,2,4,10,15,21', 'A shared search omitted the schedule constraint');
+        checks++;
+        await page.goto(root + '/?q=producer+early+mornings&locations=extended');
+        await cards.first().waitFor();
+        check(await ids() === '20,23,32', 'A shared search included a show in place of a schedule');
+        const live = page.locator(feed + ' [data-opportunity-id="20"]');
+        await live.locator('.pp-card-toggle').first().click();
+        check(/early mornings, nights, overnights, weekends and holidays/i.test(await live.innerText()),
+            'The employer availability list should be visible in the job details');
         checks++;
     }
     check(!errors.length, errors.join(' / '));

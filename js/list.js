@@ -1948,7 +1948,7 @@
             || /^Must be willing to work overtime, nights, holidays, and weekends, often with short notice\.?$/i.test(line)
             || /^Flexibility to work extended hours\.?$/i.test(line)
             || /^Flexibility to work a schedule that includes regular weekend shifts\.?$/i.test(line)
-            || /^Available for early mornings, nights, overnights, weekends, holidays\.?$/i.test(line)
+            || shiftAvailability.test(line)
             || /^Flexibility to work early mornings and accommodate changing production schedules\.?$/i.test(line));
         const weekends = occasional || specificHours || lines.find(line =>
             line !== shift && line !== days && /\b(?:work(?:ing)?|schedule|shifts?|hours?|overtime|coverage)\b/i.test(line)
@@ -4306,20 +4306,59 @@
             .replace(/\btv\b/g, 'television');
     }
 
+    // An availability list can be the whole schedule. Read the same
+    // employer evidence in search and in the expanded Work details.
+    const shiftAvailability = /^(?:must be )?available for (?:early[- ]mornings?|mornings?|evenings?|nights?|overnights?|weekends?|holidays?)(?:,? (?:or |and )?(?:early[- ]mornings?|mornings?|evenings?|nights?|overnights?|weekends?|holidays?)){0,7}\.?$/i;
+
+    function shiftWindows(schedules) {
+        // An afternoon producer may work on an early-morning program.
+        // Only read lists of hours attached to the applicant's work.
+        const times = new Set();
+        for (const line of schedules) {
+            if (!/\b(?:mornings?|holidays?)\b/i.test(line) || employerIntro.test(line) ||
+                /\b(?:no|not|never|except|unless|without|preferred|experience|optional|voluntary|(?:your|our|their|other) (?:teams?|producers?|editors?|reporters?)|(?:manage|lead|oversee|coordinate|assign|supervise|book|interview|support|help|assist) .{0,55}(?:team|reporters?|producers?|editors?|hosts?|guests?|staff|employees?|people|crew|members?)|option to|support for|(?:working|work) (?:with|alongside))\b/i.test(line)) continue;
+            const lead = /\b(?:work(?:ing)?|available for|availability for|open to|will at times (?:include|involve|require)|(?:shifts?|schedule|hours?)(?: *[,—–:-])? *(?:including|may include|will include(?: a regular cadence of)?|can include)|all shifts\s*[—–:-])\s+(?:including |on )?/gi;
+            const periods = /^(?:(?:some|rotating|occasional) )?(?:early[- ]mornings?|mornings?|overtime|late nights?|long days?|evenings?|dayside|nights?|overnights?|weekends?|holidays?)\b(?=[,.;]|$| [—–-]| (?:and|or|shifts?|hours?|work|availability|is required|required|likely|as|with|when|are required|will be required|may be required)\b)/i;
+            const read = text => {
+                while (text) {
+                    const item = text.match(periods)?.[0];
+                    if (!item) break;
+                    if (/\bmornings?$/i.test(item)) times.add('morningshift');
+                    if (/\bearly[- ]mornings?$/i.test(item)) times.add('earlyshift');
+                    if (/\bholidays?$/i.test(item)) times.add('holidayshift');
+                    text = text.slice(item.length).replace(/^ (?:shifts?|hours?)\b/i, '').replace(/^,? (?:and |or )?/, '');
+                }
+            };
+            for (const match of line.matchAll(lead)) {
+                const before = line.slice(0, match.index);
+                if (/\b(?:no|without|previous|past|used to|previously|formerly|has been|have been)\s*$/i.test(before)) continue;
+                read(line.slice(match.index + match[0].length));
+            }
+            if (/\b(?:(?:work|availability) (?:is )?required|shifts? (?:are|may|will|required)|holidays? (?:will|may|are|work|shifts?))\b/i.test(line)
+                && /\b(?:will|may|could|required)\b/i.test(line)) read(line.replace(/^.*?\b(?:may|could|will(?: likely)?) include /i, ''));
+        }
+        return [...times];
+    }
+
     function shiftConditions(opp, title) {
         // A reference to weekend news, a nighttime broadcast or a list of
         // benefits doesn't establish the applicant's working hours.
         const notes = postingNotes(opp);
         const lines = notes.lines.filter(line =>
+            /^(?:(?:some|occasional|rotating) )?(?:weekends?|evenings?|nights?)(?:,? (?:and |or )?(?:weekends?|nights?|evenings?|holidays?)){1,6} (?:will be |may be |are )?required\.?$/i.test(line) ||
+            shiftAvailability.test(line) || /^(?:morning availability|(?:early[- ])?morning shifts?) (?:is |are )?required\.?$/i.test(line) ||
+            /\b(?:must be |must be willing to )open to early[- ]morning shifts?\b/i.test(line) ||
             /^(?:(?:some|occasional|rotating|on[- ]call(?: on)?) )?(?:weekends?|saturdays?|sundays?|nights?|overnights?|evenings?)(?: (?:or |and )?(?:weekends?|saturdays?|sundays?|nights?|overnights?|evenings?))*(?: (?:will|may|can) be| (?:are|is))? required\.?$/i.test(line)
             || /\b(?:shifts?|schedul(?:e|ing)|hours?|work(?:ing)?|availability|flexibility|willing(?:ness)?|on[- ]site)\b/i.test(line)
             || /^ability to support key events, including occasional travel, evenings,? and weekends\.?$/i.test(line)
             || /\b(?:coverage|role|position)\b/i.test(line) && (workDays.test(line)
                 || /\b(?:must|may include|expected|required|responsib(?:le|ility)|regularly|willing(?:ness)?)\b/i.test(line)));
-        const schedules = lines.filter(line => !/\b(?:no|not required|optional|benefits?|paid holidays?|time off|deadline|interviews?|broadcasts? at|airs? at)\b/i.test(line));
+        const scheduleException = /\b(?:no|not required|optional|benefits?|paid holidays?|time off|deadline|interviews?|broadcasts? at|airs? at)\b/i;
+        const schedules = lines.filter(line => !scheduleException.test(line));
         const text = [title, ...schedules].join(' ')
             .replace(/\b(?:weekend|night|evening) (?:broadcast|newscast|show|program|news)\b/gi, '');
-        const conditions = [];
+        const conditions = shiftWindows(lines.map(line => line.split(/,? (?:but|though|although|however) /i, 1)[0])
+            .filter(line => !scheduleException.test(line)));
         if (/\b(?:weekends?|saturdays?|sundays?)\b/i.test(text) || /\b(?:Sat|Sun)\b/.test(notes.hours)
             || schedules.some(line => /\b(?:sat|sun)\b/i.test(line.match(workDays)?.[0] || ''))) conditions.push('weekend');
         if (/\bovernights?\b/i.test(text)) conditions.push('overnight');
@@ -4328,7 +4367,14 @@
         return conditions;
     }
 
-    const shiftExclusions = ['noweekend', 'nonight', 'noovernight', 'noevening'];
+    const shiftNames = ['weekend', 'night', 'overnight', 'evening', 'morningshift', 'earlyshift', 'holidayshift'];
+    const shiftExclusions = shiftNames.map(name => 'no' + name);
+    // Plain “mornings” can name a show. Only use the plurals as
+    // shifts inside constraints such as “no early mornings or holidays”.
+    const shiftTerm = '(?:mornings|holidays|' + shiftNames.join('|') + ')';
+    const shiftSequence = shiftTerm + '(?: (?:and |or )?' + shiftTerm + ')*';
+    const excludedTimes = new RegExp('\\b(?:with )?(?:no|without(?: working)?|not(?: working)?) (?:any )?' + shiftSequence +
+        '(?: work| availability)?\\b|\\b(?:with )?' + shiftSequence + ' off\\b', 'g');
     const roleNames = ['producer', 'editor', 'director', 'journalist', 'videographer', 'photographer'];
     const appointmentTypes = ['freelance', 'contract', 'temporary', 'fixedterm', 'shortterm', 'limitedterm'];
     const appointmentPatterns = appointmentTypes.map(type => {
@@ -4999,16 +5045,22 @@
             .replace(/\b(?:ep|e p)\b(?= |$)/, token => /\bpodcast\b/.test(literal) ? 'executive producer' : token)
             .replace(/\b(?:day rates?|daily rates?|paid (?:per day|by the day))\b/g, 'dayrate')
             .replace(/\b(?:hourly rates?|hour rates?|paid (?:per hour|by the hour))\b/g, 'hourly')
+            // Keep named programs and the broad “morning producer” query intact.
+            .replace(/\bearly mornings?(?: shifts?)?\b(?! (?:shows?|newscasts?|programs?|broadcasts?|news|edition)\b)/g, 'earlyshift')
+            .replace(/\bmorning shifts?\b|\bwork(?:ing)? mornings\b/g, 'morningshift')
+            .replace(/\b(?:work|working|on) earlyshift\b/g, 'earlyshift')
+            .replace(/\bholiday (?:work|shifts?)\b|\bwork(?:ing)?(?: on)? holidays\b/g, 'holidayshift')
             .replace(/\b(weekend|night|evening|overnight) shifts?\b/g, '$1')
             .replace(/\bnew jersey\b/g, 'nj').replace(/\bconnecticut\b/g, 'ct');
         // Parse an exclusion as a constraint, never as a request for that shift.
-        const unavailable = /\b(?:with )?(?:no|without(?: working)?|not(?: working)?) (?:any )?(?:weekend|night|evening|overnight)(?: (?:and |or )?(?:weekend|night|evening|overnight))*(?: work| availability)?\b|\b(?:with )?(?:weekend|night|evening|overnight)(?: (?:and |or )?(?:weekend|night|evening|overnight))* off\b/g;
-        text = text.replace(unavailable, phrase => phrase.split(' ')
-            .filter(word => ['weekend', 'night', 'evening', 'overnight'].includes(word))
+        text = text.replace(excludedTimes, phrase => phrase.split(' ')
+            .map(word => word === 'mornings' ? 'morningshift' : word === 'holidays' ? 'holidayshift' : word)
+            .filter(word => shiftNames.includes(word))
             .map(word => 'no' + word).join(' '))
             .replace(/\b(?:(?:on |work |working )?weekdays? only|(?:on |work |working )?(?:m|mon|monday) (?:(?:through|thru|to) )?(?:f|fri|friday))\b/g, 'noweekend')
             .replace(/\b(?:on |work |working )?weekdays?\b(?= (?:only|jobs?|producer|editor|roles?|positions?)\b|$)/g, 'noweekend');
-        text = text.replace(/\b(?:on|working) (?=(?:weekend|night|overnight|evening)\b)/g, '');
+        text = text.replace(/\b(?:on|working) (?=(?:weekend|night|overnight|evening)\b)/g, '')
+            .replace(/\bwith (?=(?:morningshift|earlyshift|holidayshift|no(?:morningshift|earlyshift|holidayshift))\b)/g, '');
         // Only convert a work arrangement, not the people interviewed or the
         // subject of a story.
         if (/\b(?:producer|editor|journalist|jobs?|roles?|positions?|director)\b/.test(text) ||
@@ -5034,7 +5086,7 @@
         if (request && request !== text.trim() &&
             (cityNames.some(([, pattern]) => pattern.test(request)) ||
              regionalSearch(request, listings, true) ||
-             /^(?:remote|hybrid|onsite|parttime|fulltime|freelance|contract|hourly|temporary|weekend|night|evening|overnight)$/.test(request))) {
+             /^(?:remote|hybrid|onsite|parttime|fulltime|freelance|contract|hourly|temporary|weekend|night|evening|overnight|earlyshift|morningshift|holidayshift)$/.test(request))) {
             text = request;
         }
         const publisher = text.match(/\b(?:the )?(?:(?:new york|ny) (?:post|times)|washington post|wall street journal|cbs(?: news| sports)?|fox(?: news(?: media| channel)?| corporation)?|nbc news|nbc sports|nbcuniversal|nbc|espn|cnn|wabc|abc ?7(?:ny)?|abc(?! news)|telemundo|nbat2|wisdomous(?: company)?|new york magazine|nyt|nytimes|wapo|wsj|wbd|nbcu|disney|hearst(?: magazines)?|npr|vox(?: media)?|netflix|atlantic|politico|dow jones|semafor|business insider|twitch|paramount(?: streaming| plus| sports)?|mlb(?: network)?)\b(?! production\b)/);
@@ -5062,7 +5114,7 @@
         // Consume its state with the city before checking for a state alone.
         const region = market?.region || text.match(/\b(?:nj|ct|wa|ny)\b/)?.[0];
         if (region && !market?.region) text = text.replace(region, ' ');
-        const qualifiers = ['parttime', 'fulltime', 'hybrid', 'onsite', 'hourly', 'dayrate', 'weekend', 'night', 'overnight', 'evening',
+        const qualifiers = ['parttime', 'fulltime', 'hybrid', 'onsite', 'hourly', 'dayrate', ...shiftNames,
             ...shiftExclusions, ...appointmentTypes];
         // Only a role or employment search calls for explicit representation.
         // Leave searches such as “union relations” as ordinary text searches.
@@ -5364,6 +5416,17 @@
     function fitsShiftExclusion(opp, shift, conditions) {
         if (conditions.includes(shift) || (shift === 'night' && conditions.includes('evening')) ||
             ((shift === 'overnight' || shift === 'evening') && conditions.includes('night'))) return false;
+        if (shift.endsWith('shift')) {
+            // Don't assume a regular daytime job is exempt. Require the
+            // employer to rule it out explicitly and reject conflicting terms.
+            const free = shift === 'earlyshift' ? /^(?:no (?:early[- ])?mornings?(?: work| shifts?)?|(?:early[- ])?mornings? off)\.?$/i :
+                shift === 'morningshift' ? /^(?:no mornings?(?: work| shifts?)?|mornings? off)\.?$/i :
+                /^(?:no holidays?(?: work| shifts?)?|holidays? off)\.?$/i;
+            const conflict = shift === 'holidayshift' ? /\bholidays?\b/i : /\bmornings?\b/i;
+            const source = postingLines(opp).filter(line => !employerIntro.test(line));
+            return source.some(line => free.test(line)) && !source.some(line => !free.test(line) &&
+                (/\b(?:all|any|flexible|rotating) shifts?\b/i.test(line) || conflict.test(line)));
+        }
         const { hours } = postingNotes(opp);
         const days = /^Mon–Fri\b/.test(hours || '');
         const daytime = days && /\b(?:[1-9]|1[01])(?::\d\d)? am–[1-5] pm\b/.test(hours);
