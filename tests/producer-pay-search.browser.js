@@ -47,6 +47,12 @@ async page => {
         { salary_max: 135000 },
         { salary_raw: '$1,0,0 per hour' },
         { salary_raw: '$80,000.55 - $90,000.75', salary_min: 80001, salary_max: 90001 },
+        { description: 'Benefits include health insurance. BASE PAY RANGE: To be provided by Human Resources.' },
+        { description: 'Pay range: To be provided by HR for contractors only.' },
+        { description: 'Salary range: Not to be provided by HR.' },
+        { description: 'Salary range: To be provided by HR. Pay range: $45,000 to $70,000.' },
+        { description: 'Compensation range: To be provided by HR.', salary_raw: '$25 per hour' },
+        { description: 'Salary range: To be provided by HR. Pay Type: Hourly' },
     ].map((fields, i) => ({ ...roles[16], id: 101 + i, company_name: 'Local News ' + (i + 1),
         url: 'https://example.invalid/news/' + (i + 1), ...fields }));
     const cases = [
@@ -146,16 +152,16 @@ async page => {
         await page.waitForFunction(q => new URLSearchParams(location.search).get('q') === q, query);
     };
     const examplesByUnit = [
-        ['with pay', '102,103,105,106,110,111,112,113,116,118'],
+        ['with pay', '102,103,105,106,110,111,112,113,116,118,123'],
         ['producer roles with salary listed', '105,113,116,118'],
-        ['producer with hourly pay', '102,106,110'],
-        ['producer hourly', '102,104,106,110,117'],
-        ['producer hourly pay in NYC', '102,106,110'],
+        ['producer with hourly pay', '102,106,110,123'],
+        ['producer hourly', '102,104,106,110,117,123,124'],
+        ['producer hourly pay in NYC', '102,106,110,123'],
         ['producer posted salary', '105,113,116,118'],
         ['producer daily rates', '111'],
         ['producer weekly pay', '112'],
-        ['producer over $16.49/hr', '102,106,110'],
-        ['producer up to $79/hr', '106'],
+        ['producer over $16.49/hr', '102,106,110,123'],
+        ['producer up to $79/hr', '106,123'],
     ];
     for (const width of [320, 1440]) {
         const mobile = width < 768;
@@ -217,8 +223,18 @@ async page => {
         const otherInput = page.locator((mobile ? '#desktop-browse' : '#mobile-browse') + ' .listing-search');
         const prior = reads;
         // The desktop overview only fills in on wide screens.
-        if (mobile) await page.waitForFunction(() => document.getElementById('summary-new').textContent.trim() === '10');
+        if (mobile) await page.waitForFunction(() => document.getElementById('summary-new').textContent.trim() === '11');
 
+        // An explicit next step belongs in the details. It is never a listed amount.
+        const rate = id => page.locator((mobile ? '#company-list' : '#m-feed') +
+            ' [data-opportunity-id="' + id + '"] .pp-data-sal').first().textContent();
+        check(await rate(119) === 'HR to provide pay range', 'Lost the employer pay instruction');
+        check(await rate(120) === 'Pay not listed' && await rate(121) === 'Pay not listed' &&
+            await rate(122) === 'Pay not listed', 'Unclear language became a firm promise');
+        check((await rate(123)).includes('$25') && await rate(124) === 'Hourly · Rate not listed',
+            'Pay note replaced the original units');
+        check(!await page.locator('.pp-data-sal:text("HR to provide pay range"):visible').count(),
+            'Missing amount cluttered the compact card');
         for (const [query, expected] of examplesByUnit) {
             await search(otherInput, query);
             const actual = await ids(!mobile);

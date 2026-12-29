@@ -53,6 +53,32 @@ async page => {
             [/8\+ years of experience producing/, /8\+ years of experience supervising/]],
         [base + '8+ years of experience producing daily news.',
             [/8\+ years/]],
+        // Keep the preference and the substitute together, including when a
+        // provider turns a list of qualifications into a single paragraph.
+        [base + 'BA/BS in Journalism is preferred.\nEquivalent experience is acceptable.',
+            [/8\+ years/, /BA\/BS in Journalism is preferred\.\s*Equivalent experience is acceptable\./]],
+        [base + "Bachelor's degree in Marketing or Design. Will accept a suitable combination of education, experience and training.",
+            [/8\+ years/, /Will accept a suitable combination of education, experience and training\./]],
+        [base + 'Requirements: · Bachelor’s degree in Journalism or equivalent experience may substitute · Write clearly.',
+            [/8\+ years/, /Bachelor’s degree in Journalism or equivalent experience may substitute/], /Write clearly/],
+        [base + 'You Have: BS/BA in Journalism or equivalent work experience Fully Bilingual in English and Spanish',
+            [/8\+ years/, /BS\/BA in Journalism or equivalent work experience/], /Fully Bilingual/],
+        [base + 'Requirements & Skills Bachelor’s degree in Media or an equivalent combination of education and work-related experience Flexible to work all shifts',
+            [/8\+ years/, /equivalent combination of education and work-related experience/], /Flexible to work/],
+        [base + 'You Have: Newsroom experience A university degree -OR- relevant professional experience Our Benefits Health plan.',
+            [/8\+ years/, /A university degree -OR- relevant professional experience/], /Our Benefits/],
+        [base + 'BA/BS in political science preferred or equivalent in experience.',
+            [/8\+ years/, /BA\/BS in political science preferred or equivalent in experience/]],
+        [base + 'What You’ll Need: Live broadcast experience Four-year college degree, preferably in Radio or Media Production or the equivalent work experience Writing sample is required Location: LA',
+            [/8\+ years/, /Four-year college degree, preferably in Radio or Media Production or the equivalent work experience/]],
+        [base + 'BA/BS in Journalism is preferred.\nEquivalent experience is acceptable.\nOnly for internal candidates.',
+            [/8\+ years/], /BA\/BS|acceptable/],
+        [base + 'BA/BS in Journalism is preferred.\nEquivalent experience is not acceptable.',
+            [/8\+ years/], /BA\/BS|acceptable/],
+        [base + 'Requirements: · Bachelor’s degree in Communications or equivalent experience may substitute after review · Write clearly.',
+            [/8\+ years/], /Bachelor/],
+        [base + 'You Have: BS/BA in Journalism or equivalent work experience when approved by the managing editor',
+            [/8\+ years/], /BS\/BA/],
     ];
     const jobs = positions.map(([body], i) => ({
         id: i + 1, title: 'News Producer', description: lead + body, company_name: 'Studio', source: 'workday',
@@ -94,7 +120,7 @@ async page => {
                 'Highlight overflows for ' + id);
             await toggle.click();
         }
-        for (const id of [2, 3, 7, 14]) {
+        for (const id of [2, 3, 7, 14, positions.length - 11, positions.length - 9, positions.length - 4]) {
             await page.goto(root + '/?job=' + id);
             await card(id).locator('.pp-action-link').waitFor();
             verify(id, (await card(id).locator('.pp-bullets li').allInnerTexts()).join(' '));
@@ -113,5 +139,5 @@ async page => {
         }
     }
     check(!errors.length, errors.join(' / '));
-    return { cards: 2 * positions.length, shares: 8, errors };
+    return { cards: 2 * positions.length, shares: 14, errors };
 }

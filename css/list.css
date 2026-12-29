@@ -984,7 +984,7 @@ input {
 }
 
 .browse-controls :focus-visible,
-.listing-updates:focus-visible,
+.listing-toggle:focus-visible,
 .m-filter-pill:focus-visible,
 .pp-card :focus-visible,
 .m-overlay :focus-visible,
@@ -1478,7 +1478,7 @@ input {
     color: var(--ink-body);
 }
 
-.rail-options .listing-updates {
+.rail-options .listing-toggle {
     width: 100%;
     margin-top: 0.85rem;
     padding: 0.5rem;
@@ -1490,13 +1490,13 @@ input {
     cursor: pointer;
 }
 
-.rail-options .listing-updates.is-active {
+.rail-options .listing-toggle.is-active {
     background: var(--ink);
     border-color: var(--ink);
     color: var(--paper);
 }
 
-.listing-updates:disabled {
+.listing-toggle:disabled {
     opacity: 0.65;
     cursor: default;
 }

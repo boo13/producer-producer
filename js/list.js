@@ -34,6 +34,7 @@
         workCity: '',
         extraJobs: null,
         includeOlder: false,
+        payListed: false,
         olderJobs: null,
         statusFilter: 'all',
         listings: [],
@@ -521,6 +522,7 @@
             q: state.search.trim(),
             locations: state.locationScope === 'local' ? null : state.locationScope,
             older: state.includeOlder ? '1' : null,
+            pay: state.payListed ? 'listed' : null,
         };
         Object.entries(filters).forEach(([key, value]) => {
             if (value) url.searchParams.set(key, String(value));
@@ -601,12 +603,18 @@
         applyBrowseFilters();
     }
 
+    function toggleListedPay() {
+        state.payListed = !state.payListed;
+        applyBrowseFilters();
+    }
+
     function resetBrowseFilters(scope) {
         state.search = '';
         state.category = 'all';
         state.sort = 'recommended';
         state.locationScope = scope === 'extended' ? scope : 'local';
         state.includeOlder = false;
+        state.payListed = false;
         commitMinScore(DEFAULT_MIN_SCORE);
     }
 
@@ -746,6 +754,18 @@
                 (!quote.includes(',') || number.toLocaleString('en-US', { minimumFractionDigits: quote.includes('.') ? 2 : 0 }) === quote);
         };
         return /\.(?!00)\d\d\b/.test(label) && agrees(min, low) && agrees(max, high) ? label : '';
+    }
+
+    // Keep an explicit employer instruction in the details only. The notice
+    // isn't a rate and must never count as a quote in filters or sorting.
+    function missingPayText(opp) {
+        const text = listingDescription(opp);
+        if (!/\b(?:human resources|hr)\b/i.test(text) || /[$€£¥]|\b(?:USD|CAD|GBP|EUR|AUD)\b/i.test(text)) {
+            return 'Pay not listed';
+        }
+        const ranges = postingNotes(opp).lines.filter(line => /\b(?:pay|salary|compensation) range\b/i.test(line));
+        const notice = /^(?:base )?(?:pay|salary|compensation) range\s*:\s*to be provided by (?:human resources|hr)\.?$/i;
+        return ranges.length === 1 && notice.test(ranges[0]) ? 'HR to provide pay range' : 'Pay not listed';
     }
 
     function listedPay(opp) {
@@ -2483,6 +2503,51 @@
         return [...duties, ...screening];
     }
 
+    const qualificationContinues = /^(?:or|unless|except|waived|only|if|otherwise|(?:can|may) substitute|in lieu of|not (?:required|necessary)|(?:can|may) be substituted|(?:preferred|optional|desired)(?=\.?$)|(?:an? )?equivalent|alternatives? include|this is (?:preferred|optional|desired)|(?:candidates?|applicants?) may instead|for (?:applicants?|candidates?))\b/i;
+
+    // Some education alternatives occupy two lines, while others sit inside
+    // a flattened list. Quote both routes together, with a clear end boundary.
+    function educationAlternative(opp, line, lines, following) {
+        const next = lines[following] || '';
+        const degree = line.replace(/^(?:[•·-]\s*)?(?:You Have:?\s+)?/i, '');
+        const continues = text => {
+            const plain = (text || '').replace(/^[•·-]\s*/, '');
+            return qualificationContinues.test(plain) ||
+                /^(?:provided|when|without|subject to|conditions? apply|this applies|for (?:those|positions?)|and|but|not|instead|applicable only|upon approval)\b/i.test(plain);
+        };
+        if (/^(?:bachelor[’']s? degree|BA\/BS|BS\/BA)\b/i.test(degree) &&
+            /^(?:Equivalent (?:work |professional )?experience is acceptable|Will accept (?:(?:any|a) )?(?:suitable )?combination of education, experience and training)\.?$/i.test(next)) {
+            let after = following + 1;
+            while (after < lines.length && !lines[after].trim()) after++;
+            if (!continues(lines[after])) return degree.replace(/\.?$/, '.') + ' ' + next;
+            return;
+        }
+        if (continues(next)) return;
+        // postingLines can replace the whole list with a sample instruction.
+        // Inspect the original only at the matching qualifications boundary.
+        if (line === 'Writing sample required.') {
+            const flat = listingDescription(opp).replace(/\s+/g, ' ');
+            const match = flat.match(/\bWhat You[’']ll Need: ([^.!?]{1,1400}) (Four[- ]year college degree, preferably in [^.!?]{3,70} or the equivalent work experience) Writing sample is required Location:/i);
+            if (match && !/\b(?:if|unless|except|without|optional|preferred|not|only|otherwise|no)\b/i.test(match[1])) return match[2];
+            return;
+        }
+        if (/^(?:BA\/BS|BS\/BA)\b.* preferred or equivalent in experience\.?$/i.test(degree)) return degree;
+
+        // Match the end of an experience alternative only at a new bullet,
+        // skill or benefits heading. Another word could qualify the offer.
+        if (/\b(?:preferred|desired|without|a plus|nice to have)\b[^!?]{0,950}\bdegree\b/i.test(line)) return;
+        const bullet = line.match(/\bRequirements:\s+·\s+(Bachelor[’']s? degree [^·.!?]{3,120} or equivalent experience may substitute)\s+·/i);
+        if (bullet) return bullet[1];
+        if (/^You Have: (?:BA\/BS|BS\/BA)\b/i.test(line)) {
+            return degree.match(/^(?:BA\/BS|BS\/BA) [^.!?]{3,115} or equivalent (?:work )?experience(?= Fully Bilingual\b)/i)?.[0];
+        }
+        if (/^Requirements & Skills\b/i.test(line)) {
+            return line.match(/\b(Bachelor[’']s? degree in [^.!?]{3,86} or an equivalent combination of education and work-related experience) (?=Flexible to work\b)/i)?.[1];
+        }
+        const skills = line.match(/\bYou Have: (.{1,980}?) Our Benefits\b/i)?.[1];
+        return skills?.match(/\bA university degree -OR- (?:relevant )?professional experience$/i)?.[0];
+    }
+
     // Look for one more screening detail when a reader opens the listing.
     // Keep whole alternatives and preserve the preference of the section.
     function additionalQualification(opp, displayed) {
@@ -2493,7 +2558,7 @@
         const years = new RegExp('^(?:(?:a )?minimum(?: of)? |at least )?(' + numbers + '(?:\\s*(?:[–-]|to)\\s*' + numbers + ')?\\+? years?)\\b', 'i');
         const diploma = /^(?:a )?(?:bachelor[’']s? degree|college degree|high school diploma|university degree)\b/i;
         const editor = /\b(?:Adobe Premiere|Premiere Pro|Premiere(?=[, .]+(?:and )?(?:After Effects|Avid|Creative Suite|CS))|editing [^.]{1,40} Premiere)\b/i;
-        const shownDegree = /\b(?:bachelor[’']s? degree|college degree|high school diploma|university degree)\b/i.test(shown);
+        const shownDegree = /\b(?:bachelor[’']s? degree|college degree|high school diploma|university degree|BA\/BS|BS\/BA)\b/i.test(shown);
         const shownEditor = editor.test(shown);
         const normalized = value => value.toLowerCase()
             .replace(/\b(one|two|three|four|five|six|seven|eight|nine|ten|twelve)(?=\s*\+?\s*years?\b)/g,
@@ -2512,8 +2577,19 @@
             let following = i + 1;
             while (following < allLines.length && !allLines[following].trim()) following++;
             const next = allLines[following] || '';
-            if (/^(?:or|unless|except|waived|only|if|otherwise|(?:can|may) substitute|in lieu of|not (?:required|necessary)|(?:can|may) be substituted|(?:preferred|optional|desired)(?=\.?$)|(?:an? )?equivalent|alternatives? include|this is (?:preferred|optional|desired)|(?:candidates?|applicants?) may instead|for (?:applicants?|candidates?))\b/i.test(next)) continue;
             const soft = /^(?:preferred|desired|optional|nice to have)\b/i.test(section);
+            if (!education && !shownDegree && !soft && /\b(?:degree|BA\/BS|BS\/BA)\b|^Writing sample required\.$/i.test(line) &&
+                !/[!?]|\b(?:no|never|waived|if|unless|except|only|not|instead|optional|otherwise|provided|subject to|rather than|in lieu of)\b/i.test(line)) {
+                let prior = i - 1;
+                while (prior >= 0 && !allLines[prior].trim()) prior--;
+                const conditional = /^(?:if|otherwise|unless|except|only|preferred|optional|nice to have|desired)\b/i.test(allLines[prior] || '');
+                const route = !conditional && educationAlternative(opp, line, allLines, following);
+                if (route && route.length <= 170 && !/\bwithout\b/i.test(route) &&
+                    !allLines.some(part => /\b(?:no|without|waived|optional)\b[^.!?]{0,40}\bdegree\b|\bdegree\s+(?:(?:is )?not (?:needed|required)|waived)\b/i.test(part))) {
+                    education = route.replace(/\.?$/, '.');
+                }
+            }
+            if (qualificationContinues.test(next)) continue;
             const basic = /^(?:basic|required) qualifications(?: and experience)?:?$/i.test(section);
             // A flattened list can start Qualifications in mid-line.
             const folded = line.match(/\bQualifications:\s*((?:one|two|three|four|five|six|seven|eight|nine|ten) to \w+ years? of experience [^.!?]{20,190}\.)/i);
@@ -2583,7 +2659,8 @@
         if (!detail) return summary;
         // Keep two duties and one screening item. Put a preference last
         // so it cannot qualify the requirement that follows it.
-        if (requirement && summary.at(-1) === requirement) {
+        // A literal source bullet should not prevent the two details pairing.
+        if (requirement && summary.at(-1)?.replace(/^[·•]\s+/, '') === requirement) {
             const pair = /^(?:preferred|desired|optional):/i.test(requirement)
                 ? [detail, requirement] : [requirement, detail];
             return [...summary.slice(0, -1), pair.map(item => item.replace(/\.?$/, '.')).join('\n')];
@@ -3764,7 +3841,7 @@
             }
             dataGrid.appendChild(group);
         } else {
-            appendDataCell(dataGrid, payClass, missingPay ? 'Pay not listed' : sal);
+            appendDataCell(dataGrid, payClass, missingPay ? missingPayText(opp) : sal);
         }
         const { place, familiar, fullPlace } = cardLocation(opp, showOffice);
         if (fullPlace) toggle.setAttribute('aria-description', fullPlace);
@@ -5341,10 +5418,14 @@
         return 1;
     }
 
-    function getFilteredListings(ignoreScore = false) {
+    function getFilteredListings({ ignoreScore = false, ignorePayFilter = false } = {}) {
         if (state.sharedId) return state.sharedJob ? [state.sharedJob] : [];
         const listings = availableListings();
         const query = searchIntent(state.search, listings);
+        // A typed threshold or period is more specific. Never relax it to any amount.
+        if (state.statusFilter === 'all' && state.payListed && !ignorePayFilter && !query.pay) {
+            query.pay = { listed: 'pay' };
+        }
         const ranks = new Map();
         const tracked = state[currentStatusFilter().store];
         const matches = listings.filter(function(opp) {
@@ -5366,7 +5447,7 @@
 
     function browsingIsFiltered() {
         return state.category !== 'all' || Boolean(state.search.trim()) ||
-            (state.statusFilter === 'all' && (state.minScore > 0 || state.locationScope === 'remote' || state.includeOlder));
+            (state.statusFilter === 'all' && (state.minScore > 0 || state.locationScope === 'remote' || state.includeOlder || state.payListed));
     }
 
     function getEmptyStateCopy() {
@@ -5386,13 +5467,17 @@
             return { title: state.sharedId === 'invalid' ? 'This job link is invalid.' : 'This job is no longer available.', body: '' };
         }
         if (status === 'all' && state.minScore > 0) {
-            const possible = getFilteredListings(true).length;
+            const possible = getFilteredListings({ ignoreScore: true }).length;
             if (possible) {
                 const count = fmtInteger(possible) + (possible === 1 ? ' job' : ' jobs');
                 return { title: 'No jobs reach this score.', body: 'Show all scores to see ' + count + ' matching your other filters.' };
             }
         }
         const intent = status === 'all' && state.search.trim() ? searchIntent(state.search) : null;
+        if (status === 'all' && state.payListed && !intent?.pay) {
+            const possible = getFilteredListings({ ignorePayFilter: true }).length;
+            if (possible) return { title: 'No matches with listed pay.', body: '', withoutPay: possible };
+        }
         const scheduleHint = intent?.office ? 'Only jobs with a stated office schedule match.' :
             intent?.conditions.some(term => shiftExclusions.includes(term)) ? 'A job needs a stated schedule to match.' : '';
         if (status === 'all' && state.search.trim() && state.locationScope !== 'extended') {
@@ -5402,7 +5487,7 @@
                 includeRemote: state.locationScope === 'local' && intent?.cityOrRemote && intent.city === 'new york' };
         }
         if (status === 'all' && state.locationScope === 'extended' && !state.includeOlder &&
-            (state.search.trim() || state.category !== 'all') && state.olderJobs?.length !== 0) {
+            (state.search.trim() || state.category !== 'all' || state.payListed) && state.olderJobs?.length !== 0) {
             return { title: 'No recent matches.', body: scheduleHint, expandOlder: true };
         }
         if (browsingIsFiltered()) {
@@ -5494,7 +5579,7 @@
 
     function addProducerComparison(container) {
         if (state.locationScope !== 'extended' || state.category !== 'all' ||
-            state.minScore || state.includeOlder || state.sort !== 'recommended') return;
+            state.minScore || state.includeOlder || state.payListed || state.sort !== 'recommended') return;
         const query = state.search.trim().replace(/\s+/g, ' ');
         const comparison = producerComparisons.find(item => item.search.test(query));
         if (!comparison) return;
@@ -5503,6 +5588,19 @@
     }
 
     function addSearchAction(container, copy) {
+        if (copy.withoutPay) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'pp-browse-all pp-search-without-pay';
+            const count = fmtInteger(copy.withoutPay) + (copy.withoutPay === 1 ? ' job' : ' jobs');
+            button.textContent = 'Show ' + count + ' without listed pay';
+            button.addEventListener('click', () => {
+                toggleListedPay();
+                focusListing();
+            });
+            container.appendChild(button);
+            return;
+        }
         if (state.statusFilter === 'all' && state.locationScope === 'extended' && !state.sharedId &&
             !state.minScore && !loadingListings && !loadingMoreJobs() && !listingLoadFailed && !failedAdditionalResults().length) {
             const pay = state.search.trim() && paySearch(state.search);
@@ -5690,7 +5788,7 @@
         rows[0].input.focus();
     }
 
-    function addMobileCriteria(row) {
+    function addMobileCriteria(row, pay) {
         const add = (label, action) => {
             const button = document.createElement('button');
             button.type = 'button';
@@ -5705,6 +5803,7 @@
         };
         if (state.category !== 'all') add(CATEGORY_LABELS[state.category], () => setCategory('all'));
         if (state.minScore) add('Score ' + state.minScore + '+', () => commitMinScore(0));
+        if (state.payListed && !pay) add('Pay listed', toggleListedPay);
         if (state.includeOlder) add('Older posts', toggleOlderPosts);
     }
 
@@ -5737,8 +5836,8 @@
 
         const options = document.createElement('div');
         options.className = 'pp-search-options';
-        if (state.isMobile) addMobileCriteria(options);
         const pay = paySearch(officeSearch(state.search)?.query ?? state.search);
+        if (state.isMobile) addMobileCriteria(options, pay);
         if (pay) appendDataCell(options, 'pp-pay-filter', pay.label);
         if (!count) {
             if (options.childElementCount) container.appendChild(options);
@@ -5758,7 +5857,7 @@
             scope[state.locationScope],
             category && category.toLowerCase() !== query.toLowerCase() ? category : '',
             query && '“' + query + '”',
-            pay?.label,
+            pay?.label || (state.payListed && 'Pay listed'),
             state.minScore && state.minScore + '+ match score',
             state.includeOlder && 'Includes older posts',
         ].filter(Boolean).join(' · ');
@@ -6187,7 +6286,7 @@
 
     function canShowProducerSearches() {
         return !state.sharedId && state.statusFilter === 'all' && state.locationScope !== 'remote' &&
-            !state.minScore && !state.includeOlder && state.sort === 'recommended' &&
+            !state.minScore && !state.includeOlder && !state.payListed && state.sort === 'recommended' &&
             ((state.category === 'producer' && !state.search.trim()) ||
                 (state.category === 'all' && /^producers?$/i.test(state.search.trim())));
     }
@@ -6273,6 +6372,11 @@
             button.setAttribute('aria-busy', String(loadingExtras.has('olderJobs')));
             button.classList.toggle('is-active', state.includeOlder);
         });
+        document.querySelectorAll('.listing-pay').forEach(button => {
+            button.disabled = state.statusFilter !== 'all';
+            button.setAttribute('aria-pressed', String(state.payListed));
+            button.classList.toggle('is-active', state.payListed);
+        });
         if (els.minScoreInput) els.minScoreInput.disabled = state.statusFilter !== 'all';
         const mobileScore = $id('m-min-score');
         if (mobileScore) mobileScore.disabled = state.statusFilter !== 'all';
@@ -6281,12 +6385,13 @@
             const active = [state.category !== 'all', state.sort !== 'recommended',
                 state.statusFilter === 'all' && state.minScore > 0,
                 state.statusFilter === 'all' && state.locationScope !== 'local',
+                state.statusFilter === 'all' && state.payListed,
                 state.statusFilter === 'all' && state.includeOlder].filter(Boolean).length;
             filters.textContent = active ? 'Filters · ' + active : 'Filters';
             filters.classList.toggle('has-filters', active > 0);
         }
         const advanced = document.querySelector('.rail-options');
-        if (advanced && (state.minScore > 0 || state.includeOlder)) advanced.open = true;
+        if (advanced && (state.minScore > 0 || state.includeOlder || state.payListed)) advanced.open = true;
     }
 
     function updateStatusVisibility() {
@@ -6344,6 +6449,11 @@
             });
             $id('m-status-tabs').appendChild(pill);
         });
+        const pay = document.createElement('button');
+        pay.type = 'button';
+        pay.className = 'm-filter-pill listing-pay';
+        pay.textContent = 'Pay listed only';
+        views.appendChild(pay);
         const older = document.createElement('button');
         older.type = 'button';
         older.className = 'm-filter-pill listing-updates';
@@ -6437,6 +6547,9 @@
         $id('skip-to-filters')?.addEventListener('click', () => $id('listing-location')?.focus());
         document.querySelectorAll('.location-select').forEach(select => {
             select.addEventListener('change', () => changeLocationScope(select.value));
+        });
+        document.querySelectorAll('.listing-pay').forEach(button => {
+            button.addEventListener('click', toggleListedPay);
         });
         document.querySelectorAll('.listing-updates').forEach(button => {
             button.addEventListener('click', toggleOlderPosts);
@@ -7177,6 +7290,7 @@
         state.sort = SORTS.includes(params.get('sort')) ? params.get('sort') : 'recommended';
         state.locationScope = LOCATIONS.includes(params.get('locations')) ? params.get('locations') : 'local';
         state.includeOlder = params.get('older') === '1';
+        state.payListed = params.get('pay') === 'listed';
         const id = params.get('job');
         if (params.has('job')) {
             state.sharedId = /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id)) ? Number(id) : 'invalid';
@@ -7186,6 +7300,7 @@
             state.sort = 'recommended';
             state.locationScope = 'local';
             state.includeOlder = false;
+            state.payListed = false;
         }
         setScoreControlValue(state.minScore);
         updateFiltersInUrl();
