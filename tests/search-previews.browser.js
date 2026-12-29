@@ -17,6 +17,7 @@ async page => {
         ['sports-producers', 'q=sports+producer&locations=extended', 'Sports producer jobs'],
         ['broadcast-producers', 'q=broadcast+news+producer&locations=extended', 'Broadcast news producer jobs'],
         ['radio-producers', 'q=radio+producer&locations=extended', 'Radio producer jobs'],
+        ['podcast-producers', 'q=podcast+producer&locations=extended', 'Podcast producer jobs'],
         ['video-producers', 'q=video+producer&locations=extended', 'Video producer jobs'],
         ['shoot-and-edit', 'q=producer+who+can+shoot+and+edit&locations=extended&older=1', 'Producers who shoot and edit'],
         ['line-producing', 'q=producer+who+can+line+produce&locations=extended&older=1', 'Line producing jobs'],
@@ -25,6 +26,7 @@ async page => {
         ['executive-producers', 'q=executive+producer&locations=extended', 'Executive producer jobs'],
         ['union-producers', 'q=union+producer&locations=extended', 'Union producer jobs'],
         ['fixed-term-producers', 'q=fixed+term+producer&locations=extended', 'Fixed-term producer jobs'],
+        ['temporary-producers', 'q=temporary+producer&locations=extended', 'Temporary producer jobs'],
         ['producers-120k', 'q=producer+%24120k&locations=extended', 'Producer jobs starting at $120,000 a year'],
     ];
     const jobs = ['News Producer', 'Podcast Producer', 'Video Editor', 'Social Media Producer', 'Remote Producer',
@@ -92,6 +94,17 @@ async page => {
         await page.locator(feed + ' .pp-card-wrap').first().waitFor();
         if (mobile) await page.locator('#show-filters').click();
         check(!await controls.isVisible() && requests.join() === 'pass', 'Default board made extra calls');
+        const browse = page.locator('.category-label a:visible');
+        check(await browse.count() === 1 && await browse.getAttribute('href') === '/jobs/', 'Missing directory');
+        await browse.click();
+        await page.waitForURL(published + '/jobs/');
+        const shortcuts = await page.locator('nav a:not([data-checked])').evaluateAll(links => links.map(a => a.pathname).sort());
+        check(shortcuts.join() === routes.map(([slug]) => '/jobs/' + slug + '/').sort().join(), 'Directory differs from searches');
+        check(requests.join() === 'pass', 'Directory fetched listings');
+        requests.length = 0;
+        await page.goto(published + '/');
+        await page.locator(feed + ' .pp-card-wrap').first().waitFor();
+        if (mobile) await page.locator('#show-filters').click();
         for (const [i, slug] of ['broadcast-producers', 'video-producers', 'fixed-term-producers', 'producers-120k'].entries()) {
             if (i) {
                 if (mobile) await page.locator('#show-filters').click();
@@ -143,7 +156,8 @@ async page => {
                     size: [cover.naturalWidth, cover.naturalHeight].join('x'),
                     canonical: document.querySelector('link[rel="canonical"]').href, link: document.querySelector('a.legal-link').href };
             });
-            const release = ['shoot-and-edit', 'line-producing'].includes(slug) ? '20261229-duties' : '20261228-roles';
+            const release = ['podcast-producers', 'temporary-producers'].includes(slug) ? '20261229-directory' :
+                ['shoot-and-edit', 'line-producing'].includes(slug) ? '20261229-duties' : '20261228-roles';
             check(props.title === await page.title() && props.description && props.url === preview && props.canonical === preview &&
                 props.image === published + '/assets/search-previews/' + slug + '.png?v=' + release &&
                 props.twitter === props.image && props.alt.includes(title) && props.size === '1200x630' &&
