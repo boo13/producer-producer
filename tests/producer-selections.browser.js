@@ -6,6 +6,7 @@ async page => {
     const assert = (ok, message) => { if (!ok) throw Error(message); };
     const checked = Date.parse('2026-12-28T23:17:49Z');
     const salaryEnd = Date.parse('2026-12-30T21:01:45Z');
+    const employerCheck = Date.parse('2026-12-29T04:57:09Z');
     const localEnd = Date.parse('2026-12-30T22:17:49Z');
     const job = {
         id: 1, title: 'Producer', company_name: 'Studio', source: 'greenhouse',
@@ -58,10 +59,17 @@ async page => {
             await a.focus();
             assert(await a.evaluate(el => el === document.activeElement), 'Inaccessible shortcut');
         }
+        await at(employerCheck);
+        const direct = page.locator('.pp-selection[href="/jobs/producer-openings/"]:visible');
+        assert(await link.count() === 3 && await direct.isVisible() &&
+            await direct.evaluate(el => el.getBoundingClientRect().height >= 44 && el.getBoundingClientRect().right <= innerWidth),
+        'Employer link is missing or clipped');
         await at(salaryEnd);
-        assert(await link.count() === 2, 'Salary link was tied to a dated edition');
+        assert(await link.count() === 3, 'Salary search was tied to a dated edition');
         await at(localEnd, 'pageshow');
-        assert(await link.count() === 1 && await link.textContent() === 'Under $100k', 'Local shortcut outlived selection');
+        assert(await link.count() === 2 && await direct.isVisible(), 'Inconsistent edition dates');
+        await at(employerCheck + 48 * 3600000);
+        assert(await link.count() === 1 && await link.textContent() === 'Under $100k', 'Old picks stayed active');
         await at(checked);
         await link.last().click();
         await page.locator('#edition article:visible').first().waitFor();
