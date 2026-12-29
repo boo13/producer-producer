@@ -18,6 +18,8 @@ async page => {
         ['broadcast-producers', 'q=broadcast+news+producer&locations=extended', 'Broadcast news producer jobs'],
         ['radio-producers', 'q=radio+producer&locations=extended', 'Radio producer jobs'],
         ['video-producers', 'q=video+producer&locations=extended', 'Video producer jobs'],
+        ['shoot-and-edit', 'q=producer+who+can+shoot+and+edit&locations=extended&older=1', 'Producers who shoot and edit'],
+        ['line-producing', 'q=producer+who+can+line+produce&locations=extended&older=1', 'Line producing jobs'],
         ['event-producers', 'q=live+events+producer&locations=extended', 'Live event producer jobs'],
         ['senior-producers', 'q=senior+producer&locations=extended', 'Senior producer jobs'],
         ['executive-producers', 'q=executive+producer&locations=extended', 'Executive producer jobs'],
@@ -39,6 +41,8 @@ async page => {
     jobs[6].salary_max = 145000;
     jobs[6].salary_raw = '$120,000 – $145,000 per year';
     jobs[7].description = 'This is a non-staff, fixed term position without benefits based in Atlanta, GA.';
+    jobs[10].description = 'Shoot and edit videos in-studio and in the field.';
+    jobs[8].description = 'Line produce newscasts and manage timing in the control room.';
     page.on('pageerror', error => errors.push(error.message));
     page.setDefaultTimeout(7000);
     let blockScript = false;
@@ -139,8 +143,9 @@ async page => {
                     size: [cover.naturalWidth, cover.naturalHeight].join('x'),
                     canonical: document.querySelector('link[rel="canonical"]').href, link: document.querySelector('a.legal-link').href };
             });
+            const release = ['shoot-and-edit', 'line-producing'].includes(slug) ? '20261229-duties' : '20261228-roles';
             check(props.title === await page.title() && props.description && props.url === preview && props.canonical === preview &&
-                props.image === published + '/assets/search-previews/' + slug + '.png?v=20261228-roles' &&
+                props.image === published + '/assets/search-previews/' + slug + '.png?v=' + release &&
                 props.twitter === props.image && props.alt.includes(title) && props.size === '1200x630' &&
                 props.link === target, 'Preview ' + slug);
             blockScript = false;
