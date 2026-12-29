@@ -64,7 +64,9 @@ async page => {
         const include = page.locator(feed + ' .pp-search-older');
         const query = 'producer in Kansas City';
         const before = olderRequests;
-        await page.goto(origin + '/?category=producer&sort=pay&min_score=70&q=producer+in+Kansas+City');
+        // The local fixture server also listens on one development API origin.
+        // Only the public host list models an outage on the published site.
+        await page.goto(origin + '/?api=prod&category=producer&sort=pay&min_score=70&q=producer+in+Kansas+City');
         await page.locator(feed + ' .pp-search-everywhere').click();
         await include.waitFor();
         check(await include.textContent() === 'Include older posts', 'No clear action for an older role');
@@ -72,7 +74,7 @@ async page => {
         // A single 503 now recovers on another public host. Only a failure
         // across all hosts should require an explicit retry by the reader.
         const hosts = await page.evaluate(() => window.api.baseUrls.slice());
-        check(hosts.length >= 2, 'Public fallback hosts missing');
+        check(hosts.length === 3 && hosts.every(url => url.startsWith('https://')), 'Public fallback hosts missing');
         unavailable = mobile;
         dropPrimary = !mobile;
         await include.focus();
@@ -81,7 +83,7 @@ async page => {
             const retry = page.locator('#m-error .listing-retry');
             await retry.waitFor();
             check(!(await include.count()), 'Empty suggestion shown during failure');
-            check(attempts.slice(before).join() === hosts.join(), 'Older failure skipped a host or retried one twice');
+            check(attempts.slice(before).join() === hosts.join(), 'Older retry order was ' + attempts.slice(before).join() + ' expected ' + hosts.join());
             unavailable = false;
             await retry.click();
         }
@@ -96,6 +98,8 @@ async page => {
         await share.click();
         const selection = await page.evaluate(() => window.shares[0]);
         const shared = new URL(selection.url);
+        check(!shared.searchParams.has('api'), 'The test host override leaked into a public link');
+        params.delete('api');
         check(shared.origin === origin && shared.pathname === '/' && shared.searchParams.size === params.size &&
             Array.from(params).every(([key, value]) => shared.searchParams.get(key) === value) &&
             selection.text.includes('Includes older posts'), 'Shared query lost older posts');
