@@ -1646,6 +1646,8 @@ input {
 
 .pp-bullets li {
     counter-increment: pp-bullet;
+    /* Keep related qualifications under the same number, one per line. */
+    white-space: pre-line;
     padding-left: 1.5rem;
     position: relative;
     margin-bottom: 0.55rem;
