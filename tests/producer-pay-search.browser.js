@@ -28,7 +28,38 @@ async page => {
         first_seen: new Date().toISOString(), score: 96 - i, filter_status: 'pass', is_active: true,
         url: 'https://example.invalid/jobs/' + (i + 1), ...fields,
     }));
+    const examples = [
+        { salary_raw: 'To be provided by Human Resources' },
+        { salary_raw: '$16.50+ per hour' },
+        { salary_raw: '$55 - $65 USD' },
+        { description: 'Pay Type: Hourly' },
+        { salary_min: 110000, salary_max: 130000, pay_scope: 'Varies by location' },
+        { salary_min: 105000, salary_max: 120000, salary_raw: '$20–$25 per hour' },
+        { salary_raw: '$0 - $0 per day' },
+        { salary_raw: '$4,000 per week or $1,000 per day' },
+        { salary_raw: '$125,000 - $100,000' },
+        { salary_raw: '$80 – $90 USD', description: 'The hourly range listed below covers these markets.' },
+        { salary_raw: '$800 per day' },
+        { salary_raw: '$1,250–$1,500 per week' },
+        { salary_raw: '$105,000 yearly' },
+        { salary_raw: '$80,000 - $120,000', salary_min: 80000, salary_max: 100000 },
+        { salary_raw: 'A $7,000 signing bonus and quarterly equity' },
+        { salary_max: 135000 },
+        { salary_raw: '$1,0,0 per hour' },
+        { salary_raw: '$80,000.55 - $90,000.75', salary_min: 80001, salary_max: 90001 },
+    ].map((fields, i) => ({ ...roles[16], id: 101 + i, company_name: 'Local News ' + (i + 1),
+        url: 'https://example.invalid/news/' + (i + 1), ...fields }));
     const cases = [
+        // Disclosures keep scoped amounts and unknown periods visible. A
+        // numeric threshold still needs comparable, applicable bounds.
+        ['producer with pay', '1,2,3,4,5,6,7,8,9,10,11,12,14,15', 'Pay listed'],
+        ['producer jobs with a listed salary', '1,2,3,4,5,7,12', 'Salary listed'],
+        ['producer salary listed in New York', '1,2,4,5,7,12', 'Salary listed'],
+        ['remote editor with pay', '13', 'Pay listed'],
+        ['producer hourly pay', '8,9,14', 'Hourly pay'],
+        ['producer jobs with pay listed in NYC', '1,2,4,5,6,7,8,9,10,11,12,14,15', 'Pay listed'],
+        ['hourly rate', '8,9,14', 'Hourly pay'],
+        ['producer daily pay', '10,15', 'Daily pay'],
         ['producer $120k', '1,3,12', 'From $120k/yr'],
         ['producer 120k', '1,3,12', 'From $120k/yr'],
         ['producer jobs that pay $120,000', '1,3,12', 'From $120k/yr'],
@@ -93,7 +124,7 @@ async page => {
         'producer day rate $400 per hour', 'producer 120k dollars per episode', 'producer 120k dollars per month',
         'producer bonus of 400 dollars a day', 'producer 40 dollars an hour EUR',
         'producer budget of $120k', 'hourly $120k a year'];
-    let reads = 0;
+    let reads = 0, examplesOnly = false;
     await page.route('**/*', route => {
         const url = new URL(route.request().url());
         if (url.origin === origin) return route.continue();
@@ -101,7 +132,7 @@ async page => {
         if (url.pathname.endsWith('/health')) return json({ status: 'ok' });
         if (url.pathname.endsWith('/opportunities/feed')) {
             reads++;
-            return json((url.searchParams.get('filter_status') || 'pass') === 'pass' ? roles : []);
+            return json((url.searchParams.get('filter_status') || 'pass') === 'pass' ? (examplesOnly ? examples : roles) : []);
         }
         return route.abort();
     });
@@ -114,6 +145,18 @@ async page => {
         await input.press('Enter');
         await page.waitForFunction(q => new URLSearchParams(location.search).get('q') === q, query);
     };
+    const examplesByUnit = [
+        ['with pay', '102,103,105,106,110,111,112,113,116,118'],
+        ['producer roles with salary listed', '105,113,116,118'],
+        ['producer with hourly pay', '102,106,110'],
+        ['producer hourly', '102,104,106,110,117'],
+        ['producer hourly pay in NYC', '102,106,110'],
+        ['producer posted salary', '105,113,116,118'],
+        ['producer daily rates', '111'],
+        ['producer weekly pay', '112'],
+        ['producer over $16.49/hr', '102,106,110'],
+        ['producer up to $79/hr', '106'],
+    ];
     for (const width of [320, 1440]) {
         const mobile = width < 768;
         const input = page.locator((mobile ? '#mobile-browse' : '#desktop-browse') + ' .listing-search');
@@ -132,7 +175,7 @@ async page => {
         }
         for (const [query, expected] of [
             ['producer day rate', '10,15'], ['day rates', '10,15'], ['producer paid per day', '10,15'],
-            ['hourly rate', '8,9,14'], ['producer paid by the hour', '8,9,14'],
+            ['producer paid by the hour', '8,9,14'],
         ]) {
             await search(input, query);
             check(await ids(mobile) === expected, 'Wrong units for ' + query);
@@ -142,11 +185,20 @@ async page => {
             await search(input, query);
             check(await active().count() === 0, 'Incorrect minimum for ' + query);
         }
+        check(reads === before, 'Filtering disclosure made an extra request');
+        await search(input, 'producer with pay');
+        const disclosure = new URL(await share.getAttribute('href'));
+        check(disclosure.searchParams.get('q') === 'producer with pay', 'Missing shared pay disclosure request');
+        await page.goto(disclosure.href);
+        await active().waitFor();
+        check(await ids(mobile) === '1,2,3,4,5,6,7,8,9,10,11,12,14,15' &&
+            await active().innerText() === 'Pay listed', 'Changed disclosure on share');
+        const resumed = reads;
         await search(input, 'producer up to $145k');
         const upper = new URL(await share.getAttribute('href'));
         check(upper.searchParams.get('q') === 'producer up to $145k' && upper.searchParams.get('locations') === 'extended',
             'Lost salary ceiling on share');
-        check(reads === before, 'Searching pay fetched additional results');
+        check(reads === resumed, 'Searching pay fetched additional results');
         await page.goto(upper.href);
         await active().waitFor();
         check(await ids(mobile) === '1,2,12' && await active().innerText() === 'Up to $145k/yr', 'Upper limit changed on share');
@@ -159,7 +211,27 @@ async page => {
         await page.goto(url.href);
         await active().waitFor();
         check(await ids(!mobile) === '1,3,12' && await active().innerText() === 'From $120k/yr', 'Shared results differ');
+        examplesOnly = true;
+        await page.goto(origin + '/?locations=extended');
+        await page.locator((mobile ? '#company-list' : '#m-feed') + ' [data-opportunity-id="101"]').waitFor();
+        const otherInput = page.locator((mobile ? '#desktop-browse' : '#mobile-browse') + ' .listing-search');
+        const prior = reads;
+        // The desktop overview only fills in on wide screens.
+        if (mobile) await page.waitForFunction(() => document.getElementById('summary-new').textContent.trim() === '10');
+
+        for (const [query, expected] of examplesByUnit) {
+            await search(otherInput, query);
+            const actual = await ids(!mobile);
+            check(actual === expected, query + ' included ' + actual);
+        }
+        for (const query of ['producer salary negotiation', 'producer with no salary listed', 'producer without pay',
+            'producer with pay transparency', 'producer annual bonus', 'producer salary listed under $20/hr annual']) {
+            await search(otherInput, query);
+            check(!await active().count(), 'Misread disclosure request for ' + query);
+        }
+        check(reads === prior, 'Pay period search reloaded the feed');
+        examplesOnly = false;
     }
     check(!errors.length, errors.join(' / '));
-    return { checks: (cases.length + other.length + 5) * 2, shares: 4, errors };
+    return { checks: (cases.length + other.length + 4) * 2, disclosures: examplesByUnit.length * 2, shares: 6, errors };
 }
