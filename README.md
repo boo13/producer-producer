@@ -100,3 +100,19 @@ route to employer searches after the selection expires. Run `python3 -B tests/te
 ## Dev Notes
 Open Chrome with CORS disabled (temporary, for verification only):
 `open -na "Google Chrome" --args --disable-web-security --user-data-dir=/tmp/chrome-cors`
+
+
+### Employer searches
+
+The [employer directory](jobs/employers/index.html) is an independent route to hiring sites.
+Open each first-party search with a clean session and confirm the employer name, the
+producer keyword, and at least one relevant job in the results. A successful page load
+alone can be an empty search or a JavaScript shell. Check the exact board and case-sensitive
+site name when employers share a host. These results can change by the hour. Keep their
+counts separate from board totals.
+
+Use plain links with rel="external noreferrer" and the fixed public search term. Keep
+accounts, selected cities, job IDs and search history on the board. Browsing and sharing
+this directory should never contact hiring sites. Check the page descriptions and the
+link lists in tests/employer-searches.browser.js and tests/listing-backup.browser.js
+whenever an employer changes.

@@ -5,17 +5,25 @@ async page => {
     const path = '/jobs/employers/';
     const canonical = 'https://producer-producer.com' + path;
     const names = {
-        "NPR": "https://job-boards.greenhouse.io/nationalpublicradioinc?keyword=producer",
+        "Dow Jones": "https://dowjones.wd1.myworkdayjobs.com/Dow_Jones_Career?q=producer",
+        "New York Post": "https://dowjones.wd1.myworkdayjobs.com/New_York_Post_Careers?q=producer",
+        "The New York Times": "https://job-boards.greenhouse.io/thenewyorktimes?keyword=producer",
         "ProPublica": "https://job-boards.greenhouse.io/propublica?keyword=producer",
         "Semafor": "https://job-boards.greenhouse.io/semafor?keyword=producer",
-        "The New York Times": "https://job-boards.greenhouse.io/thenewyorktimes?keyword=producer",
+        "The Washington Post": "https://washpost.wd5.myworkdayjobs.com/washingtonpostcareers?q=producer",
         "FOX": "https://www.foxcareers.com/Search/SearchResults?keyword=producer",
         "Hearst": "https://job-boards.greenhouse.io/hearst?keyword=producer",
         "NBCUniversal": "https://careers.smartrecruiters.com/NBCUniversal3?search=producer",
+        "Nexstar": "https://nexstar.wd5.myworkdayjobs.com/nexstar?q=producer",
         "Paramount / CBS": "https://careers.paramount.com/search/?q=producer",
+        "TelevisaUnivision": "https://univision.wd1.myworkdayjobs.com/External?q=producer",
         "Disney": "https://join.disneycareers.com/global/en/search-results?keywords=producer",
         "Sony Pictures": "https://www.sonypicturesjobs.com/search-jobs?k=producer",
         "Warner Bros. Discovery": "https://careers.wbd.com/global/en/search-results?keywords=producer",
+        "The Atlantic": "https://atlanticmedia.wd1.myworkdayjobs.com/Careers?q=producer",
+        "People Inc.": "https://meredith.wd5.myworkdayjobs.com/EXT?q=producer",
+        "iHeartMedia": "https://iheartmedia.wd5.myworkdayjobs.com/External_iHM?q=producer",
+        "NPR": "https://job-boards.greenhouse.io/nationalpublicradioinc?keyword=producer",
         "MLB Network": "https://job-boards.greenhouse.io/mlbnetwork?keyword=producer",
         "NBA": "https://careers.nba.com/search-results?keywords=producer"
     };
@@ -78,6 +86,8 @@ async page => {
                 title:pick('h1').textContent, referrer:pick('meta[name="referrer"]').content,
                 og:pick('[property="og:url"]').content, canonical:pick('[rel="canonical"]').href,
                 preview:pick('[property="og:image"]').content, name:pick('[property="og:title"]').content,
+                metadata:[pick('[name="description"]'), pick('[property="og:description"]'), pick('[name="twitter:description"]')]
+                    .every(tag => tag?.content.includes('at ' + portals.length + ' employers')),
                 social:pick('[name="twitter:image"]').content, headings:document.querySelectorAll('.topics h2').length,
                 targets:Object.fromEntries(portals.map(a => [a.textContent,a.getAttribute('href')])),
                 layout:innerWidth >= document.documentElement.scrollWidth && document.body.scrollWidth <= innerWidth,
@@ -89,7 +99,7 @@ async page => {
         check(facts.canonical === canonical && facts.og === canonical && facts.preview === facts.social &&
             facts.name.startsWith(facts.title) && facts.preview.startsWith('https://producer-producer.com/assets/search-previews/'),
             'Incorrect share metadata');
-        check(facts.thirdParty && facts.referrer === 'no-referrer' && facts.headings === 4 &&
+        check(facts.metadata && facts.thirdParty && facts.referrer === 'no-referrer' && facts.headings === 6 &&
             JSON.stringify(facts.targets) === JSON.stringify(names), 'Wrong official search');
         return facts.title;
     };
@@ -119,7 +129,7 @@ async page => {
         }
     }
     check(!requests.length && !other.length, 'Contacted outside service without user action');
-    check(await providers.count() === 13, 'Search count changed');
+    check(await providers.count() === Object.keys(names).length, 'Search count changed');
     // Trapped navigations prove what a job seeker sends, without actually calling employers.
     for (const [i,url] of Object.values(names).entries()) {
         await page.goto(here + path + longUrl + '320#account');
@@ -141,7 +151,7 @@ async page => {
     await page.setViewportSize({ width: 320, height: 750 });
     await page.goto(here + '/jobs/producer-openings/');
     await page.locator('a[href="/jobs/employers/"]').click();
-    check(!await share.isVisible() && await providers.count() === 13, 'No-script fallback failed');
+    check(!await share.isVisible() && await providers.count() === Object.keys(names).length, 'No-script fallback failed');
     await validate(320);
     check(!errors.length && !other.length, JSON.stringify({errors, other}));
     return {widths, matched:requests.length, earlierPages:previous.length, blocked:other.length, errors};
