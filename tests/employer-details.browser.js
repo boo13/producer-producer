@@ -81,7 +81,7 @@ async page => {
         await page.waitForFunction(([s, n]) => document.querySelectorAll(s + ' .pp-card-wrap').length === n, [feed, jobs.length]);
         check(await card(1).locator('.pp-data-sal').innerText() === 'Hourly · Rate not listed', 'Missing hourly basis');
         check(await card(4).locator('.pp-data-sal').textContent() === '$42.50 per hour', 'Known rate changed');
-        check(await card(2).locator('.pp-data-loc').innerText() === 'Los Angeles · Remote (CA)', 'Familiar office or regional tag');
+        check(await card(2).locator('.pp-data-loc').innerText() === 'Also Los Angeles · Remote (CA)', 'Familiar office or regional tag');
         check(await card(2).locator('.pp-card-toggle').getAttribute('aria-description') ===
             'Los Angeles · New York, NY · Remote (CA)', 'Missing accessible offices');
         check(!await card(4).locator('.pp-data-loc').count(), 'Familiar office still visible');
@@ -137,10 +137,24 @@ async page => {
                 location_raw: 'Los Angeles, CA', filter_status: 'exception' });
         await page.goto(root + '?locations=extended');
         await page.waitForFunction(([s, n]) => document.querySelectorAll(s + ' .pp-card-wrap').length === n, [feed, jobs.length]);
-        check(await card(2).locator('.pp-data-loc').innerText() === 'Los Angeles, CA · Remote (CA)',
+        check(await card(2).locator('.pp-data-loc').innerText() === 'Also Los Angeles, CA · Remote (CA)',
             'An updated employer address lost its remote scope or repeated a familiar city');
         check(await card(2).locator('.pp-card-toggle').getAttribute('aria-description') ===
             'New York, NY · Los Angeles, CA · Remote (CA)', 'Updated address is incomplete for screen readers');
+        const chooseCity = async city => {
+            if (mobile) await page.click('#show-filters');
+            await page.click(mobile ? '#m-filters .city-settings' : '.listings-rail .city-settings');
+            await page.fill('#work-city', city);
+            await page.click('#city-form [type=submit]');
+            if (mobile) await page.click('#m-filter-dialog .settings-done');
+        };
+        await chooseCity('Remote, CA');
+        check(await card(2).locator('.pp-data-loc').innerText() === 'New York, NY · Los Angeles, CA · Remote (CA)',
+            'A typed remote preference hid the regional restriction');
+        await chooseCity('Los Angeles, CA');
+        check(await card(2).locator('.pp-data-loc').innerText() === 'Also New York, NY · Remote (CA)',
+            'A familiar second office hid the first office or remote scope');
+        await chooseCity('New York, NY');
         check(await card(9).locator('.pp-data-loc').innerText() === 'New York, NY' &&
             await card(10).locator('.pp-data-loc').innerText() === 'Los Angeles, CA',
             'Two separate applications lost their distinguishing office names');

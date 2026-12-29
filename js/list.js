@@ -1164,9 +1164,16 @@
         if (!place || state.sharedId || showOffice) return { place };
         const familiar = familiarCities();
         if (!familiar.size) return { place };
-        if (opp.is_remote && postingNotes(opp).offices.length) {
-            const others = place.split(' · ').filter(city => !familiar.has(cityKey(city)));
-            return { place: others.join(' · '), fullPlace: place };
+        const offices = opp.is_remote && postingNotes(opp).offices;
+        if (offices?.length) {
+            // Only an actual office can be familiar. Retain the remote restriction
+            // even when the device preference is free text such as "Remote, CA".
+            const parts = place.split(' · ');
+            const others = parts.filter(part => !familiar.has(cityKey(part)) ||
+                !offices.some(office => cityKey(office) === cityKey(part)));
+            if (others.length === parts.length) return { place };
+            const label = others.join(' · ');
+            return { place: others.length > 1 ? 'Also ' + label : label, fullPlace: place };
         }
         // Shared links must stand alone. Remote work may still have a residency requirement.
         if (opp.is_remote || /\b(?:remote|on.site)\b/i.test(place)) return { place };
@@ -1179,12 +1186,22 @@
         // Keep a single workplace visible when a different city's salary is quoted.
         if (opp.is_remote === false && !choices.length && / range$/i.test(payNotes(opp).scope || '')) return { place };
         const city = place.replace(/ · Hybrid$/, '');
-        // A city typed without a state is useful when the feed has only
-        // one office of that name. Keep both Portland offices distinct.
-        const familiarName = !choices.length && !familiar.has(cityKey(city)) && opp.city && opp.state &&
-            familiar.has(cityKey(opp.city)) &&
-            !availableListings().some(job => job.city && job.state && cityKey(job.city) === cityKey(opp.city) &&
-                (job.state !== opp.state || job.country !== opp.country));
+        // A bare city is only a match when neither primary nor alternate
+        // offices give it a second meaning. Respect an explicit state.
+        const familiarName = !choices.length && opp.city && opp.state && familiar.has(cityKey(opp.city)) &&
+            cityPreferences().cities.some(pref => searchText(pref) === searchText(opp.city));
+        if (familiarName) {
+            const name = cityKey(opp.city), key = cityKey(city);
+            const ambiguous = availableListings().some(job => {
+                if (job.city && job.state && cityKey(job.city) === name &&
+                    (cityKey(job.city + ', ' + job.state) !== key || job.country !== opp.country)) return true;
+                return locationChoices(job.location_raw || '').some(choice => {
+                    const [other, region] = choice.split(',');
+                    return region && cityKey(other) === name && (cityKey(choice) !== key || job.country !== opp.country);
+                });
+            });
+            if (ambiguous) return { place };
+        }
         if (!choices.length && !familiar.has(cityKey(city)) && !familiarName) {
             // A commute option can be absent from the board's primary address.
             // If it is the chosen city, label the other office just as we do

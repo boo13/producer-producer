@@ -27,6 +27,10 @@ async page => {
         ['Washington', 'DC', { location_raw: 'Washington, District of Columbia, United States of America; Burbank, California, United States of America' }],
         ['New York', 'NY', { location_raw: 'Arlington, VA; New York, NY; Sacramento, CA' }],
         ['Burbank', 'CA', { description: 'Produce a show about Arlington and Sacramento.' }],
+        ['Springfield', 'IL'],
+        ['Boston', 'MA', { location_raw: 'Boston, MA; Springfield, Massachusetts' }],
+        ['Stamford', 'NY'],
+        ['Stamford', 'CT'],
     ].map(([city, state, changes], index) => ({
         id: index + 1, city, state, location_raw: city + ', ' + state, country: 'US',
         source: 'workday', company_name: 'Studio ' + (index + 1), title: 'Producer',
@@ -102,6 +106,16 @@ async page => {
         check(await place(6).isHidden() && await place(7).isVisible(), 'A state-qualified preference was ignored');
         await choose('Portland, Oregon');
         check(await place(7).isHidden() && await place(6).isVisible(), 'A full state name was ignored');
+        await choose('Springfield');
+        check(await place(16).isVisible() && (await place(17).innerText()).includes('Springfield'),
+            'An alternate office in a different state was overlooked');
+        await choose('Springfield, IL');
+        check(await place(16).isHidden() && (await place(17).innerText()).includes('Springfield'),
+            'The exact office hid another state');
+        await choose('Stamford');
+        check(await place(18).isVisible() && await place(19).isVisible(), 'Alias guessed a state');
+        await choose('Stamford, Connecticut');
+        check(await place(18).isVisible() && await place(19).isHidden(), 'Explicit state confused two offices');
         await choose('Los Angeles');
         check(await place(2).isHidden() && await place(3).isVisible(), 'LA preference hid a Louisiana office');
         check(await place(8).textContent() === 'Also Universal City, CA', 'The actual NBC office disappeared');
