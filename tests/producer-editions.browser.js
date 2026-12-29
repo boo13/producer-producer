@@ -63,6 +63,52 @@ async page => {
                 "pay": "Stamford, CT · $400–$500/day"
             }
         ]
+    },
+    {
+        "slug": "production-by-city",
+        "title": "Production jobs by city",
+        "checked": "2026-12-29T00:45:58Z",
+        "expires": "2026-12-31T00:45:58Z",
+        "first": "new-york",
+        "remaining": 5,
+        "rows": [
+            {
+                "id": "4759802005",
+                "headline": "The New York Times · Video Journalist, Shows",
+                "url": "https://job-boards.greenhouse.io/thenewyorktimes/jobs/4759802005",
+                "pay": "$113,270.67–$136,000 a year"
+            },
+            {
+                "id": "5312135007",
+                "headline": "WUSA9 · Executive Producer",
+                "url": "https://boards.greenhouse.io/tegnainc/jobs/5312135007?gh_jid=5312135007",
+                "pay": "$100,000–$117,000"
+            },
+            {
+                "id": "8381961",
+                "headline": "Tubi · Digital Producer (Temporary)",
+                "url": "https://job-boards.greenhouse.io/tubitv/jobs/8381961",
+                "pay": "$134,500"
+            },
+            {
+                "id": "744000166269689",
+                "headline": "Red Bull Media House · Senior Producer",
+                "url": "https://jobs.smartrecruiters.com/RedBull/744000166269689-senior-producer?oga=true",
+                "pay": "$85,600–$128,400 plus cash incentives"
+            },
+            {
+                "id": "744000166727019",
+                "headline": "Red Bull Media House · Senior Producer, Central Region",
+                "url": "https://jobs.smartrecruiters.com/RedBull/744000166727019-senior-producer-central-region?oga=true",
+                "pay": "$85,360–$128,040 plus cash incentives"
+            },
+            {
+                "id": "8359968",
+                "headline": "Tubi · Senior Director, Next-Gen Studio",
+                "url": "https://job-boards.greenhouse.io/tubitv/jobs/8359968",
+                "pay": "$202,700–$289,600"
+            }
+        ]
     }
 ];
     for (const edition of editions) {
@@ -110,7 +156,7 @@ async page => {
             }));
             assert(record.url === canonical && record.image.startsWith('https://producer-producer.com/assets/search-previews/' + edition.slug + '.png'), 'Bad preview');
             assert(record.links.join() === targets.join() && !record.stored && !reached.length, 'Changed employer or private data');
-            assert(record.notice.includes('Dec 28, 2026') && record.pay.join('|') === edition.rows.map(row => row.pay).join('|'),
+            assert(record.notice.includes(edition.slug === 'production-by-city' ? 'Dec 29, 2026' : 'Dec 28, 2026') && record.pay.join('|') === edition.rows.map(row => row.pay).join('|'),
                 'Wrong pay or location');
             const hours = await page.locator('article time').evaluateAll(items => items.map(el => el.dateTime));
             const notes = await page.locator('article .note').allTextContents();
@@ -130,6 +176,14 @@ async page => {
                     notes[1].includes('After Effects') && !notes[1].includes('weekends') &&
                     notes[2].includes('Investigative reporting') && notes[3].includes('MarketWatch and Barron’s'),
                     'Skills mixed across openings');
+            } else if (edition.slug === 'production-by-city') {
+                assert(!hours.length && notes[0].includes('Four office days') && notes[0].includes('NewsGuild') &&
+                    notes[1].includes('late morning') && notes[2].includes('two to three office days') &&
+                    notes[3].includes('athletes') && notes[4].includes('Supervise a producer') &&
+                    notes[5].includes('AI-assisted') && notes[5].includes('12 years'), 'Wrong city or requirements');
+                const cities = await page.locator('section h2').allTextContents();
+                assert(cities.join('|') === 'New York, NY|Washington, DC|Los Angeles, CA|Miami, FL|Dallas, TX|New York, NY or Los Angeles, CA',
+                    'Wrong city labels');
             } else {
                 assert(hours.join() === '2027-01-04T04:59:00Z' && notes[0].includes('2–10 p.m. Eastern') &&
                     notes[0].includes('five-minute newscast') && notes[1].includes('All shifts') &&
@@ -181,5 +235,5 @@ async page => {
         assert(!errors.length, errors.join(' / '));
         await page.unrouteAll({ behavior: 'wait' });
     }
-    return 'Video and schedule selections, direct applications, pay, expiry and sharing at five sizes';
+    return 'Video, schedules and cities, direct applications, pay, expiry and sharing at five sizes';
 }
