@@ -59,6 +59,11 @@ async page => {
         // Disclosures keep scoped amounts and unknown periods visible. A
         // numeric threshold still needs comparable, applicable bounds.
         ['producer with pay', '1,2,3,4,5,6,7,8,9,10,11,12,14,15', 'Pay listed'],
+        ['Pay listed only', '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15', 'Pay listed'],
+        ['producer pay listed only', '1,2,3,4,5,6,7,8,9,10,11,12,14,15', 'Pay listed'],
+        ['producer with pay only', '1,2,3,4,5,6,7,8,9,10,11,12,14,15', 'Pay listed'],
+        ['producer with salary listed only', '1,2,3,4,5,7,12', 'Salary listed'],
+        ['producer pay listed only in NYC', '1,2,4,5,6,7,8,9,10,11,12,14,15', 'Pay listed'],
         ['producer jobs with a listed salary', '1,2,3,4,5,7,12', 'Salary listed'],
         ['producer salary listed in New York', '1,2,4,5,7,12', 'Salary listed'],
         ['remote editor with pay', '13', 'Pay listed'],
@@ -154,6 +159,8 @@ async page => {
     const examplesByUnit = [
         ['with pay', '102,103,105,106,110,111,112,113,116,118,123'],
         ['producer roles with salary listed', '105,113,116,118'],
+        ['Pay listed only', '102,103,105,106,110,111,112,113,116,118,123'],
+        ['producer hourly pay only', '102,106,110,123'],
         ['producer with hourly pay', '102,106,110,123'],
         ['producer hourly', '102,104,106,110,117,123,124'],
         ['producer hourly pay in NYC', '102,106,110,123'],
@@ -241,6 +248,7 @@ async page => {
             check(actual === expected, query + ' included ' + actual);
         }
         for (const query of ['producer salary negotiation', 'producer with no salary listed', 'producer without pay',
+            'producer with pay transparency only', 'producer with no pay listed only', 'producer pay only if bonus',
             'producer with pay transparency', 'producer annual bonus', 'producer salary listed under $20/hr annual']) {
             await search(otherInput, query);
             check(!await active().count(), 'Misread disclosure request for ' + query);
