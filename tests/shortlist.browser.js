@@ -168,6 +168,9 @@ async page => {
     await page.waitForTimeout(450);
     check((await links()).join() === '/?job=56340,/?job=56303', 'Earlier selection overwrote a newer one');
     await page.goBack();
+    // The previous two rows can remain visible through hash navigation,
+    // with the notice already hidden. Wait for the restored selection.
+    await page.locator('#jobs li a').nth(4).waitFor();
     await ready();
     check((await links()).length === 5, 'Back did not restore all five');
     check(active === 0, "Preview reads did not settle");

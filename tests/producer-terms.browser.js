@@ -97,7 +97,7 @@ async page => {
         check((await text(12, '.pp-work-summary')).includes('Sun–Thu 5 pm–1 am PT'), 'Pacific time lost');
         check((await text(16, '.pp-work-summary')).includes('Sat–Sun 10 am–8 pm · 3 flexible weekdays · 40 hours/week'), 'Weekend shift lost');
         check(!(await text(17, '.pp-work-summary')), 'An alternative shift became a fixed shift');
-        check((await text(21, '.pp-data-loc')).includes('Remote (US) · Charlotte, NC'), 'Remote studio context lost');
+        check((await text(21, '.pp-data-loc')).includes('Charlotte, NC · Remote'), 'A single city should not imply US-wide eligibility');
         for (const [query, expected] of [
             ['temporary producer', '8,9,10,23,24'], ['temp producer', '8,9,10,23,24'],
             ['producer in Los Angeles', '11,12'], ['producer in Los Angeles on-site', '11'],
