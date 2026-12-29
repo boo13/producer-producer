@@ -1,4 +1,4 @@
-// Additional employer links remain useful during a feed outage and expire together.
+// Additional employer links remain useful during a feed outage and honor the earliest expiry.
 async page => {
     const origin = 'http://localhost:8080';
     const path = '/jobs/producer-openings/';
@@ -12,8 +12,11 @@ async page => {
     "https://www.businessinsider.com/work-at-business-insider?gh_jid=6307396004",
     "https://www.businessinsider.com/work-at-business-insider?gh_jid=6307392004",
     "https://job-boards.greenhouse.io/semafor/jobs/4762565005",
+    "https://www.sonypicturesjobs.com/job/new-york/series-producer-kids-tv-animation-ny/22978/101967826576",
     "https://join.disneycareers.com/global/en/job/10167250/Producer",
     "https://www.sonypicturesjobs.com/job/culver-city/senior-producer-brand-and-integrated-marketing-wheel-of-fortune/22978/104776887248",
+    "https://join.disneycareers.com/global/en/job/10167124/Editor-New-Formats-Multiplatform-Producer-Editor",
+    "https://join.disneycareers.com/global/en/job/10167133/Producer-Editor-Podcast",
     "https://job-boards.greenhouse.io/hearst/jobs/4466441009",
     "https://job-boards.greenhouse.io/hearst/jobs/4477423009",
     "https://job-boards.greenhouse.io/hearst/jobs/4489544009",
@@ -29,8 +32,12 @@ async page => {
     "$100,000",
     "$135,000–$160,000",
     "$90,000–$115,000",
+    "$90,000–$125,000",
     "$104,000–$143,000",
-    "$100,326–$130,000"
+    "$100,326–$130,000",
+    "$80,700–$108,100/yr",
+    "$84,500–$113,300/yr",
+    "$117,200–$157,100/yr"
 ];
     const widths = [320, 375, 390, 768, 1440];
     const check = (ok, message) => { if (!ok) throw new Error(message); };
@@ -95,6 +102,13 @@ async page => {
             links: [...document.querySelectorAll('article a')].map(a => a.href),
             pay: [...document.querySelectorAll('.pay')].map(p => p.textContent),
             posts: [...document.querySelectorAll('time')].map(t => t.dateTime),
+            offices: [...document.querySelectorAll('article .meta:has(.pay)')].filter(p =>
+                p.closest('article').querySelector('a').href.includes('/10167124/')).map(p =>
+                [p.querySelector('.role-place').textContent, p.querySelector('.pay').textContent]),
+            officeFits: [...document.querySelectorAll('article .meta *')].every(el => {
+                const rect = el.getBoundingClientRect();
+                return rect.left >= -0.1 && rect.right <= innerWidth + .1 && el.scrollWidth <= el.clientWidth + 1;
+            }),
             oneHeading: document.querySelectorAll('h1').length === 1,
             fits: document.documentElement.scrollWidth <= innerWidth &&
                 [...document.querySelectorAll('a:not([hidden]), button:not([hidden])')].every(control => {
@@ -108,7 +122,13 @@ async page => {
         check(state.links.join() === links.join() && new Set(state.links).size === links.length &&
             state.links.every(url => url.startsWith('https://')), 'Wrong or repeated application link');
         check(state.pay.join('|') === pay.join('|') && !/NaN|undefined|null|Pay unknown/.test(state.text), 'Changed compensation');
-        check(state.posts.length === 10 && state.posts.every(d => Date.parse(d) < checked), 'Recheck date used as posting date');
+        check(state.officeFits && JSON.stringify(state.offices) === JSON.stringify([
+            ['Washington, DC', '$80,700–$108,100/yr'], ['New York, NY', '$84,500–$113,300/yr'],
+        ]), 'Pay separated from its office at ' + width);
+        check(links.length === 18 && state.links.length === 18 && state.text.includes('working reel link') &&
+            state.text.includes('four days a week in the office') && state.text.includes('National Geographic') &&
+            state.posts.includes('2026-12-22'), 'Producer and editor requirements disappeared');
+        check(state.posts.length === 12 && state.posts.every(d => Date.parse(d) < checked), 'Recheck date used as posting date');
         check(/Washington, DC candidates also considered/.test(state.text) &&
             /motion graphics from templates required/.test(state.text) && /Occasional travel/.test(state.text) &&
             /preferred/.test(state.text) && /three office days/i.test(state.text) &&
@@ -127,8 +147,18 @@ async page => {
     check(await page.evaluate(url => window.sent[1]?.url === url, clean), 'Wrong clipboard URL');
     await move(checked - 1);
     check(!await cards.count() && await expired.isVisible() && !await share.isVisible(), 'Future check visible');
+    const film = page.locator('article:has(a[href*="/101967826576"])');
+    const deadline = Date.parse('2026-12-31T00:00:00Z');
+    check(deadline < expires && await film.getAttribute('data-until') === '2026-12-31T00:00:00Z',
+        'Closing employer record outlives the employer date');
+    await move(deadline - 1);
+    check(await cards.count() === links.length && await film.isVisible() &&
+        /Employer end date Dec 31/.test(await film.innerText()), 'Early withdrawal or missing date');
+    await move(deadline);
+    check(await cards.count() === links.length - 1 && !await film.isVisible() &&
+        await share.isVisible() && !await expired.isVisible(), 'One cutoff hid unrelated links');
     await move(expires - 1);
-    check(await cards.count() === links.length, 'Premature expiry');
+    check(await cards.count() === links.length - 1 && !await film.isVisible(), 'Premature expiry');
     // An old tab cannot open a stale link, even between timer ticks.
     await page.evaluate(end => {
         window.now = end;
