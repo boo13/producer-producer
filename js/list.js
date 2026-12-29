@@ -4075,6 +4075,7 @@
             if (opening) return shortExcerpt(opening, phrase);
         }
         const duty = lines.find(line => !employerIntro.test(line) &&
+            !(requireDuty && ['video', 'audio'].includes(phrase) && excludedMediaDuty(line)) &&
             !(requireDuty && /\b(?:operates the|portfolio includes|our brands include|video games?|video producers?)\b/i.test(line)) && (
             /\b(?:edit|cut|produce|shoot|create|make|deliver|assemble|oversee|manage|develop|direct|publish|write)(?:s|ing|ed)?\b/i.test(line)
             || /\b(?:video production|video editing|video journalism|video content|video storytelling|video clips?|video programming|video packaging|select compelling video)\b/i.test(line)
@@ -4083,15 +4084,87 @@
         return shortExcerpt(line, phrase);
     }
 
+    // Keep the 320-character limit on display notes. For search, use a bounded
+    // context around the actual assignment, even in a flattened posting.
+    // Precompile each family once. The literal rules have explicit word
+    // boundaries and bounded gaps so distant clauses never form one duty.
+    const mediaPattern = (...rules) => new RegExp(rules.map(rule => rule.source).join('|'), 'gi');
+    const mediaEvidence = {
+        video: mediaPattern(
+            /\b(?:produc(?:e[sd]?|ing)|shoot(?:s|ing)?|captur(?:es?|ing)|film(?:s|ing)?|edit(?:s|ing)?|cut(?:s|ting)?|creat(?:es?|ing)|publish(?:es|ing)?|manag(?:es?|ing)|develop(?:s|ing)?|deliver(?:s|ing)?|oversee(?:s|ing)?|record(?:s|ing)?|select(?:s|ing)?|utiliz(?:es?|ing))(?: and (?:edit|produce|publish))? (?:[\w-]+,? ){0,4}videos?\b/,
+            /\b(?:seeking|hiring|looking for) (?:a |an )?(?:[a-z]+ ){0,3}producer to join (?:our |the )?video(?: and [a-z]+)?(?: [a-z]+)? team\b/,
+            /\b(?:video (?:production|editing)|video and photo editing) (?:experience|skills?|abilities)\b/,
+            /\b(?:experience (?:in|with)|knowledge of) (?:digital )?video production\b/,
+            /\bwrite (?:the )?scripts for videos?\b/,
+            /\b(?:lead|manage|drive|direct|oversee|responsible for) (?:[\w-]+ ){0,5}production of (?:original |daily )?YouTube (?:videos?|content|series|shows?|programming)\b/,
+        ),
+        audio: mediaPattern(
+            /\b(?:produc(?:es?|ing)|record(?:s|ing)?|mix(?:es|ing)?|captur(?:es?|ing)|edit(?:s|ing)?|cut(?:s|ting)?|creat(?:es?|ing)|manag(?:es?|ing)|oversee(?:s|ing)?|collect(?:s|ing)?|assembl(?:es?|ing))(?: and (?:edit|produce|mix))? (?:[\w-]+ ){0,3}audio\b/,
+            /\b(?:manage|managing|oversee|overseeing) [^.!?;]{0,180}\baudio production\b/,
+            /\b(?:experience (?:in|with)|knowledge of) audio production\b/,
+            /\baudio production (?:experience|skills?)\b/,
+        ),
+        sound: /\b(?:capture|record|edit|mix|cut|produce|operate|create|design|locate|locating|research|researching|shape|shaping|takes?) (?:[\w-]+,? ){0,5}sound(?: (?:effects|bites|equipment|tracks?|design))?\b|\bsound(?:\/music)? design (?:that|for)\b/gi,
+        editVideo: /\b(?:(?:edit(?:s|ing)?|cut(?:s|ting)?)(?: and (?:produce|publish|deliver))? (?:[\w-]+ ){0,3}videos?|video[- ]editing|edit(?:s|ing)? journalism for video)\b/gi,
+        editAudio: /\b(?:(?:edit(?:s|ing)?|cut(?:s|ting)?)(?: and mix)? (?:[\w-]+ ){0,3}audio|audio (?:production and )?editing|editing for radio)\b/gi,
+        editSound: /\b(?:(?:edit(?:s|ing)?|cut(?:s|ting)?|mix(?:es|ing)?) (?:[\w-]+ ){0,3}sound|sound editing)\b/gi,
+    };
+
+    function excludedMediaDuty(line, applicant = false) {
+        return categoryIntro.test(line) ||
+            /\b(?:video|audio|sound) (?:production )?(?:team|department|staff) with (?:administrative|clerical) (?:duties|tasks|support)\b/i.test(line) ||
+            (!applicant && /\b(?:video|audio|sound) (?:editing |production )?(?:software|platforms?|tools|scripts?|reporters?|editors?|producers?|departments?|standards?|staff)\b/i.test(line)) ||
+            /\b(?:feedback on|review) (?:story )?edits for (?:video|audio|sound)\b/i.test(line) ||
+            /\b(?:no need to|do not|will not|never|must not|need not|won['’]t|not required|not expected|optional|not part of (?:the|this)|no (?:video|audio|sound) editing)\b/i.test(line) ||
+            /\b(?:work with|partner with|coordinate with|manage|direct|hire|supervise|coach|train|assign|oversee|collaborate with|lead|commission) [^.!?;]{0,75}\b(?:who|that|to) (?:(?:can|will|should|may|must) )?(?:shoot|make|produc|creat|edit|record|mix|cut)/i.test(line) ||
+            /\b(?:the|our|a) (?:team|editors?|producers|videographers?|client|company)(?: of [a-z]+)? (?:can|will|may|must) (?:shoot|make|produc|creat|edit|record|mix|cut)/i.test(line) ||
+            /\b(?:our|the|a) (?:team|client|company|editors?) (?:edits?|produces?|records?|shoots?|creates?)\b/i.test(line) ||
+            /\b(?:lead|manage|supervise|oversee|direct) (?:a |the |our )?team of (?:video|audio|sound) (?:editors?|producers?)\b/i.test(line) ||
+            /\b(?:help|assist) (?:the|a|our) (?:lead |senior )?(?:editor|producer|videographer) (?:to )?(?:shoot|produce|record|edit|create)\b/i.test(line) ||
+            /\b(?:team|editors?|producers?) (?:who |that )?(?:will|may|can) be (?:responsible for |tasked with )?(?:editing|producing|shooting|recording|creating)\b/i.test(line);
+    }
+
+    const mediaEvidenceCache = new WeakMap();
+    function mediaAssignment(opp, medium, editing) {
+        const key = editing ? 'edit' + medium[0].toUpperCase() + medium.slice(1) : medium;
+        if (!mediaEvidence[key]) return;
+        if (!mediaEvidenceCache.has(opp)) mediaEvidenceCache.set(opp, new Map());
+        const cache = mediaEvidenceCache.get(opp);
+        if (cache.has(key)) return cache.get(key);
+        const source = listingDescription(opp).replace(/\s+/g, ' ');
+        let best;
+        for (const match of source.matchAll(mediaEvidence[key])) {
+            const before = source.slice(Math.max(0, match.index - 95), match.index).split(/[.!?;•·]/).pop();
+            const after = source.slice(match.index + match[0].length, match.index + match[0].length + 74).split(/[.!?;•·]/)[0];
+            const line = before + match[0] + after;
+            if (employerIntro.test(line) || excludedMediaDuty(line) ||
+                /^\s+(?:and )?(?:editing |production )?(?:software|platforms?|tools|games?|copy|scripts?|reporters?|editors?|producers?|teams?|departments?|standards?|staff)\b/i.test(after)) continue;
+            if (editing && (/\b(?:scripts?|copy|briefs?|supervise|oversee|experience|of)\b/i.test(match[0]) ||
+                /\bfor\b/i.test(match[0]) && !/\b(?:journalism for video|editing for radio)\b/i.test(match[0]) ||
+                /\b(?:supervise|oversee|manage|direct) (?:the )?(?:video and )?$/i.test(before) ||
+                /^,? or (?:data visualization|motion graphics|design)\b/i.test(after))) continue;
+            if (medium === 'sound' && /\bsound (?:judgment|editorial|decisions?|like|instincts|news judgment)\b/i.test(line)) continue;
+            const optional = /\b(?:preferred|a (?:strong )?plus|nice to have|desired characteristics)\b/i.test(line);
+            if (optional && medium !== 'audio' && !/\bdesired characteristics\b/i.test(line) &&
+                (editing || !/\b(?:production|workflows?)\b/i.test(line))) continue;
+            const rank = optional ? 1 : /\b(?:experience|skills?|proficiency)\b/i.test(line) ? 2 : 3;
+            const subject = /\byoutube\b/i.test(match[0]) ? 'youtube' : medium;
+            if (!best || rank > best.rank) best = { rank, excerpt: shortExcerpt(line.trim(), subject) };
+            if (rank === 3) break;
+        }
+        cache.set(key, best);
+        return best;
+    }
+
     function videoEditingRank(opp) {
-        const lines = postingNotes(opp).lines.filter(line => !employerIntro.test(line));
-        const applicant = lines.find(line => /\b(?:candidate|you(?:'ll|’ll| will| are)|seeking|looking for|as (?:a|an)|serve as)\b.{0,55}\bvideo (?:producer\/)?editors?\b/i.test(line));
-        const skill = lines.find(line => !/\b(?:video editing (?:tools|software|platforms)|video editing and production platforms|motion design, video editing, or data visualization|feedback on story edits)\b/i.test(line) &&
-            /\b(?:video[- ]editing|(?:edit(?:ing|s)?|cut)\s+(?:[a-z-]+\s+){0,2}videos?|edit and (?:publish|produce|deliver) (?:[a-z-]+\s+){0,2}videos?)\b/i.test(line));
-        const line = applicant || skill;
+        // A job can name the person sought only in the description. A
+        // colleague's title or a supervisor's reporting line is not a duty.
+        const line = postingNotes(opp).lines.find(line => !employerIntro.test(line) && !excludedMediaDuty(line, true) &&
+            /\b(?:candidate (?:is|will be|must be)|you(?:'ll|’ll| will) (?:be|serve as|work as)|you are|seeking|looking for|as|serve as) (?:an? |the )?(?:(?:experienced|skilled|strong|senior|lead|associate|talented) ){0,2}video (?:producer\/)?editor\b/i.test(line) &&
+            !/\b(?:report(?:ing)? to|manag(?:e|ing)|coordinat(?:e|ing) with|collaborat(?:e|ing) with|looking for someone to hire)\b/i.test(line));
         if (!line) return 0;
         searchExcerpts.set(opp, shortExcerpt(line, 'video'));
-        return applicant ? 4 : 3;
+        return 4;
     }
 
     // These names are also city aliases when used alone. Here they follow a
@@ -4913,18 +4986,22 @@
         // A producer who edits video is relevant even without "editor" in
         // the title. Keep the existing distinction between work and a colleague.
         const format = terms.includes('video') ? 'video' : terms.includes('audio') ? 'audio' : '';
+        if (terms.includes('editor') && terms.includes('sound') && terms.length === 2) {
+            const evidence = mediaAssignment(opp, 'sound', true);
+            if (!evidence) return 0;
+            searchExcerpts.set(opp, evidence.excerpt);
+            return evidence.rank;
+        }
         if (format && terms.includes('editor') && missing.length &&
             missing.every(term => [format, 'editor', 'podcast'].includes(term))) {
             if (roles.includes('producer') && !contains(title, 'producer')) return 0;
             if (contains(title, format) && contains(title, 'editor')) return 5;
-            if (format === 'video') return videoEditingRank(opp);
-            const line = postingNotes(opp).lines.find(item => !employerIntro.test(item) &&
-                /\b(?:edit(?:ing|s)? (?:[\w-]+ ){0,2}audio|audio (?:production and )?editing|editing for radio|mix(?:es|ing)? audio)\b/i.test(item) &&
-                !/\b(?:supervise|oversee|software|tools|platforms?)\b/i.test(item));
-            if (!line) return 0;
-            searchExcerpts.set(opp, shortExcerpt(line, format));
-            if (!contains(title, 'editor')) return 3;
-            return /\bedit(?:s|ing)? (?:[\w-]+ ){0,2}audio\b/i.test(line) ? 5 : 4;
+            const evidence = mediaAssignment(opp, format, true);
+            if (evidence) {
+                searchExcerpts.set(opp, evidence.excerpt);
+                return evidence.rank;
+            }
+            return format === 'video' ? videoEditingRank(opp) : 0;
         }
         if (roleInBody) {
             const remaining = roles.includes('producer') && contains(title, 'producer')
@@ -5005,11 +5082,20 @@
             const context = searchText(excerpt);
             return ['team', 'desk', 'department'].some(label => contains(context, phrase + ' ' + label)) ? 3 : 1;
         }
-        if (!contains(body, missing[0])) return 0;
+        if (!contains(body, missing[0]) && !(missing[0] === 'video' && roles.length && contains(body, 'videos'))) return 0;
         const requireDuty = terms.length > 1 && ['video', 'audio', 'photo'].includes(missing[0])
             && terms.some(term => ['editor', 'producer', 'director', 'journalist'].includes(term) && contains(title, term));
+        if (terms.length > 1 && ['video', 'audio', 'sound'].includes(missing[0]) &&
+            roles.some(role => contains(title, role))) {
+            const evidence = mediaAssignment(opp, missing[0], roles.includes('editor'));
+            if (evidence) {
+                searchExcerpts.set(opp, evidence.excerpt);
+                return evidence.rank;
+            }
+            if (missing[0] === 'sound') return 0;
+        }
         const excerpt = matchingExcerpt(opp, missing[0], requireDuty);
-        if (requireDuty && !excerpt) return 0;
+        if (requireDuty && (!excerpt || /^(?:experience with )?video editing (?:preferred|a plus)/i.test(excerpt))) return 0;
         if (excerpt) searchExcerpts.set(opp, excerpt);
         return 1;
     }
