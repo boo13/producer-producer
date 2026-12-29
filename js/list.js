@@ -1,6 +1,7 @@
 (function () {
     'use strict';
 
+    const { listingEmployer, sharedJobLabel, publicWorkdayReference, officeName, splitPlaces } = window.ppJobLabels;
     const DEFAULT_MIN_SCORE = 0;
     const BOARD_TITLE = document.title;
     const PAGE_SIZE = 100;
@@ -713,17 +714,6 @@
         return 'Closes ' + day + time;
     }
 
-    function listingEmployer(opp) {
-        const parent = opp.company_name || '';
-        // The board can represent several newsrooms. Use its confirmed brand
-        // where available, keeping the parent company searchable.
-        if (opp.source === 'workday') {
-            if (/^warner bros\.? discovery$/i.test(parent) && opp.department === 'CNN') return 'CNN';
-            if (/^(?:the walt )?disney(?: company)?$/i.test(parent) && opp.department === 'ESPN') return 'ESPN';
-        }
-        return parent;
-    }
-
     function updateDate(opp) {
         const updated = listingTimestamp(opp.source_updated_at);
         const posted = listingTimestamp(opp.posted_date);
@@ -950,23 +940,6 @@
         const timestamp = listingTimestamp(ref);
         if (Number.isNaN(timestamp)) return null;
         return Math.max(0, Math.floor((Date.now() - timestamp) / 86400000));
-    }
-
-    function officeName(place) {
-        // Some boards repeat a country suffix after each office, including
-        // remote locations. Preserve the state when removing the country.
-        return place.replace(/(?:,\s*(?:US|United States(?: of America)?))+$/i, '')
-            .replace(/,\s*District of Columbia$/i, ', DC')
-            .replace(/,\s*New York$/i, ', NY')
-            .replace(/,\s*California$/i, ', CA')
-            .replace(/^Washington\s+D\.?C\.?$/i, 'Washington, DC')
-            .replace(/^New York$/i, 'New York, NY')
-            .replace(/^Remote,\s*([A-Z]{2})$/i, 'Remote ($1)')
-            .replace(/^Remote\s*[-–]\s*USA?$/i, 'Remote (US)');
-    }
-
-    function splitPlaces(raw) {
-        return raw.split(/;|(?<!,)\s+or\s+(?=[a-z])/i).map(item => item.trim()).filter(Boolean);
     }
 
     function locationChoices(raw) {
@@ -3185,35 +3158,6 @@
         link.textContent = mobile ? 'View original posting' : 'View posting ↗';
         link.setAttribute('aria-label', (mobile ? 'View original posting for ' : 'View posting for ') + shareContext(opp) + ' in a new tab');
         return guardAvailability(link, opp);
-    }
-
-    function sharedJobLabel(opp) {
-        const title = opp.title?.trim() || 'Media job';
-        const employer = listingEmployer(opp);
-        const words = text => ' ' + text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
-        return employer && !words(title).includes(words(employer))
-            ? title + ' at ' + employer : title;
-    }
-
-    const referenceCache = new WeakMap();
-
-    function publicWorkdayReference(opp) {
-        if (opp.source !== 'workday') return '';
-        if (!referenceCache.has(opp)) referenceCache.set(opp, referenceInEmployerUrl(opp));
-        return referenceCache.get(opp);
-    }
-
-    function referenceInEmployerUrl(opp) {
-        const id = opp.external_id || '';
-        if (!/^(?:REQ-\d+|R\d{3,})$/i.test(id)) return '';
-        const url = safeExternalUrl(opp.url);
-        if (!url) return '';
-        const { hostname, pathname } = new URL(url);
-        if (hostname.endsWith('.myworkdayjobs.com') &&
-            (pathname.endsWith('_' + id) || pathname.replace(/-\d+$/, '').endsWith('_' + id))) return id;
-        if (hostname === 'careers.wbd.com' && pathname.includes('/job/' + id + '/')) return id;
-        if (hostname === 'www.foxcareers.com' && pathname.includes('/JobDetail/' + id + '/')) return id;
-        return '';
     }
 
     // Compare each visible job once. An employer may post two openings with

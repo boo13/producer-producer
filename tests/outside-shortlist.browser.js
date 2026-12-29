@@ -18,6 +18,41 @@ async page => {
     page.on('pageerror', error => errors.push(error.message));
     await page.addInitScript(() => { Date.now = () => Date.parse('2026-12-29T00:14:23Z'); });
     await page.context().addCookies([{ name: 'private', value: 'test', url: detail, secure: true }]);
+    // Reopening a shortlist is independent of the sender's location settings.
+    // Don't lose a second office, erase remote restrictions, or collapse two jobs.
+    const examples = [
+        { location_raw: 'New York, NY; Washington, District of Columbia, US', title: 'News Producer at Beacon Media',
+            place: 'New York, NY · Washington, DC', company_name: 'Beacon Media' },
+        { location_raw: 'Remote, CA; New York, NY; New York, New York, United States',
+            is_remote: true, city: '', state: 'CA', place: 'Remote (CA) · New York, NY' },
+        { is_remote: true, location_raw: 'Remote', city: null, state: null,
+            description: 'Location: Remote in Approved States', place: 'Remote · Approved US states' },
+        { is_remote: true, location_raw: 'Remote', city: null, state: null,
+            description: 'Older jobs were remote in approved states. New contracts have changed.', place: 'Remote (US)' },
+        { is_remote: true, location_raw: 'Remote Worker Location, Missouri, United States of America',
+            city: null, state: 'MO', place: 'Remote (MO)' },
+        { location_raw: 'London, UK; Paris, France', country: 'GB', city: 'London', state: null,
+            place: 'London, UK · Paris, France' },
+        { location_raw: 'Remote, US', is_remote: true, city: '', state: '',
+            description_cleaned: 'Candidates must live in a state where Example has a registered entity.',
+            place: 'Remote · Eligible US states' },
+        { source: 'workday', company_name: 'Warner Bros. Discovery', department: 'CNN',
+            headline: 'News Producer at CNN', place: 'Stamford, CT' },
+        { source: 'workday', title: 'ESPN News Producer', company_name: 'The Walt Disney Company', department: 'ESPN',
+            headline: 'ESPN News Producer', place: 'Stamford, CT' },
+        { source: 'workday', external_id: 'R136', url: 'https://example.wd5.myworkdayjobs.com/jobs/job/CT/Producer_R136-2',
+            place: 'Stamford, CT' },
+        { source: 'workday', external_id: 'R137', url: 'https://example.wd5.myworkdayjobs.com/jobs/job/CT/Producer_R137',
+            place: 'Stamford, CT · R137' },
+        { source: 'workday', external_id: 'R138', url: 'https://example.wd5.myworkdayjobs.com.example.com/jobs/job/CT/Producer_R138',
+            place: 'Stamford, CT' },
+        { source: 'workday', external_id: 'R138', url: 'https://example.wd5.myworkdayjobs.com/jobs/job/CT/Producer_R1381',
+            place: 'Stamford, CT' },
+        { source: 'workday', external_id: 'R139', url: 'https://foo@example.wd5.myworkdayjobs.com/jobs/job/CT/Producer_R139',
+            place: 'Stamford, CT' },
+        { source: 'workday', external_id: 'R140', url: 'http://example.wd5.myworkdayjobs.com/jobs/job/CT/Producer_R140',
+            place: 'Stamford, CT' },
+    ];
     await page.route('**/*', async route => {
         const req = route.request();
         const url = req.url();
@@ -45,6 +80,13 @@ async page => {
                 return route.fulfill({ contentType: 'text/html', headers: cors, body, status: id === 45 ? 404 : 200 });
             }
             const result = { ...job, id };
+            if (mode === 'labels') {
+                const { headline, place, ...fields } = examples[id - 7700];
+                Object.assign(result, {
+                    title: 'News Producer', company_name: 'Example', country: 'US',
+                    location_raw: 'Stamford, CT', ...fields,
+                });
+            }
             if (mode === 'inactive') result.is_active = false;
             if (mode === 'ineligible') result.filter_status = 'fail';
             if (mode === 'wrong-id') result.id = 123;
@@ -94,6 +136,39 @@ async page => {
         check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Overflow at ' + width);
         checks++;
     }
+    for (const width of [320, 1360]) {
+        await page.setViewportSize({ width, height: 800 });
+        for (let i = 0; i < examples.length; i += 5) {
+            const subset = examples.slice(i, i + 5);
+            const ids = subset.map((_, delta) => 7700 + i + delta);
+            const start = reads.length;
+            await load('labels', ids.join(','));
+            check(reads.length - start === ids.length * 2 && peak <= 2, 'Extra preview or detail request');
+            const rows = await list.evaluateAll(items => items.map(row => ({
+                title: row.querySelector('a')?.textContent,
+                detail: row.querySelector('p')?.textContent,
+                path: row.querySelector('a')?.getAttribute('href'),
+            })));
+            for (const [index, record] of subset.entries()) {
+                const found = rows[index];
+                const expected = record.headline || record.title || 'News Producer at Example';
+                check(found.title === expected, 'Wrong public title ' + ids[index] + ' ' + found.title);
+                check(found.detail === record.place + ' · Outside search results · Check availability',
+                    'Missing shared location or employer reference ' + ids[index] + ' ' + found.detail);
+                check(found.path === '/?job=' + ids[index], 'Changed public target');
+                checks++;
+            }
+            check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Overflow in shortlist');
+        }
+    }
+
+    await load('labels', '7709,7710');
+    const pair = await list.locator('p').allTextContents();
+    check(pair.length === 2 && pair[0].includes(' · R136 · ') && pair[1].includes(' · R137 · '),
+        'Same title and office need distinct requisitions');
+    await load('labels', '7709,7701');
+    check(!(await list.locator('p').first().innerText()).includes('R136'), 'Old list added clutter');
+    checks += 2;
     for (const variant of ['inactive', 'ineligible', 'gone', 'expired', 'expired-utc', 'past-date']) {
         await load(variant);
         check(await list.nth(1).getAttribute('data-unavailable') === '' && !await list.nth(1).locator('a').count(),
