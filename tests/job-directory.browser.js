@@ -47,7 +47,7 @@ async page => {
     for (const width of [320, 390, 768, 1024, 1440]) {
         await page.setViewportSize({width, height: 800});
         await page.goto(origin + '/jobs/?ref=private&width=' + width + '#notes');
-        check(await visible.count() === 30 && await picks.count() === 5 && await salary.isVisible(), 'Missing links at ' + width);
+        check(await visible.count() === 31 && await picks.count() === 5 && await salary.isVisible(), 'Missing links at ' + width);
         await layout(width);
         const data = await page.evaluate(() => ({
             title: document.querySelector('h1').textContent,
@@ -94,16 +94,17 @@ async page => {
         await move(cutoff, 'visibilitychange');
         check(!await picks.nth(index).isVisible(), 'Still visible ' + path);
     }
-    check(await salary.isVisible() && await visible.count() === 25, 'Only the salary link should remain');
+    check(await salary.isVisible() && await visible.count() === 26, 'A dated link survived or a permanent one disappeared');
     await move(Date.parse(times[0][1]) - 1, 'pageshow');
-    check(await salary.isVisible() && await visible.count() === 25, 'Future issue');
+    check(await salary.isVisible() && await visible.count() === 26, 'Future issue');
     await move(Date.parse(times[0][1]), 'pageshow');
-    check(await visible.count() === 26, 'First issue missing');
+    check(await visible.count() === 27, 'First issue missing');
     await page.evaluate(() => { window.now += 48 * 60 * 60 * 1000; document.querySelector('#comparisons a').click(); });
     check(page.url().endsWith('/jobs/?ref=private&width=1440#notes') && !await picks.first().isVisible(), 'Stale click');
     noScript = true;
     await page.goto(origin + '/jobs/');
-    check(await visible.count() === 24 && !await share.isVisible(), 'No-script navigation failed');
+    check(await visible.count() === 26 && !await share.isVisible() &&
+          await page.getByText("Employer searches", {exact: true}).isVisible(), 'No-script navigation failed');
     check(!errors.length && !extra.length, JSON.stringify({errors, extra}));
-    return {widths: 5, searches: 24, comparisons: times.length + 1, errors, extra};
+    return {widths: 5, searches: 25, comparisons: times.length + 1, errors, extra};
 }
