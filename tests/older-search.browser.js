@@ -114,7 +114,7 @@ async page => {
         await page.getByText('No jobs reach this score.', { exact: false }).first().waitFor();
         check(!(await include.count()), 'Older suggestion obscured a score restriction');
         await page.goto(origin + '/?job=5');
-        await page.getByText('This job is no longer available.', { exact: false }).first().waitFor();
+        await page.getByText('This job is no longer on the board.', { exact: false }).first().waitFor();
         check(!(await include.count()), 'Unavailable job offered an unrelated search');
     }
     check(!errors.length, errors.join(' / '));

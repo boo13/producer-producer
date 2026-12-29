@@ -32,7 +32,8 @@ async page => {
         await page.setViewportSize({ width, height: 800 });
         for (const id of [2, 3, 'invalid']) {
             await page.goto(root + '/?job=' + id);
-            const text = id === 'invalid' ? 'This job link is invalid.' : 'This job is no longer available.';
+            const text = id === 'invalid' ? 'This job link is invalid.' :
+                id === 3 ? 'This job is no longer on the board.' : 'This job is no longer available.';
             await page.locator(selector).getByText(text).waitFor();
             check(await live.textContent() === text && await live.getAttribute('role') === 'status',
                 'Missing accessible availability message for ' + id + ' at ' + width);

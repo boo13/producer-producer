@@ -101,7 +101,7 @@ async page => {
     }
     scenario = 'healthy';
     await go('?job=102');
-    await page.locator('#company-list .empty-state').filter({ hasText: 'This job is no longer available.' }).waitFor();
+    await page.locator('#company-list .empty-state').filter({ hasText: 'This job is no longer on the board.' }).waitFor();
     check(contacted() === '0', 'Retried a closed listing');
     await page.evaluate(async () => { try { await window.api.requestMagicLink('test@example.invalid'); } catch {} });
     check(requests.filter(r => r.method === 'POST').length === 1, 'Repeated a rejected write');

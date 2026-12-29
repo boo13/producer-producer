@@ -250,7 +250,7 @@ async page => {
     feedFailed = true;
     for (const id of [21, 22, 23]) {
         await page.goto(origin + '/?job=' + id);
-        await page.locator('.empty-state').filter({ hasText: 'no longer available' }).waitFor();
+        await page.locator('.empty-state').filter({ hasText: id === 23 ? 'no longer on the board' : 'no longer available' }).waitFor();
         check(await page.locator('.pp-action-link').count() === 0, 'An unavailable role became actionable');
     }
     for (const id of [24, 25, 31, 32, 33, 34]) {

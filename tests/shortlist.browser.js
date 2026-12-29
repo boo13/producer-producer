@@ -109,7 +109,7 @@ async page => {
         await ready();
         check((await links()).join() === '/?job=56303,/?job=56340', 'Bad preview hid a good job');
         if (variant === 'gone') {
-            check((await rows.nth(1).innerText()).includes('no longer available'), 'Unavailable job led to a retry');
+            check((await rows.nth(1).innerText()).includes('no longer on the board'), 'Missing preview claimed a closure');
         } else {
             mode = 'normal';
             requests.length = 0;
