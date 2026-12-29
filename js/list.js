@@ -4510,7 +4510,7 @@
     const listedPayPhrase = new RegExp([
         /(?:^|\s)(?:(?:jobs?|roles?|positions?)\s+)?(with\s+(?:a\s+)?)?/,
         /(?:(listed|posted|disclosed)\s+)?(?:(pay|salary)|(hourly|daily|weekly)\s+(?:pay|rates?))/,
-        /(?:\s+(listed|posted|disclosed))?(?=$|\s+(?:in|near|at|for|remote|hybrid|onsite)\b)/,
+        /(?:\s+(listed|posted|disclosed))?(?:\s+only(?!\s+(?:remote|hybrid|onsite)\b))?(?=$|\s+(?:in|near|at|for|remote|hybrid|onsite)\b)/,
     ].map(part => part.source).join(''), 'i');
     function listedPaySearch(input) {
         if (/[\d$]/.test(input)) return null;
@@ -4723,6 +4723,32 @@
         return office.maximum ? attendance.days <= office.days : attendance.days === office.days;
     }
 
+    // A search can include employers willing to consider remote candidates.
+    // "Remote only" requires the same evidence as the Remote jobs view.
+    function remoteRequest(text) {
+        if (!/\b(?:remote(?:ly)?|wfh|from home)\b/.test(text) ||
+            /\b(?:not|never|no|without|except|cannot|unless|only if|fully|100 percent)\b/.test(text)) return;
+        const role = /\b(?:jobs?|roles?|positions?)\b/.test(text) ||
+            roleNames.some(role => containsTerm(text, role));
+        // Match an arrangement, not interviews, teams or remote production.
+        const mode = text.replace(/\b(?:wfh|work(?:ing)? from home|work(?:ing)? remotely|remote work)\b/g, 'remote')
+            .replace(/^(?:i want to )?remote as an? /, 'remote as a ');
+        const firm = mode.replace(/^(remote (?:[a-z]+ ){0,3}(?:producer|editor|director|journalist)(?: jobs?)?) only$/, '$1')
+            .replace(/\b(?:remote(?: jobs?)? only|only remote|must (?:allow|be) remote)\b|^i need to remote(?= as\b)/g, 'remote');
+        const words = firm
+            .replace(/\bremote from (?=(?:[a-z]+ ){0,2}[a-z]+$)/g, 'remote in ')
+            .replace(/\b(producer|editor|journalist|director) from home\b/g, 'remote $1')
+            .replace(/^(?:can i )?remote as an? /, 'remote ')
+            .replace(/\b(?:eligible for|with|open to) remote\b(?=$| (?:in|at|for|with|and)\b)/g, 'remote')
+            .replace(/\b(?:(?:who |that )?can|that (?:allows?|lets? me|will let me)|looking to) remote\b/g, 'remote')
+            .replace(/\bopen to remote candidates\b|\bwhere remote is possible\b/g, 'remote')
+            .replace(/\b(?:with (?:an? )?)?(?:option to remote|remote option)\b|\bremote (?:friendly|optional|eligible)\b/g, 'remote')
+            .replace(/\b(?:jobs?|roles?|positions?) (?=remote\b)/g, '')
+            .replace(/\bremote (?:jobs?|roles?|positions?)$/, 'remote');
+        if (!/\bremote\b/.test(words) || (!role && words !== 'remote')) return;
+        return { words, must: firm !== mode };
+    }
+
     function searchIntent(value, listings = []) {
         // Resolve employer names before looking for a city. A query for the
         // New York Post should never match a job that says "post a video".
@@ -4745,7 +4771,9 @@
             .replace(/^i want to produce videos?\b/, 'video producer')
             .replace(/^i (?:want to |can )?(?=book (?:guests?|talent)\b)/, '')
             .replace(/^(?:(?:im |i am )?looking for|find(?: me)?|show me|i (?:need|want)(?: to be)?) (?:a |an )?(?=(?:[a-z]+ ){0,4}(?:producer|editor|journalist|podcast|jobs?)\b)/, '')
-            .replace(/\b(?:work(?:ing)? )?remotely$/, 'remote')
+            .trim();
+        const arrangement = remoteRequest(text);
+        text = (arrangement?.words || text).replace(/\b(?:work(?:ing)? )?remotely$/, 'remote')
             .replace(/\bwith remote work\b/g, 'remote');
         // A station's list of shows is weaker evidence than the job's actual assignment.
         text = text.replace(/\bcbs (?:news )?streaming(?: network)?\b/g, 'cbs news streaming')
@@ -4764,7 +4792,8 @@
         const assignment = text.match(/\b(?:60 minutes|cbs news streaming|cbs (?:evening news|saturday morning|sunday morning)|fox (?:business|nation|news digital)|indy now|kansas city royals|esquire|weekly talk show)\b/)?.[0];
         const program = assignment || text.match(/\b(?:today(?: show)?|pivot|cbs mornings|fox (?:and )?friends)\b/)?.[0]
             .replace('today show', 'today').replace('fox and friends', 'fox friends');
-        text = text.replace(/^(?:ep|e p)\b/, 'executive producer')
+        text = text.replace(/^(line|field) produc(?:e|ing)(?: jobs?)?$/, 'producer who can $1 produce')
+            .replace(/^(?:ep|e p)\b/, 'executive producer')
             .replace(/\b(?:ep|e p)\b(?= |$)/, token => /\bpodcast\b/.test(literal) ? 'executive producer' : token)
             .replace(/\b(?:day rates?|daily rates?|paid (?:per day|by the day))\b/g, 'dayrate')
             .replace(/\b(?:hourly rates?|hour rates?|paid (?:per hour|by the hour))\b/g, 'hourly')
@@ -4858,7 +4887,7 @@
             && !(hasQualifier && ['in', 'at', 'for', 'and'].includes(term)) && !(city && term === 'near'));
         const query = rest.join(' ');
         const production = /\b(?:producer|guest|talent|book|booking|produce)\b/.test(query) ? productionRequest(query) : null;
-        return { literal, reference, company, program, assignment, recent, pay, office, city: city?.[0], region, conditions,
+        return { literal, requiresRemote: arrangement?.must, reference, company, program, assignment, recent, pay, office, city: city?.[0], region, conditions,
             exactOffice: Boolean(market?.city && market.region), cityOrRemote: Boolean(alternatives && city),
             query, production, terms: [...new Set(rest)] };
     }
@@ -4875,11 +4904,21 @@
         if (!qualifiedRoles.has(opp)) qualifiedRoles.set(opp, new Map());
         const matches = qualifiedRoles.get(opp);
         if (!matches.has(role)) {
-            const advertised = rolePattern(role);
+            const isProducer = role.endsWith(' producer');
+            const advertised = rolePattern(isProducer ? role.replace(' producer',
+                '(?: (?:video|audio|podcast|television|digital|social|news|sports|broadcast)){0,2} producer') : role);
             const lines = postingNotes(opp).lines;
             const normalized = excerptLines.get(lines);
-            const line = lines.find((item, i) => !employerIntro.test(item) &&
-                advertised.test(normalized ? normalized[i] : searchText(item)));
+            const line = lines.find((item, i) => {
+                if (employerIntro.test(item)) return false;
+                const match = advertised.exec(normalized ? normalized[i] : searchText(item));
+                if (!match || !isProducer) return Boolean(match);
+                // The advertised title can include a beat. A hiring sentence
+                // can also name the producer that the applicant will support.
+                if (/^ (?:assistant|coordinator|support|office|team)\b/.test(match.input.slice(match.index + match[0].length))) return false;
+                const opening = match[0].replace(/^(?:looking|role|hiring) for /, '');
+                return !/\b(?:with|for|to|under|supports?|supporting|assists?|assisting|reports?|reporting|alongside)\b/.test(opening);
+            });
             matches.set(role, line || '');
         }
         return matches.get(role);
@@ -4978,6 +5017,8 @@
         return { role, request, duty };
     }
 
+    const producerSupport = /\b(?:assistant (?:to|for) (?:the |an? )?(?:[a-z]+ ){0,3}producer|producer assistant)\b/;
+
     function productionDutyRank(opp, title, intent) {
         const { query, production } = intent;
         if (!production) return;
@@ -4990,12 +5031,21 @@
         const edits = role && /^(?:edits(?: (?:videos?|audio|scripts?|video and audio))?|cuts videos?)$/.test(duty);
         const both = role && /^(?:shoots and edits|edits and shoots)(?: videos?)?$/.test(duty);
         const operator = role && /^(?:with )?camera experience$/.test(request);
-        const lineProducing = role && /^line produc(?:es?|ing)$/.test(duty);
+        const producing = role && duty.match(/^(line|field) produc(?:es?|ing)$/)?.[1];
         const segments = !role && query === 'produce segments';
-        if (!guests && !camera && !talent && !writes && !edits && !both && !operator && !segments && !lineProducing) return;
+        if (!guests && !camera && !talent && !writes && !edits && !both && !operator && !segments && !producing) return;
         if (role && !role.split(' ').every(word => containsTerm(title, word))) return 0;
         if (camera && containsTerm(title, 'shooter')) return 4;
-        if (lineProducing && containsTerm(title, 'line producer')) return 4;
+        if (producing) {
+            if (producerSupport.test(title)) return 0;
+            const label = producing + ' producer';
+            if (containsTerm(title, label)) return 4;
+            const line = qualifiedRole(opp, label);
+            if (line) {
+                searchExcerpts.set(opp, shortExcerpt(line, label));
+                return 3;
+            }
+        }
         let evidence;
         if (guests) evidence = /\b(?:guest booking|guests (?:we|you) book|book(?:s|ing)? (?:interview |on[- ]air |high[- ]profile )?guests?|book(?:s|ing)? [^.!?;]{0,36}\b(?:interviews?|talent|hosts?)\b[^.!?;]{0,16} and guests)\b/i;
         if (both) evidence = /\b(?:shoot(?:s|ing)?(?:, (?:and )?| and )edit(?:s|ing)?|edit(?:s|ing)? and shoot(?:s|ing)?|filming, and editing|shooting and non[- ]linear editing)\b/i;
@@ -5004,7 +5054,8 @@
         if (writes) evidence = /\b(?:write(?:s)?|writing) (?:and (?:edit(?:ing)?|publish(?:ing|es)?) )?(?:[\w-]+,? ){0,2}(?:scripts?|stories|copy|headlines?|teases|news articles?|show opens|rundowns?|interview questions?)\b|\bwrite, (?:shoot, edit|edit, and manage approvals for social copy)|\bpitch, write and edit\b|\bwrite, shoot, and produce stories\b/i;
         if (edits) evidence = /\b(?:(?:edit(?:s|ing)?|cut(?:s|ting)?) (?:and (?:post|repurpose|publish|produc(?:e|ing)) )?(?:(?!for |or |of |on |in |to |and |with |at )[\w-]+,? (?:(?:and|or) )?){0,4}(?:videos?|clips?|audio|scripts?|stories|footage|content|packages?|news (?:reports?|events?)|copy|material|interviews?)|edit, and (?:produce|present))\b/i;
         if (operator) evidence = /\b(?:camera operation|do camera work|operate (?:[\w-]+ ){0,3}cameras?(?: systems| equipment)?|expertise with different cameras|(?:being|operate) (?:a )?b-camera|standing in for second camera operator|with either a TV camera|advanced knowledge of [^.!?;]{0,30}cameras)\b/i;
-        if (lineProducing) evidence = /\bline[- ]produc(?:es?|ing)\b/i;
+        if (producing === 'line') evidence = /\b(?:line[- ]produc(?:es?|ing)|experience (?:in|with) line[- ]production)\b/i;
+        if (producing === 'field') evidence = /\bfield[- ]produc(?:es?|ing)\b/i;
         if (segments) evidence = /\bproduce(?:s|ing)? (?:live |special |assigned |live cut-ins, special )?segments\b/i;
         for (const line of postingLines(opp)) {
             const match = evidence.exec(line);
@@ -5023,8 +5074,9 @@
             if ((edits || both) && /\b(?:oversee a team of|producing or editing|such as editing software|editing software|editing tools)\b/i.test(context)) continue;
             if (edits && /\b(?:teams?|staff|vendors?|contractors?|editors?|producers?) (?:who |that )?(?:are )?responsible for\s*$/i.test(before)) continue;
             if (edits && /\b(?:write|writing|direct|directing|prepare|preparing|draft|drafting|create|creating|supply|provide|providing) (?:or (?:write|writing|direct|directing) )?(?:the |an? )?$/i.test(before)) continue;
-            if (lineProducing && /^\s+(?:teams?|staff|departments?|managers?)\b/i.test(line.slice(match.index + match[0].length))) continue;
-            if (both || lineProducing) {
+            if (producing && /^\s+(?:teams?|staff|departments?|managers?)\b/i.test(line.slice(match.index + match[0].length))) continue;
+            if (producing && /\b(?:(?:company|agency|client|employer|team) (?:has|have)|(?:editors?|staff|teams?|contractors?|producers?|writers?|freelancers?) with)\s*$/i.test(before)) continue;
+            if (both || producing) {
                 // Keep delegated assignments separate from the applicant’s duties.
                 if (/\b(?:manage|supervise|direct|hire|assign|oversee|coach|instruct|lead|contract|with) [^.!?;]{1,80}\b(?:to|who|that|responsible for|experienced in|with experience in) (?:can |will |must |are |is )?(?:be able to |responsible for )?$/i.test(before)) continue;
                 if (/\b(?:team|others|vendors?|colleagues?|freelancers?|staff|contractors?|reporters?|editors?|photographers?|operators?) (?:who |that )?(?:are |is )?(?:can |will |responsible for |to )?$/i.test(before)) continue;
@@ -5174,6 +5226,7 @@
             }
         }
         const { title, company, metadata, cities, conditions, remoteCities } = searchFields(opp);
+        if (intent.requiresRemote && !intent.cityOrRemote && opp.is_remote !== true) return 0;
         const remoteMatch = intent.cityOrRemote && opp.is_remote === true;
         if (!remoteMatch && intent.city && !cities.has(intent.city)) return 0;
         // When two offices are listed, the city and state must belong to the same office.
@@ -5211,6 +5264,9 @@
         if (query === 'podcast' && /\bvodcasts?\b/i.test(opp.title || '')) return 4;
         // Interviewing someone remotely does not make the opening remote.
         if (terms.includes('remote') && !opp.is_remote && !contains(searchBody(opp), query)) return 0;
+        // An assistant to a producer is a different job from an assistant producer.
+        if (/^(?:assistant|executive|field|line|senior|coordinating|associate|supervising) (?:[a-z]+ ){0,2}producer$/.test(query) &&
+            producerSupport.test(title)) return 0;
         if (contains(title, query)) return 6;
         if (contains(company, query)) return 5;
         // A broad availability statement does not change a fixed overnight shift.
@@ -5292,7 +5348,8 @@
             return 2;
         }
         // A role that the applicant manages or reports to is not this opening.
-        const qualified = query.match(/\b(executive|associate|assistant|senior|line|supervising|managing|field|booking|segment|creative)(?: (?:video|audio|podcast|television|digital|social)){0,2} (producer|editor|director)\b/);
+        const qualified = query.match(/\b(executive|associate|assistant|senior|line|supervising|managing|field|booking|segment|creative)(?: (?:video|audio|podcast|television|digital|social)){0,2} (producer|editor|director)\b/) ||
+            query.match(/\b(coordinating|executive|senior)(?: (?:video|audio|podcast|television|digital|social|news|sports|broadcast)){0,2} (producer)\b/);
         // "Senior Staff Editor" satisfies "senior editor" even when the
         // employer inserts another word in the title.
         if (qualified && (!contains(title, qualified[1]) || !contains(title, qualified[2]))) {
