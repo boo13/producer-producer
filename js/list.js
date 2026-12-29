@@ -1304,7 +1304,28 @@
     const temporaryProject = /^This is a temporary project hire(?: with no guarantee of permanent placement)?\.?$/i;
     const contractEngagement = /^This role compensates at \$[0-9.]+ (?:to|[-–]) \$[0-9.]+ per hour for this (?:long[- ]term,? )?(?:benefited )?contract engagement\.?$/i;
 
+    // A confirmed office requirement is useful even when the city is familiar.
+    // Keep it distinct from a full-time on-site promise or an invented day count.
+    function requiredAttendance(opp, lines) {
+        if (opp.is_remote !== false || !opp.city || locationChoices(opp.location_raw || '').length ||
+            lines.some(line => /\b(?:fully remote|remote[- ]only|no office attendance|attendance is optional|remote (?:candidates|applicants) may)\b/i.test(line))) return null;
+        const office = cityKey(getLocation(opp).replace(/ · Hybrid$/, ''));
+        const rule = lines.find(line => {
+            const match = line.match(/^This (?:role|job|position) is based in ([a-z .'-]{2,40}(?:, [a-z]{2})?) and will require attendance in (?:our|the) ([a-z .'-]{2,40}(?:, [a-z]{2})?) office\.?$/i);
+            return match && match.slice(1).every(city => cityKey(city) === office);
+        });
+        if (rule) return { line: rule, label: 'Office attendance required' };
+        const model = lines.find(line => {
+            if (/^In-office position\.?$/i.test(line)) return true;
+            const match = line.match(/^([^.!?]{2,55}) adheres to an on[- ]?site work model\.?$/i);
+            return match && match[1].toLowerCase() === opp.company_name?.toLowerCase();
+        });
+        return model ? { line: model, label: 'On-site' } : null;
+    }
+
     function onSiteRequirement(line) {
+        // A partner's operating policy says nothing about this role.
+        if (/^(?:(?:a|the|our) )?(?:partner|client|supplier|vendor)(?: company)? adheres to an on[- ]?site work model\.?$/i.test(line)) return false;
         if (/^Regular,? on[- ]site attendance at the workplace a minimum of [1-5] days? (?:per|each|a) week is an essential function of the position\.?$/i.test(line)) return true;
         if (/^This position requires you to work in[- ]office and on[- ]site as needed\.?$/i.test(line)) return true;
         if (requiredOnSite.test(line) || studioNights.test(line)) return true;
@@ -1654,6 +1675,7 @@
             const match = line.match(requiredStudio);
             return match && cityKey(match[1]) === cityKey(getLocation(opp));
         });
+        const requirement = !schedule && !mode && !studio && !possibleRemote && requiredAttendance(opp, lines);
         const onsite = studio || (!opp.is_remote && lines.find(onSiteRequirement));
         const partTime = lines.find(line => line === 'Part-time position.');
         const remoteDay = !opp.is_remote && lines.find(line =>
@@ -1664,8 +1686,9 @@
             /\b(?:regular attendance in the office each week|weekly in[- ]office attendance)\b/i.test(line)
             && !/\b(?:not|no|never)\b/i.test(line));
         if (studio) addWork(studio, true);
+        if (requirement) addWork(requirement.line, true);
         if (schedule && mode && /^this is a hybrid role based in\b/i.test(mode)) addWork(mode, true);
-        if (!schedule) addWork(weekly || remoteDay || mode || onsite || lines.find(line =>
+        if (!schedule && !requirement) addWork(weekly || remoteDay || mode || onsite || lines.find(line =>
             /\b(?:work in[- ]office|work on[- ]site|hybrid (?:position|schedule)|requires in[- ]office|in[- ]office presence|in[- ]office expectations)\b/i.test(line)
             && !/\b(?:no regular|no in[- ]office|remote and based)\b/i.test(line)));
         addWork(partTime, true);
@@ -1727,7 +1750,7 @@
         if (lines.includes('Valid driver’s license, proof of insurance and a clean driving record required.')) {
             apply.push('Valid driver’s license, proof of insurance and a clean driving record required.');
         }
-        const notes = { sourceClosing, representation: roleRepresentation(lines), workplace, apply, lines, allLines, schedule, duration, hours, term, shift, onsite, mode, partTime, remoteDay, weekly,
+        const notes = { requirement, sourceClosing, representation: roleRepresentation(lines), workplace, apply, lines, allLines, schedule, duration, hours, term, shift, onsite, mode, partTime, remoteDay, weekly,
             alternative, remoteTravel, travelLimit, offices, possibleRemote, early, occasional, project, contract, time, nights, studio, noBenefits };
         postingNotesCache.set(opp, notes);
         return notes;
@@ -1788,7 +1811,7 @@
             return 'Hybrid · May exceed 4 office days/week';
         }
         const attendance = officeAttendance(opp);
-        if (!attendance) return '';
+        if (!attendance) return postingNotes(opp).requirement?.label || '';
         const { days, minimum, unit, range, localOnly, extraDay } = attendance;
         if (extraDay) return '4 office days/week · Possibly 5';
         if (range) return range[1].slice(0, 3) + '–' + range[2].slice(0, 3) + ' in office';
@@ -1883,6 +1906,8 @@
                 contract ? 'Contract engagement. ' : '';
             return terms + weeklyHoursLabel(line) + '.';
         }
+        const requirement = postingNotes(opp).requirement;
+        if (requirement?.line === line) return requirement.label + '.';
         if (requiredStudio.test(line)) return 'In person at the ' + line.match(requiredStudio)[2] + '.';
         const nights = line.match(studioNights);
         if (nights) return 'In person at ' + nights[1] + ' ' + nights[2].toLowerCase() + (/\b(?:1|one) night\b/i.test(line) ? ' night a week.' : ' nights a week.');
@@ -3628,7 +3653,8 @@
                 && (!contract || time || workplace.includes('Contract engagement.'))
                 && (!policy || workplace.includes(policyLine)) && (!part || workplace.includes(partTime))
                 && (!remoteDay || workplace.includes(remoteDay)) && (!weekly || workplace.includes(weekly))
-                && (!alternative || workplace.includes(alternative.line)) && (!attendance || workplace.includes(schedule) || workplace.includes(studio))
+                && (!alternative || workplace.includes(alternative.line)) && (!attendance || workplace.includes(schedule) || workplace.includes(studio) ||
+                    workplace.includes(postingNotes(opp).requirement?.line))
                 && (!early || workplace.includes(early)) && (!possibleRemote || workplace.includes('Remote candidates may also be considered.'))
                 && (!remoteTravel || workplace.includes(remoteTravel)) && (!travelLimit || workplace.includes(travelLimit));
             appendDataCell(dataGrid, 'pp-work-summary' + (inDetails ? ' summary-only' : ''), arrangement);
