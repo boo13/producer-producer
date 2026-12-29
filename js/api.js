@@ -326,12 +326,17 @@ class APIClient {
             const timeout = initialRead && this.baseUrls.length > 1 ? FIRST_PUBLIC_READ_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
             const { signal, cleanup } = withRequestTimeout(timeout, config.signal);
             config.signal = signal;
+            let badPublicReply = false;
 
             try {
                 const response = await fetch(url, config);
 
-                if (initialRead && [502, 503, 504].includes(response.status) &&
-                    this.switchToNextBaseUrl(activeBaseUrl)) continue;
+                // The host can fail on a later regional or older page even after
+                // the first public page succeeded. Never retry writes or a 429.
+                if (publicRead && [502, 503, 504].includes(response.status)) {
+                    if (this.switchToNextBaseUrl(activeBaseUrl)) continue;
+                    badPublicReply = true;
+                }
                 // Handle 401 Unauthorized. Auth verification endpoints return
                 // 401 for a bad/expired code or link — surface that detail
                 // instead of nuking the current session.
@@ -346,17 +351,19 @@ class APIClient {
                     // Only a specific job response establishes that a posting is missing.
                     const detail = typeof data === 'string' ? data : data?.detail;
                     if (typeof detail !== 'string' || !/^(?:Opportunity not found|Closed)\.?$/i.test(detail.trim())) {
-                        if (initialRead && this.switchToNextBaseUrl(activeBaseUrl)) continue;
+                        if (publicRead && this.switchToNextBaseUrl(activeBaseUrl)) continue;
+                        badPublicReply = publicRead;
                         throw new Error('Could not read the job response.');
                     }
                     if (initialRead) this.baseUrlResolved = true;
                 }
-                if (initialRead && response.ok) {
+                if (publicRead && response.ok) {
                     // A gateway can return a maintenance page with HTTP 200.
                     const valid = isFeed ? Array.isArray(data) : data?.id === Number(endpoint.split('/').pop()) &&
                         typeof data.is_active === 'boolean' && data.filter_status !== undefined;
                     if (!valid) {
                         if (this.switchToNextBaseUrl(activeBaseUrl)) continue;
+                        badPublicReply = publicRead;
                         throw new Error('Could not read the job response.');
                     }
                     this.baseUrlResolved = true;
@@ -372,7 +379,7 @@ class APIClient {
             } catch (err) {
                 const networkError = !err.status && isNetworkError(err);
                 if (networkError && this.switchToNextBaseUrl(activeBaseUrl)) continue;
-                if ((initialRead && (isFeed || err.status !== 404)) || (publicRead && networkError)) {
+                if ((initialRead && (isFeed || err.status !== 404)) || badPublicReply || (publicRead && networkError)) {
                     // A user-initiated retry should start from the first host again.
                     this.baseUrl = this.baseUrls[0];
                     this.baseUrlResolved = false;
