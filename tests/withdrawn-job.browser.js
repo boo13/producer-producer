@@ -36,7 +36,7 @@ async browserPage => {
             url: 'https://job-boards.greenhouse.io/nflcareers/jobs/5445002008', first_seen: new Date().toISOString() };
         const other = { ...open, id: 32910, title: closed.title, company_name: 'Studio',
             url: 'https://example.invalid/jobs/32910' };
-        let current = closed, include = true, posted = '', networkError = false;
+        let current = closed, include = true, posted = '', networkError = false, detailGate;
         const records = () => [current, open, other];
         page.setDefaultTimeout(5500);
         page.on('pageerror', error => errors.push(error.message));
@@ -70,6 +70,7 @@ async browserPage => {
             }
             const id = Number(path.split('/').pop());
             const job = records().find(item => item.id === id);
+            if (path === '/opportunities/' + closed.id && detailGate) await detailGate;
             if (path === '/opportunities/' + closed.id && networkError) return respond({}, 503);
             if (path.startsWith('/opportunities/')) return respond(job || {}, job ? 200 : 404);
             if (url.hostname === 'api2.producer-producer.com' && path.startsWith('/jobs/') && job) {
@@ -133,6 +134,7 @@ async browserPage => {
             networkError = false;
             await page.goto(host + '/jobs/shortlist/#jobs=' + closed.id + ',50860');
             await page.locator('#jobs a').first().waitFor();
+            await page.locator('#jobs [data-unavailable]').waitFor();
             assert(await page.locator('#jobs a').count() === 1 && await page.locator('#jobs a').getAttribute('href') === '/?job=50860',
                 'Wrong job in the public shortlist');
             assert((await page.locator('#jobs').innerText()).includes('This job is no longer available.'), 'No closure notice');
@@ -151,9 +153,21 @@ async browserPage => {
         // A feed edit without a new employer signal cannot reopen a closed job.
         current = { ...closed, updated_at: '2026-12-30T15:00:00Z', score: 100 };
         posted = '2026-12-20';
-        await page.reload();
-        await page.locator('#jobs a').first().waitFor();
-        assert((await page.locator('#jobs').innerText()).includes('This job is no longer available.'),
+        // Force the other, live listing to arrive first. Its link proves
+        // nothing about the separate employer check on the withdrawn job.
+        let release;
+        detailGate = new Promise(resolve => { release = resolve; });
+        try {
+            await page.reload();
+            await page.locator('#jobs a[href="/?job=50860"]').waitFor();
+            assert(!await page.locator('#jobs a[href="/?job=' + closed.id + '"]').count(), 'Unverified job became clickable');
+        } finally {
+            release();
+            detailGate = null;
+        }
+        const result = page.locator('#jobs [data-unavailable]');
+        await result.waitFor();
+        assert((await result.innerText()).includes('This job is no longer available.') && await page.locator('#jobs a').count() === 1,
             'An old preview or reranking cleared the closure');
         current = closed;
         networkError = true;

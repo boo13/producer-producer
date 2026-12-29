@@ -725,6 +725,29 @@
     const nonAnnualRate = /\b(?:hourly|daily|weekly|monthly|per\s+(?:hour|day|week|month|shift|project))\b|\/\s*(?:hr|hour|day|wk|week|mo|month)\b/i;
     const otherCurrency = /\b(?:CAD|EUR|GBP|AUD|INR|JPY|MXN)\b|[£€¥]|(?:CA|C|AU)\$/i;
 
+    // Some archived Workday labels were rebuilt from whole-dollar bounds.
+    // Retain the employer's cents only when both amounts and the office agree.
+    const preciseQuote = /^[ \t]*(?:annual )?(?:base )?salary(?: range)? *:\s*(?:([a-z][a-z .'-]{1,39}) pay range *: *)?(\$([\d,]+(?:\.\d\d)?) *(?:[-–—]|to) *\$([\d,]+(?:\.\d\d)?)(?: (?:per year|annually))?)\.?[ \t]*$/im;
+    function exactArchivedQuote(opp, raw) {
+        const low = opp.salary_min, high = opp.salary_max;
+        if (opp.source !== 'workday' || opp.country !== 'US' || opp.is_remote !== false || !opp.city || !opp.state ||
+            !(low >= 10000 && high > low && high <= 2000000) || raw !== '$' + fmtInteger(low) + ' - $' + fmtInteger(high) ||
+            opp.pay_scope || splitPlaces(opp.location_raw || '').length !== 1 ||
+            officeName(opp.location_raw.trim()).toLowerCase() !== (opp.city + ', ' + opp.state).toLowerCase()) return '';
+        const text = listingDescription(opp);
+        if (!/\.\d{2}\b/.test(text) || text.split('$').length !== 3 || otherCurrency.test(text) ||
+            nonAnnualRate.test(text) || /Canadian dollars?|Australian dollars?|per (?:episode|shift|week|month)|[¥₹]/i.test(text)) return '';
+        const match = text.match(preciseQuote);
+        if (!match || (match[1] && match[1].toLowerCase() !== opp.city.toLowerCase())) return '';
+        const [, , label, min, max] = match;
+        const agrees = (quote, value) => {
+            const number = Number(quote.replace(/,/g, ''));
+            return Math.round(number) === value &&
+                (!quote.includes(',') || number.toLocaleString('en-US', { minimumFractionDigits: quote.includes('.') ? 2 : 0 }) === quote);
+        };
+        return /\.(?!00)\d\d\b/.test(label) && agrees(min, low) && agrees(max, high) ? label : '';
+    }
+
     function listedPay(opp) {
         const raw = String(opp.salary_raw || '').trim();
         if (!raw && !opp.salary_min && !opp.salary_max &&
@@ -737,7 +760,7 @@
             && /\bhourly (?:(?:pay |salary )?range|rate of base pay)\b/i.test(listingDescription(opp))) {
             return raw + ' per hour';
         }
-        return raw;
+        return exactArchivedQuote(opp, raw) || raw;
     }
 
     function formatSalary(min, max, salaryRaw) {
@@ -801,6 +824,53 @@
         return notes;
     }
 
+    // An office quote needs its own annual range. Accept only a complete set
+    // of offices, including the exact primary band, from a verified disclosure.
+    const officePayCache = new WeakMap();
+    function officePay(opp) {
+        if (!Array.isArray(opp.office_pay) || opp.is_remote || opp.country !== 'US') return null;
+        if (!officePayCache.has(opp)) officePayCache.set(opp, confirmedOfficePay(opp));
+        return officePayCache.get(opp);
+    }
+
+    function confirmedOfficePay(opp) {
+        const offices = locationChoices(opp.location_raw || '').map(cityKey);
+        const places = new Set(offices);
+        const offers = opp.office_pay;
+        const primary = cityKey(opp.city + ', ' + opp.state);
+        const amounts = annualBounds(opp, listedPay(opp));
+        if (!amounts || otherCurrency.test(listedPay(opp)) || offers.length < 2 || offers.length > 4 ||
+            offices.length !== places.size || offers.length !== places.size || !places.has(primary)) return null;
+        const result = [];
+        for (const offer of offers) {
+            if (!offer || typeof offer.city !== 'string' || typeof offer.state !== 'string' ||
+                !officeCodes.has(offer.state.toLowerCase())) return null;
+            const label = offer.city + ', ' + offer.state;
+            const key = cityKey(label);
+            const { salary_min: min, salary_max: max } = offer;
+            if (!places.delete(key) || !Number.isInteger(min) || !Number.isInteger(max) ||
+                min < 10000 || min >= max || max > 2000000) return null;
+            if (key === primary && (min !== amounts[0] || max !== amounts[1] ||
+                (opp.pay_scope && opp.pay_scope !== label + ' range'))) return null;
+            const quote = { key, label, region: offer.state.toLowerCase(), min, max, rate: formatSalary(min, max) + '/yr' };
+            if (key === primary) result.unshift(quote);
+            else result.push(quote);
+        }
+        return result;
+    }
+
+    function relevantRanges(offers, intent) {
+        if (intent.city || intent.region) {
+            return offers.filter(o => (!intent.city || o.key === intent.city ||
+                o.key === intent.city + ' ' + o.region || (intent.city === 'washington' && o.key === 'washington dc')) &&
+                (!intent.region || o.region === intent.region));
+        }
+        // A preferred city is private. It only affects comparisons on this device.
+        const familiar = familiarCities();
+        const local = offers.filter(o => familiar.has(o.key));
+        return local.length ? local : offers;
+    }
+
     const cardPayCache = new WeakMap();
     function cardPay(opp) {
         if (!cardPayCache.has(opp)) cardPayCache.set(opp, computeCardPay(opp));
@@ -834,6 +904,8 @@
     }
 
     function computeCardPay(opp) {
+        const bands = officePay(opp);
+        if (bands) return bands.map(o => o.label + ' ' + o.rate).join(' · ');
         const raw = listedPay(opp);
         let label = formatSalary(opp.salary_min, opp.salary_max, raw);
         // Some contract listings give a dollar amount without saying how often
@@ -1102,6 +1174,8 @@
     }
 
     function cardLocation(opp, showOffice = false) {
+        // Each place already travels with its pay on the card and in public text.
+        if (officePay(opp)) return { place: '', familiar: true, fullPlace: getLocation(opp) };
         const record = baseCardLocation(opp, showOffice);
         if (!record.place && !record.fullPlace) return record;
         // Shared jobs need their full location even when the sender's familiar city is hidden.
@@ -3042,11 +3116,16 @@
         loadExtraJobs('olderJobs', 'eligible', 'older');
     }
 
-    function sortListings(listings, sort = state.sort) {
+    function sortListings(listings, sort = state.sort, intent = {}) {
         if (sort === 'recommended') return listings;
         const value = (opp) => {
             if (sort === 'score') return opp.score ?? -1;
             if (sort === 'pay') {
+                const markets = officePay(opp);
+                if (markets) {
+                    const rates = relevantRanges(markets, intent);
+                    return rates.length ? Math.min(...rates.map(o => o.max)) : -1;
+                }
                 const raw = listedPay(opp);
                 // Keep quoted rates ahead of missing pay without annualizing
                 // a freelance day, hour or other incomparable amount.
@@ -3054,7 +3133,7 @@
                 // without establishing a comparable annual figure for this job.
                 if (!nonAnnualRate.test(raw) && !otherCurrency.test(raw) && !payNotes(opp).scope) {
                     const annual = opp.salary_max || opp.salary_min;
-                    if (annual > 0) return annual;
+                    if (annual > 0) return annualMaximum(opp, raw) ?? annual;
                 }
                 return /\d/.test(raw) || opp.salary_max > 0 || opp.salary_min > 0 ? -1 : -2;
             }
@@ -3669,7 +3748,24 @@
         const sal = cardPay(opp);
         const missingPay = /^(?:pay|salary) not listed\.?$/i.test(sal);
         const payClass = missingPay ? 'pp-data-sal pp-pay-unlisted' + (state.sort === 'pay' ? '' : ' detail-only') : 'pp-data-sal';
-        appendDataCell(dataGrid, payClass, missingPay ? 'Pay not listed' : sal);
+        const offers = officePay(opp);
+        if (offers) {
+            const familiar = familiarCities();
+            const home = offers.filter(o => familiar.has(o.key));
+            const compact = home.length === 1 && !showOffice && !state.sharedId;
+            const rows = compact ? [home[0], ...offers.filter(o => o !== home[0])] : offers;
+            const group = document.createElement('span');
+            group.className = payClass + ' pp-office-quotes';
+            for (const quote of rows) {
+                const line = document.createElement('span');
+                appendDataCell(line, compact && quote === home[0] ? 'visually-hidden' : 'pp-data-loc', quote.label + ' ');
+                line.appendChild(document.createTextNode(quote.rate));
+                group.appendChild(line);
+            }
+            dataGrid.appendChild(group);
+        } else {
+            appendDataCell(dataGrid, payClass, missingPay ? 'Pay not listed' : sal);
+        }
         const { place, familiar, fullPlace } = cardLocation(opp, showOffice);
         if (fullPlace) toggle.setAttribute('aria-description', fullPlace);
         if (opp.title?.trim()) {
@@ -4401,7 +4497,16 @@
         return annualBounds(opp, raw)?.[1] ?? null;
     }
 
-    function matchesPay(opp, pay) {
+    function matchesPay(opp, pay, intent = {}) {
+        const markets = officePay(opp);
+        if (markets) {
+            if (pay.unit !== 'yr') return false;
+            // With no single market selected, every possible office must pass.
+            const quotes = relevantRanges(markets, intent);
+            return quotes.length > 0 && quotes.every(quote => pay.ceiling
+                ? (pay.under ? quote.max < pay.amount : quote.max <= pay.amount)
+                : (pay.over ? quote.min > pay.amount : quote.min >= pay.amount));
+        }
         const raw = listedPay(opp);
         if (otherCurrency.test(raw) || payNotes(opp).scope) return false;
         let start;
@@ -4902,7 +5007,7 @@
 
     function searchRank(opp, intent) {
         const { query, terms } = intent;
-        if (intent.pay && !matchesPay(opp, intent.pay)) return 0;
+        if (intent.pay && !matchesPay(opp, intent.pay, intent)) return 0;
         if (intent.office && !matchesOffice(opp, intent.office)) return 0;
         if (intent.reference) {
             return publicWorkdayReference(opp).toLowerCase().replace('-', '') === intent.reference ? 6 : 0;
@@ -5187,7 +5292,7 @@
             if (query.recent) return sortListings(matches, query.recent.sort);
             return matches.sort((a, b) => ranks.get(b) - ranks.get(a));
         }
-        return sortListings(matches);
+        return sortListings(matches, state.sort, query);
     }
 
     function browsingIsFiltered() {

@@ -1576,6 +1576,16 @@ input {
     text-wrap: balance;
 }
 
+.pp-office-quotes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.2rem 1rem;
+}
+
+.pp-office-quotes .pp-data-loc {
+    font-weight: 400;
+}
+
 .pp-pay-unlisted {
     color: var(--ink-body);
     font-weight: 400;
