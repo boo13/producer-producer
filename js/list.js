@@ -2432,6 +2432,72 @@
         return [...duties, ...screening];
     }
 
+    // Look for one more screening detail when a reader opens the listing.
+    // Keep whole alternatives and preserve the preference of the section.
+    function additionalQualification(opp, displayed) {
+        const { allLines, workplace, apply } = postingNotes(opp);
+        const shown = [...displayed, ...workplace, ...apply].join(' ').normalize('NFKC').toLowerCase();
+        const headings = /^(?:(?:basic|required|minimum|preferred|desired|optional|additional|nice to have)(?: (?:qualifications|requirements|education|skills|experience|characteristics))?(?: (?:and|&) experience)?|qualifications(?: & experience)?|education|experience|who you are|you have|what you bring|responsibilities|benefits|about us|what we offer|how to apply):?$/i;
+        const numbers = '(?:[1-9]\\d?|one|two|three|four|five|six|seven|eight|nine|ten|twelve)';
+        const years = new RegExp('^(?:(?:a )?minimum(?: of)? |at least )?(' + numbers + '(?:\\s*(?:[–-]|to)\\s*' + numbers + ')?\\+? years?)\\b', 'i');
+        const diploma = /^(?:a )?(?:bachelor[’']s? degree|college degree|high school diploma|university degree)\b/i;
+        const editor = /\b(?:Adobe Premiere|Premiere Pro|Premiere(?=[, .]+(?:and )?(?:After Effects|Avid|Creative Suite|CS))|editing [^.]{1,40} Premiere)\b/i;
+        const shownDegree = /\b(?:bachelor[’']s? degree|college degree|high school diploma|university degree)\b/i.test(shown);
+        const shownEditor = editor.test(shown);
+        const normalized = value => value.toLowerCase()
+            .replace(/\b(one|two|three|four|five|six|seven|eight|nine|ten|twelve)(?=\s*\+?\s*years?\b)/g,
+                n => String(['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', '', 'twelve'].indexOf(n)))
+            .replace(/\b(?:(?:a )?minimum(?: of)?|at least) (\d+)\s*years?\b/g, '$1+ years')
+            .replace(/\b(\d+)\s*\+?\s*years?\b/g, '$1 years');
+        const shownExperience = ' ' + normalized(shown);
+        let section = '', education, editing;
+        for (let i = 0; i < allLines.length; i++) {
+            const line = allLines[i].normalize('NFKC').replace(/\s+/g, ' ').trim();
+            if (headings.test(line)) {
+                section = line;
+                continue;
+            }
+            // A qualification can continue on the next line.
+            let following = i + 1;
+            while (following < allLines.length && !allLines[following].trim()) following++;
+            const next = allLines[following] || '';
+            if (/^(?:or|unless|except|waived|only|if|otherwise|(?:can|may) substitute|in lieu of|not (?:required|necessary)|(?:can|may) be substituted|(?:preferred|optional|desired)(?=\.?$)|(?:an? )?equivalent|alternatives? include|this is (?:preferred|optional|desired)|(?:candidates?|applicants?) may instead|for (?:applicants?|candidates?))\b/i.test(next)) continue;
+            const soft = /^(?:preferred|desired|optional|nice to have)\b/i.test(section);
+            const basic = /^(?:basic|required) qualifications(?: and experience)?:?$/i.test(section);
+            // A flattened list can start Qualifications in mid-line.
+            const folded = line.match(/\bQualifications:\s*((?:one|two|three|four|five|six|seven|eight|nine|ten) to \w+ years? of experience [^.!?]{20,190}\.)/i);
+            const wording = folded?.[1] || line.replace(/^(?:[•·-]\s*)?(?:(?:Education(?:\/Experience)?|Qualifications|You Have):?\s+)?(?:[•·-]\s*)?/i, '');
+            if (!wording || /[!?]|\b(?:no|never|waived|unless|except|rather than|not (?!including intern)|doesn.t require)\b/i.test(wording)) continue;
+            if (!education && !shownDegree && diploma.test(wording) && wording.length <= 170 &&
+                /\bor (?:(?:an? )?equivalent|relevant (?:professional )?work experience)\b/i.test(wording) &&
+                !/\b(?:without|may substitute)\b/i.test(wording)) {
+                const optional = soft && !optionalQualification.test(wording);
+                const required = /^Required Education:?$/i.test(section) && !optionalQualification.test(wording);
+                education = (optional ? 'Preferred: ' : required ? 'Required: ' : '') + wording.replace(/\.?$/, '.');
+            }
+            if (soft || optionalQualification.test(wording) || /\b(?:preferred|desired|optional)\s+qualifications:/i.test(line)) continue;
+            if (basic && !editing && !shownEditor && editor.test(wording) && wording.length <= 160 &&
+                /\b(?:proficien\w*|expert\w*|knowledge|skills?|experience|ability|must be skilled)\b/i.test(wording) &&
+                !/\b(?:without|plus|other options|or similar)\b/i.test(wording)) editing = wording.replace(/\.?$/, '.');
+
+            // Include ranges, leadership time and any exceptions. Leave the
+            // actual equipment list in the full job description.
+            const experience = wording.replace(/ using the following tools:$/i, ' using the listed tools.');
+            if (!basic && !/^Who you are:?$/i.test(section) && !/^You Have:\s+(?:Minimum|At least)/i.test(line) &&
+                !/\bnot including internship\b/i.test(experience) && !folded) continue;
+            const threshold = years.exec(experience);
+            if (!threshold || experience.length > 270 || /:$/.test(experience) ||
+                /\byears (?:old|or older|of age|in business|of our|as a company)|\boptional\b/i.test(experience) ||
+                !/\b(?:experience|producing|editing|leading|managing|supervising)\b/i.test(experience)) continue;
+            const extracted = experienceRequirement(line);
+            if (extracted && (' ' + shown).includes(' ' + extracted.toLowerCase())) continue;
+            if (!shownExperience.includes(' ' + normalized(experience).replace(/\.$/, ''))) {
+                return experience.replace(/\.?$/, '.');
+            }
+        }
+        return education || editing;
+    }
+
     function cardHighlights(opp) {
         let bullets = getBullets(opp);
         if (bullets.length === 1) {
@@ -2461,7 +2527,19 @@
                 bullets = [...bullets.slice(0, Math.max(2, bullets.length - 1)), requirement];
             }
         }
-        return concreteDuties(opp, bullets, requirement);
+        const summary = concreteDuties(opp, bullets, requirement);
+        const detail = summary.length && additionalQualification(opp, summary);
+        if (!detail) return summary;
+        // Keep two duties and one screening item. Put a preference last
+        // so it cannot qualify the requirement that follows it.
+        if (requirement && summary.at(-1) === requirement) {
+            const pair = /^(?:preferred|desired|optional):/i.test(requirement)
+                ? [detail, requirement] : [requirement, detail];
+            return [...summary.slice(0, -1), pair.map(item => item.replace(/\.?$/, '.')).join('\n')];
+        }
+        if (summary.length < 3) return [...summary, detail];
+        if (!requirement && !optionalQualification.test(detail)) return [...summary.slice(0, 2), detail];
+        return summary;
     }
 
     function normalizeMediaCategory(value) {
@@ -6896,14 +6974,19 @@
 
         appendPostingNotes(opp, body);
         if (state.sharedId !== opp.id) appendMatchReasons(opp, body);
-        const requirement = keyQualification(opp);
-        if (requirement && !listingDescription(opp).slice(0, 240).includes(requirement)) {
+        const primary = keyQualification(opp);
+        const opening = listingDescription(opp).slice(0, 240);
+        const requirements = [primary, additionalQualification(opp, [primary])]
+            .filter(item => item && !opening.includes(item));
+        if (requirements.length) {
             const note = document.createElement('div');
             note.className = 'pp-qualification pp-apply-tip';
             appendDataCell(note, 'pp-section-lbl', 'Qualifications');
-            const text = document.createElement('p');
-            text.textContent = requirement;
-            note.appendChild(text);
+            for (const item of requirements) {
+                const text = document.createElement('p');
+                text.textContent = item;
+                note.appendChild(text);
+            }
             body.appendChild(note);
         }
 
