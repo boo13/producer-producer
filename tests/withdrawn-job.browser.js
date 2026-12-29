@@ -23,7 +23,14 @@ async browserPage => {
         salary_min: 100000, salary_max: 117000, score: 55.0,
         description: 'Lead social video projects with a newsroom team. Work in the office three times per week.',
     };
-    for (const closed of [nfl, ae]) {
+    const disney = {
+        id: 56218, external_id: '10167306', title: 'Casting Director', company_name: 'Disney',
+        source: 'workday', url: 'https://join.disneycareers.com/global/en/job/10167306/Casting-Director-Project-Hire',
+        filter_status: 'pass', is_active: true, first_seen: '2026-12-26T12:28:23.153884Z',
+        posted_date: '2026-12-15T17:59:09Z', city: 'Los Angeles', state: 'CA', country: 'US',
+        description: 'Work with other casting teams on this project.',
+    };
+    for (const closed of [nfl, ae, disney]) {
         const page = await browserPage.context().newPage();
         const open = { ...nfl, id: 50860, title: 'Associate, Post-Production Audio Mixer', external_id: '5445002008',
             url: 'https://job-boards.greenhouse.io/nflcareers/jobs/5445002008', first_seen: new Date().toISOString() };
@@ -131,30 +138,33 @@ async browserPage => {
             assert((await page.locator('#jobs').innerText()).includes('This job is no longer available.'), 'No closure notice');
         }
         for (const fields of [
-            { source_updated_at: '2026-12-29T00:00:00Z' }, { employer_verified_at: '2026-12-29T00:00:00Z' },
-            { url: 'https://example.invalid/jobs/alternate' },
+            { source_updated_at: '2026-12-29T06:00:00Z' }, { employer_verified_at: '2026-12-29T06:00:00Z' },
+            { url: 'https://example.invalid/jobs/alternate' }, { external_id: 'other-requisition' },
+            { posted_date: '2026-12-30T00:00:00Z' },
         ]) {
             current = { ...closed, ...fields };
             await page.goto(host + '/?job=' + closed.id);
             await card(closed.id).waitFor();
-            if (closed.id === 50610) {
-                await page.goto(host + '/jobs/shortlist/#jobs=' + closed.id + ',50860');
-                await page.locator('#jobs a').nth(1).waitFor();
-            }
+            await page.goto(host + '/jobs/shortlist/#jobs=' + closed.id + ',50860');
+            await page.locator('#jobs a').nth(1).waitFor();
         }
+        // A feed edit without a new employer signal cannot reopen a closed job.
+        current = { ...closed, updated_at: '2026-12-30T15:00:00Z', score: 100 };
+        posted = '2026-12-20';
+        await page.reload();
+        await page.locator('#jobs a').first().waitFor();
+        assert((await page.locator('#jobs').innerText()).includes('This job is no longer available.'),
+            'An old preview or reranking cleared the closure');
         current = closed;
-        if (closed.id === 50610) {
-            networkError = true;
-            await page.reload();
-            await page.locator('#jobs a').first().waitFor();
-            await page.getByRole('button', { name: 'Retry job 50610' }).waitFor();
-            assert(!(await page.locator('#jobs').innerText()).includes('This job is no longer available.'),
-                'A temporary detail failure was shown as a withdrawal');
-            networkError = false;
-        }
-        posted = '2026-12-23';
-        if (closed.id === 50610) await page.reload();
-        else await page.goto(host + '/jobs/shortlist/#jobs=' + closed.id + ',50860');
+        networkError = true;
+        await page.reload();
+        await page.locator('#jobs a').first().waitFor();
+        await page.getByRole('button', { name: 'Retry job ' + closed.id }).waitFor();
+        assert(!(await page.locator('#jobs').innerText()).includes('This job is no longer available.'),
+            'A temporary detail failure was shown as a withdrawal');
+        networkError = false;
+        posted = '2026-12-30';
+        await page.reload();
         await page.locator('#jobs a').nth(1).waitFor();
         assert(errors.length === 0, errors.join(' / '));
         await page.close();

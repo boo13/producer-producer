@@ -2755,22 +2755,8 @@
         }
     }
 
-    // Verified withdrawals can precede the next import. Match the exact
-    // employer URL and let fresher employer evidence supersede each check.
-    const verifiedWithdrawals = new Map([
-        // Missing from the NFL index and confirmed by Greenhouse.
-        [55480, ['https://job-boards.greenhouse.io/nflcareers/jobs/5503765008', '2026-12-28T20:34:23.832Z']],
-        // Workday marked R0010949 unavailable and A+E's 16 listings omitted it.
-        [50610, ['https://aenetworks.wd1.myworkdayjobs.com/AE-Careers/job/New-York/Supervising-Producer--Social---Original-Video_R0010949-3', '2026-12-28T23:20:47.364Z']],
-    ]);
-
     function checkedAvailability(job) {
-        const record = verifiedWithdrawals.get(job?.id);
-        if (!record || job.is_active !== true || job.url !== record[0]) return job;
-        const checked = Date.parse(record[1]);
-        if ([job.source_updated_at, job.posted_date, job.employer_verified_at].some(date => listingTimestamp(date) > checked)) {
-            return job;
-        }
+        if (job?.is_active !== true || !window.ppAvailability?.withdrawn(job, listingTimestamp)) return job;
         return { ...job, is_active: false };
     }
 

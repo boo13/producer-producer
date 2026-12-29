@@ -46,11 +46,7 @@
         const job = await response.json();
         if (job?.id !== Number(id) || typeof job.is_active !== 'boolean' || typeof job.filter_status !== 'string') throw Error();
         if (!job.is_active || !['pass', 'exception'].includes(job.filter_status)) return null;
-        const withdrawal = id === '55480'
-            ? ['https://job-boards.greenhouse.io/nflcareers/jobs/5503765008', '2026-12-28T20:34:23.832Z']
-            : id === '50610' ? ['https://aenetworks.wd1.myworkdayjobs.com/AE-Careers/job/New-York/Supervising-Producer--Social---Original-Video_R0010949-3', '2026-12-28T23:20:47.364Z'] : null;
-        if (withdrawal && job.url === withdrawal[0] && ![job.source_updated_at, job.posted_date, job.employer_verified_at]
-            .some(value => timestamp(value) > Date.parse(withdrawal[1]))) return null;
+        if (window.ppAvailability?.withdrawn(job, timestamp)) return null;
         if (job.closing_at) {
             const end = timestamp(job.closing_at);
             if (!Number.isFinite(end)) throw Error();
@@ -98,12 +94,7 @@
             return outsideResult(id, signal);
         }
         const posted = page.content.querySelector('meta[name="producer-producer:posted-date"]')?.content;
-        // The preview can lag the confirmed NFL withdrawal. See checkedAvailability in list.js.
-        if (id === '55480' && title === 'Cinematographer at National Football League' &&
-            (!posted || posted === '2026-12-18')) return null;
-        // The old A+E preview lacks a date. A newer detail can confirm a reopening.
-        if (id === '50610' && title === 'Supervising Producer, Social & Original Video at A+E Networks' &&
-            (!posted || posted === '2026-10-22') && !await publicDetail(id, signal)) return null;
+        if (window.ppAvailability?.needsDetail(id, title, posted) && !await publicDetail(id, signal)) return null;
         return { title, description: [meta('description'), postingLabel(posted)].filter(Boolean).join(' · ') };
     }
 
