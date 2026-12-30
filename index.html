@@ -30,7 +30,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=JetBrains+Mono:wght@400;500;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/list.css?v=6cfb926b515b2a9b">
+    <link rel="stylesheet" href="css/list.css?v=2397c35ea3b0f9cc">
     <noscript>
         <style>
             body { overflow: auto; }
@@ -279,7 +279,7 @@
     <script defer src="js/auth.js?v=20260408"></script>
     <script defer src="js/availability.js?v=0a65f4dc449658aa"></script>
     <script defer src="js/job-labels.js?v=6928c4ac49bfb592"></script>
-    <script defer src="js/list.js?v=b40d43d581de7501"></script>
+    <script defer src="js/list.js?v=a08897b4f6be6600"></script>
     <script>
         (function () {
             document.addEventListener('keydown', function (e) {
@@ -356,10 +356,18 @@
             <button type="button" class="settings-close" aria-label="Close city settings">×</button>
         </div>
         <form id="city-form">
-            <label for="work-city" class="city-help">Hide this city on matching cards on this device.</label>
+            <label for="work-city" class="city-help">Hide matching city names on this device.</label>
             <div id="account-cities" class="city-help" hidden></div>
-            <input type="text" id="work-city" list="city-options" placeholder="City, state" maxlength="60" autocomplete="off">
-            <datalist id="city-options"></datalist>
+            <div class="city-field">
+                <input type="text" id="work-city" placeholder="City, state" maxlength="60" autocomplete="off"
+                    role="combobox" aria-autocomplete="list" aria-controls="city-options" aria-expanded="false">
+                <button type="button" id="show-cities" aria-label="Location suggestions" aria-haspopup="listbox" aria-controls="city-options" aria-expanded="false" hidden>
+                    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                        <path d="M3 6l5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.6"/>
+                    </svg>
+                </button>
+            </div>
+            <ul id="city-options" hidden role="listbox" aria-label="Locations in these listings"></ul>
             <div class="filter-footer">
                 <button type="button" class="city-clear">Use default</button>
                 <button type="button" id="city-search" hidden>Find jobs here</button>

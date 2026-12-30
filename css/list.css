@@ -373,15 +373,79 @@ input {
     min-width: 0;
 }
 
+.city-field {
+    position: relative;
+    margin-top: 0.8rem;
+}
+
 #work-city {
     display: block;
-    margin-top: 0.8rem;
-    padding: 0.7rem;
+    padding: 0.7rem 3rem 0.7rem 0.7rem;
     font: 1rem var(--font-sans);
     border: 1px solid var(--rule);
     background: var(--card);
     width: 100%;
     color: var(--ink);
+}
+
+#show-cities {
+    position: absolute;
+    inset: 1px 1px 1px auto;
+    min-height: 44px;
+    width: 44px;
+    color: var(--ink);
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+}
+
+#show-cities[aria-expanded="true"] svg {
+    transform: rotate(180deg);
+}
+
+#city-options {
+    margin: 0;
+    padding: 0;
+    max-height: min(11rem, 26dvh);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    list-style: none;
+    border: 1px solid var(--rule);
+    border-top: 0;
+    background: var(--card);
+}
+
+#city-options [role="option"] {
+    min-height: 44px;
+    padding: 0.65rem 0.75rem;
+    border-left: 3px solid transparent;
+    overflow-wrap: anywhere;
+    font: 500 0.94rem/1.45 var(--font-sans);
+    cursor: pointer;
+}
+
+#city-options [role="option"]:hover,
+#city-options [aria-selected="true"] {
+    border-left-color: var(--accent);
+    background: var(--paper);
+}
+
+@media (forced-colors: active) {
+    #city-options [aria-selected="true"] {
+        outline: 2px solid Highlight;
+        outline-offset: -2px;
+    }
+}
+
+@media (max-width: 24rem) {
+    #city-form .city-clear,
+    #city-form .settings-done {
+        padding-inline: 0.4rem;
+    }
+
+    #city-form .filter-footer {
+        gap: 0.25rem;
+    }
 }
 
 .city-help {

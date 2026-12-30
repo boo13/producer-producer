@@ -197,25 +197,119 @@
         updateCitySearch();
         const { saved } = cityPreferences();
         field.placeholder = saved.length === 1 ? saved[0] : 'City, state';
-        const options = $id('city-options');
+        // Keep the same literal labels as the original datalist. A full address can
+        // survive getLocation even when the source's city column is blank.
         const cities = new Set();
         for (const job of availableListings()) {
             if (job.is_remote) continue;
             const site = getLocation(job);
             if (site) site.split(' · ').filter(place => place !== 'Hybrid').forEach(place => cities.add(place));
         }
-        options.replaceChildren(...[...cities].sort().map(place => new Option(place)));
+        cityOptions = [...cities].sort().map(place => ({ place, key: cityWords(place) }));
+        $id('show-cities').hidden = !cityOptions.length;
+        hideCityOptions();
         dialog.showModal();
         field.focus();
         field.select();
     }
 
+    let cityOptions = [];
+
+    function cityWords(text) {
+        return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+            .replace(/[.’']/g, '').replace(/[,\s]+/g, ' ').trim();
+    }
+
+    function hideCityOptions() {
+        const field = $id('work-city');
+        field.removeAttribute('aria-activedescendant');
+        field.setAttribute('aria-expanded', 'false');
+        $id('show-cities').setAttribute('aria-expanded', 'false');
+        $id('city-options').hidden = true;
+        $id('city-options').replaceChildren();
+    }
+
+    function clearActiveCity() {
+        $id('city-options').querySelector('[aria-selected="true"]')?.setAttribute('aria-selected', 'false');
+        $id('work-city').removeAttribute('aria-activedescendant');
+    }
+
+    function resetCityDraft() {
+        hideCityOptions();
+        cityOptions = [];
+        const field = $id('work-city');
+        field.value = '';
+        field.placeholder = 'City, state';
+        updateCitySearch();
+    }
+
+    function showCityOptions(all = false) {
+        const field = $id('work-city');
+        const options = $id('city-options');
+        const words = cityWords(field.value);
+        const matches = all ? cityOptions : cityOptions.filter(city => city.key.includes(words));
+        hideCityOptions();
+        if (!matches.length || (!all && (!words || matches.length === 1 && matches[0].place === field.value.trim()))) return;
+        options.replaceChildren(...matches.map(({ place }, i) => {
+            const choice = document.createElement('li');
+            choice.id = 'city-option-' + i;
+            choice.textContent = place;
+            choice.setAttribute('role', 'option');
+            choice.setAttribute('aria-selected', 'false');
+            return choice;
+        }));
+        options.hidden = false;
+        options.scrollTop = 0;
+        field.setAttribute('aria-expanded', 'true');
+        $id('show-cities').setAttribute('aria-expanded', 'true');
+    }
+
+    function useCityOption(option) {
+        const field = $id('work-city');
+        field.value = option.textContent;
+        hideCityOptions();
+        updateCitySearch();
+        field.focus({ preventScroll: true });
+        field.setSelectionRange(field.value.length, field.value.length);
+    }
+
+    function chooseCityKey(event) {
+        if (event.isComposing || event.keyCode === 229) return;
+        const options = $id('city-options');
+        const current = options.querySelector('[aria-selected="true"]');
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            if (options.hidden) showCityOptions(true);
+            const next = event.key === 'ArrowDown'
+                ? current?.nextElementSibling || options.firstElementChild
+                : current?.previousElementSibling || options.lastElementChild;
+            if (!next) return;
+            current?.setAttribute('aria-selected', 'false');
+            next.setAttribute('aria-selected', 'true');
+            event.currentTarget.setAttribute('aria-activedescendant', next.id);
+            next.scrollIntoView({ block: 'nearest' });
+        } else if (event.key === 'Enter' && current) {
+            event.preventDefault();
+            useCityOption(current);
+        } else if (event.key === 'Escape' && !options.hidden) {
+            event.preventDefault();
+            hideCityOptions();
+        } else if (event.key === 'Tab') {
+            hideCityOptions();
+        } else if (current && ['Home', 'End', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+            clearActiveCity();
+        }
+    }
+
     function updateCitySearch() {
-        const city = $id('work-city').value.trim();
+        const field = $id('work-city');
+        const city = field.value.trim();
+        // A programmatic choice can exceed maxlength. Never save a truncated office.
+        field.setCustomValidity(city.length > field.maxLength ? 'Use ' + field.maxLength + ' characters or fewer for your city.' : '');
         const button = $id('city-search');
         // A preference alone must never enter the public URL. Offer this
         // separate action only for an explicit city and an empty search.
-        button.hidden = !city || state.sharedId || state.statusFilter !== 'all' || Boolean(state.search.trim());
+        button.hidden = !city || !field.validity.valid || state.sharedId || state.statusFilter !== 'all' || Boolean(state.search.trim());
         button.setAttribute('aria-label', 'Find jobs in ' + city);
     }
 
@@ -248,6 +342,10 @@
         const account = accountKey();
         if (account === activeAccount) return false;
         if ($id('share-jobs')?.open) $id('share-jobs').close();
+        if ($id('city-dialog')?.open) {
+            $id('city-dialog').close();
+            resetCityDraft();
+        }
         closeOverlay();
         pendingExtraPages.clear();
         activeAccount = account;
@@ -3422,12 +3520,12 @@
 
     // A still-active record can outlast a structured application deadline.
     // Do not infer expiry from a date mentioned only in the description.
-    function deadlinePassed(opp) {
-        if (opp.closing_at && listingTimestamp(opp.closing_at) <= Date.now()) return true;
+    function deadlinePassed(opp, when = Date.now()) {
+        if (opp.closing_at && listingTimestamp(opp.closing_at) <= when) return true;
         if (!opp.closing_date || !/^\d{4}-\d{2}-\d{2}$/.test(opp.closing_date)) return false;
         const day = listingTimestamp(opp.closing_date);
         return Number.isFinite(day) && new Date(day).toISOString().slice(0, 10) === opp.closing_date &&
-            day + 86400000 <= Date.now();
+            day + 86400000 <= when;
     }
 
     // An accepted result can age out while a tab is open. Preserve the
@@ -3704,11 +3802,11 @@
     }
 
     function jobLink(opp) {
-        const link = shareLink(publicJobUrl(opp), 'job', shareContext(opp, true), opp.title?.trim() || 'this role', sharedJobLabel(opp));
+        const link = shareLink(publicJobUrl(opp), 'job', shareContext(opp, true), opp.title?.trim() || 'this role', sharedJobLabel(opp), opp);
         return guardAvailability(link, opp, true);
     }
 
-    function shareLink(url, kind, description, title, shareTitle) {
+    function shareLink(url, kind, description, title, shareTitle, job = null) {
         const link = document.createElement('a');
         link.className = 'pp-' + kind + '-link';
         link.href = url.href;
@@ -3763,6 +3861,8 @@
                             canShare = false;
                         }
                     }
+                    // A canceled or unsupported native sheet can return in a new application window.
+                    if (job && (!link.isConnected || disableUnavailableLink(link, job, true))) return;
                     if (navigator.clipboard?.writeText) {
                         try {
                             await navigator.clipboard.writeText(url.href);
@@ -3775,7 +3875,7 @@
                         }
                     }
                     if (manualCopy) {
-                        if (!link.isConnected) return;
+                        if (!link.isConnected || (job && disableUnavailableLink(link, job, true))) return;
                         field = document.createElement('input');
                         field.className = 'pp-manual-share';
                         field.type = 'text';
@@ -4153,6 +4253,7 @@
             body.classList.toggle('is-open', expanded);
             card.classList.toggle('is-expanded', expanded);
             wrap.classList.toggle('is-expanded', expanded);
+            if (!expanded && retainedDeadline) refreshReturnedTab();
             coRow.querySelectorAll('[data-short-date]').forEach(tag => {
                 tag.textContent = expanded ? tag.dataset.fullDate : tag.dataset.shortDate;
             });
@@ -4891,6 +4992,8 @@
         const markets = officePay(opp);
         if (pay.listed) {
             if (markets && !relevantRanges(markets, intent).length) return false;
+            // A figure can be public while its pay period is disputed.
+            if (pay.listed !== 'pay' && opp.pay_scope === 'Pay period unclear') return false;
             const kind = listedPayKind(opp);
             return pay.listed === 'pay' ? Boolean(kind) : kind === pay.listed;
         }
@@ -5772,6 +5875,55 @@
             (state.statusFilter === 'all' && (state.minScore > 0 || state.locationScope === 'remote' || state.includeOlder || state.payListed));
     }
 
+    // Exact producer searches from jobs/employers/. No search data goes into the link.
+    const producerBoards = [
+        ["Dow Jones","https://dowjones.wd1.myworkdayjobs.com/Dow_Jones_Career?q=producer"],
+        ["New York Post","https://dowjones.wd1.myworkdayjobs.com/New_York_Post_Careers?q=producer"],
+        ["The New York Times","https://job-boards.greenhouse.io/thenewyorktimes?keyword=producer"],
+        ["ProPublica","https://job-boards.greenhouse.io/propublica?keyword=producer"],
+        ["Semafor","https://job-boards.greenhouse.io/semafor?keyword=producer"],
+        ["The Washington Post","https://washpost.wd5.myworkdayjobs.com/washingtonpostcareers?q=producer"],
+        ["FOX","https://www.foxcareers.com/Search/SearchResults?keyword=producer"],
+        ["Hearst","https://job-boards.greenhouse.io/hearst?keyword=producer"],
+        ["NBCUniversal","https://careers.smartrecruiters.com/NBCUniversal3?search=producer"],
+        ["Nexstar","https://nexstar.wd5.myworkdayjobs.com/nexstar?q=producer"],
+        ["Paramount / CBS","https://careers.paramount.com/search/?q=producer"],
+        ["TelevisaUnivision","https://univision.wd1.myworkdayjobs.com/External?q=producer"],
+        ["Disney","https://join.disneycareers.com/global/en/search-results?keywords=producer"],
+        ["Sony Pictures","https://www.sonypicturesjobs.com/search-jobs?k=producer"],
+        ["Warner Bros. Discovery","https://careers.wbd.com/global/en/search-results?keywords=producer"],
+        ["The Atlantic","https://atlanticmedia.wd1.myworkdayjobs.com/Careers?q=producer"],
+        ["People Inc.","https://meredith.wd5.myworkdayjobs.com/EXT?q=producer"],
+        ["iHeartMedia","https://iheartmedia.wd5.myworkdayjobs.com/External_iHM?q=producer"],
+        ["NPR","https://job-boards.greenhouse.io/nationalpublicradioinc?keyword=producer"],
+        ["MLB Network","https://job-boards.greenhouse.io/mlbnetwork?keyword=producer"],
+        ["NBA","https://careers.nba.com/search-results?keywords=producer"],
+    ];
+
+    function producerBoardForEmptySearch(state) {
+        if (state.statusFilter !== 'all' || state.sharedId || state.locationScope !== 'extended' ||
+            state.minScore || state.payListed || (!state.includeOlder && state.olderJobs?.length !== 0) ||
+            (state.category !== 'all' && state.category !== 'producer')) return null;
+        if (typeof state.search !== 'string' || state.search.length > 128 || /[^\x20-\x7e]/.test(state.search)) return null;
+        const query = state.search.trim().toLowerCase().replace(/ +/g, ' ');
+        const role = query.match(/^producers?(?: jobs)? at (.+)$/) || query.match(/^(.+) producers?(?: jobs)?$/);
+        if (!role && state.category !== 'producer') return null;
+        const bare = role?.[1] || query.match(/^jobs at (.+)$/)?.[1] || query.replace(/ jobs$/, '');
+        const name = bare.replace(/^ny /, 'new york ');
+        const aliases = new Map([
+            ['nyt', 'the new york times'], ['nytimes', 'the new york times'],
+            ['wapo', 'the washington post'], ['wbd', 'warner bros. discovery'],
+            ['nbc', 'nbcuniversal'], ['nbcu', 'nbcuniversal'],
+        ]);
+        const target = aliases.get(name) || name;
+        return producerBoards.find(([label]) => {
+            const company = label.toLowerCase();
+            return company === target || company.replace(/\./g, '') === target ||
+                company.replace(/^the /, '') === target ||
+                target === 'the ' + company || (company.includes(' / ') && company.split(' / ').includes(target));
+        }) || null;
+    }
+
     function getEmptyStateCopy() {
         var status = state.statusFilter;
         var authed = isAuthenticated();
@@ -5817,6 +5969,8 @@
             return { title: 'No recent matches.', body: scheduleHint, expandOlder: true };
         }
         if (browsingIsFiltered()) {
+            const board = producerBoardForEmptySearch(state);
+            if (board) return { title: 'No jobs match these filters.', body: '', producerBoard: board };
             return { title: 'No jobs match these filters.', body: scheduleHint || 'Try another search or reset the filters.' };
         }
         if (status === 'saved') {
@@ -5916,6 +6070,17 @@
 
     function addSearchAction(container, copy) {
         // Keep this route independent of the feed. Never forward search or personal state.
+        if (copy.producerBoard) {
+            const [employer, href] = copy.producerBoard;
+            const link = document.createElement('a');
+            link.className = 'pp-browse-all';
+            link.href = href;
+            link.rel = 'external noreferrer';
+            link.referrerPolicy = 'no-referrer';
+            link.textContent = 'Search ' + employer + ' for producer jobs';
+            container.appendChild(link);
+            return;
+        }
         if (copy.employerSearch) {
             const link = document.createElement('a');
             link.className = 'pp-browse-all';
@@ -6004,6 +6169,8 @@
             (!opp.closing_date || opp.closing_date >= new Date(now).toISOString().slice(0, 10));
     }
 
+    let reviewSavedDeadlines = null;
+
     function shareSavedJobs(jobs) {
         if (jobs.length < 2) return;
         const dialog = $id('share-jobs');
@@ -6032,7 +6199,8 @@
                 details.push(cardLocation(job, true).place, publicWorkdayReference(job));
                 if (!/^(?:pay|salary) not listed\.?$/i.test(pay)) details.push(pay);
             }
-            text.textContent = [labels[i], ...details, closingLabel(job)].filter(Boolean).join(' · ');
+            const name = [labels[i], ...details].filter(Boolean).join(' · ');
+            text.textContent = [name, closingLabel(job)].filter(Boolean).join(' · ');
             label.appendChild(input);
             label.appendChild(text);
             input.addEventListener('change', () => {
@@ -6040,11 +6208,11 @@
                 else selected.delete(i);
                 update();
             });
-            return { label, input, job, text };
+            return { label, input, job, text, name, closed: false };
         });
         let busy = false;
         function update() {
-            for (const { input } of rows) input.disabled = selected.size === 5 && !input.checked;
+            for (const { input, closed } of rows) input.disabled = closed || selected.size === 5 && !input.checked;
             send.disabled = selected.size < 2 || busy;
             one.hidden = selected.size < 2 || location.origin !== 'https://producer-producer.com';
             one.disabled = send.disabled;
@@ -6052,11 +6220,31 @@
             fallback.hidden = true;
             fallback.value = '';
         }
+        const reviewDeadlines = () => {
+            if (busy || !dialog.open) return;
+            let changed = 0;
+            let move = false;
+            rows.forEach((row, i) => {
+                if (row.closed || !deadlinePassed(confirmedCutoffs(row.job))) return;
+                row.closed = true;
+                changed++;
+                move ||= document.activeElement === row.input;
+                selected.delete(i);
+                row.input.checked = false;
+                row.text.textContent = row.name + ' · Deadline passed';
+            });
+            if (!changed) return;
+            update();
+            status.textContent += changed === 1 ? ' · One deadline passed' : ' · ' + changed + ' deadlines passed';
+            if (move) (rows.find(row => !row.input.disabled)?.input || dialog.querySelector('.settings-close'))?.focus();
+        };
+        reviewSavedDeadlines = reviewDeadlines;
         choices.replaceChildren(...rows.map(row => row.label));
         send.textContent = navigator.share ? 'Share each job' : 'Copy links';
         one.textContent = navigator.share ? 'Share one link' : 'Copy one link';
         update();
         const close = () => {
+            if (reviewSavedDeadlines === reviewDeadlines) reviewSavedDeadlines = null;
             choices.replaceChildren();
             selected.clear();
             fallback.value = '';
@@ -6103,6 +6291,10 @@
                     }
                 }
                 if (send.onclick !== share || !dialog.open || account !== activeAccount) return;
+                if (selectedRows.some(row => !shareableJob(row.job))) {
+                    status.textContent = 'Refresh your list and try again.';
+                    return;
+                }
                 try {
                     await navigator.clipboard.writeText(text);
                     if (send.onclick === share) status.textContent = single ? 'Link copied' : 'Links copied';
@@ -6117,7 +6309,10 @@
                 }
             } finally {
                 busy = false;
-                if (send.onclick === share) send.disabled = one.disabled = selected.size < 2;
+                if (send.onclick === share) {
+                    send.disabled = one.disabled = selected.size < 2;
+                    reviewDeadlines();
+                }
             }
         };
         send.onclick = one.onclick = share;
@@ -6269,15 +6464,77 @@
         container.appendChild(nav);
     }
 
+    let retainedDeadline = false;
+
+    // Keep the job someone is reading in place. Remove just the expired
+    // actions and use the same status as a freshly opened Saved posting.
+    function closeReturnedPosting(wrap, job) {
+        function clearActions(root, fallback) {
+            const actions = [...root.querySelectorAll('.pp-action-link, .pp-job-link, .pp-manual-share, .m-overlay-apply')];
+            const focused = actions.includes(document.activeElement);
+            for (const action of actions) action.remove();
+            if (focused) root.querySelector(fallback)?.focus({ preventScroll: true });
+        }
+
+        const card = wrap?.querySelector('.pp-card');
+        if (card && !card.classList.contains('is-closed')) {
+            card.classList.add('is-closed');
+            card.querySelector('.pp-closing')?.remove();
+            const label = card.querySelector('.pp-card-status');
+            if (label) {
+                label.hidden = false;
+                label.textContent = 'Deadline passed';
+            }
+            clearActions(card, '.pp-card-toggle');
+        }
+        const viewer = $id('m-overlay');
+        if (viewer?.open && viewer.dataset.opportunityId === String(job.id)) {
+            const meta = viewer.querySelector('.m-overlay-meta');
+            if (meta?.dataset.afterDeadline) meta.textContent = meta.dataset.afterDeadline;
+            clearActions(viewer, '.m-overlay-back');
+        }
+    }
+
     let renderedAt = 0;
 
+    // This return-only signal cannot override the application link guards.
+    function trustedDeadline(kind, value) {
+        if (typeof value !== 'string') return false;
+        const whole = kind === 'day' ? value : value.slice(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(whole) || whole.startsWith('0000-')) return false;
+        const day = listingTimestamp(whole);
+        if (!Number.isFinite(day) || new Date(day).toISOString().slice(0, 10) !== whole) return false;
+        if (kind === 'day') return true;
+        const clock = /^T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?$/;
+        return kind === 'instant' && clock.test(value.slice(10)) && Number.isFinite(listingTimestamp(value));
+    }
+
+    function confirmedCutoffs(job) {
+        return {
+            closing_at: trustedDeadline('instant', job.closing_at) ? job.closing_at : null,
+            closing_date: trustedDeadline('day', job.closing_date) ? job.closing_date : null,
+        };
+    }
+
+    function elapsedDeadline(job, before, now) {
+        return Boolean(job.closing_at || job.closing_date) &&
+            !deadlinePassed(job, before) && deadlinePassed(job, now);
+    }
+
     function refreshReturnedTab() {
-        if (!renderedAt || document.hidden || loadingListings || loadingGuestHistory) return;
+        if (document.hidden) return;
+        reviewSavedDeadlines?.();
+        if (!renderedAt || loadingListings || loadingGuestHistory) return;
         const now = Date.now();
         if (now <= renderedAt) return;
         const jobs = state.sharedId ? [state.sharedJob] : availableListings();
+        const newlyClosed = new Set();
         const changed = jobs.filter(job => {
             if (!job || job.is_active === false) return false;
+            if ((job.closing_at || job.closing_date) && elapsedDeadline(confirmedCutoffs(job), renderedAt, now)) {
+                newlyClosed.add(job);
+                return true;
+            }
             const window = feedWindows.get(job);
             if (!window) return false;
             const crossed = time => renderedAt <= time && time < now;
@@ -6290,11 +6547,26 @@
         if (document.querySelector('dialog[open], .pp-card-wrap.is-expanded')) {
             for (const job of changed) {
                 const card = feed?.querySelector('[data-opportunity-id="' + job.id + '"]');
-                const link = card?.querySelector('.pp-job-link');
-                if (link) disableUnavailableLink(link, job, true);
+                if (newlyClosed.has(job)) {
+                    closeReturnedPosting(card, job);
+                } else {
+                    const link = card?.querySelector('.pp-job-link');
+                    if (link) disableUnavailableLink(link, job, true);
+                }
             }
+            if (newlyClosed.size && state.statusFilter === 'saved') {
+                const launch = document.querySelector('.pp-share-saved');
+                if (launch && getFilteredListings().filter(shareableJob).length < 2) {
+                    if (document.activeElement === launch) {
+                        $id(state.isMobile ? 'm-status-tabs' : 'status-chips')?.querySelector('[data-status="saved"]')?.focus();
+                    }
+                    launch.remove();
+                }
+            }
+            retainedDeadline = newlyClosed.size > 0 && !state.sharedId;
             return;
         }
+        retainedDeadline = false;
         const focus = document.activeElement?.closest('.pp-card-wrap')?.dataset.opportunityId;
         renderListings();
         if (state.statusFilter === 'all') renderFeaturedCompanies();
@@ -6398,6 +6670,7 @@
 
     function renderListings({ more = false } = {}) {
         renderedAt = Date.now();
+        if (!more) retainedDeadline = false;
         searchExcerpts = new WeakMap();
         document.body.classList.toggle('is-shared-job', Boolean(state.sharedId));
         updateListingError();
@@ -6907,7 +7180,30 @@
             dialog.addEventListener('keydown', cycleModalFocus);
         });
         document.querySelectorAll('.city-settings').forEach(button => button.addEventListener('click', showCitySettings));
-        $id('work-city').addEventListener('input', updateCitySearch);
+        const field = $id('work-city');
+        field.addEventListener('input', event => {
+            updateCitySearch();
+            if (event.isComposing) hideCityOptions();
+            else showCityOptions();
+        });
+        field.addEventListener('keydown', chooseCityKey);
+        field.addEventListener('pointerdown', clearActiveCity);
+        $id('show-cities').addEventListener('click', () => {
+            if ($id('city-options').hidden) showCityOptions(true);
+            else hideCityOptions();
+            field.focus({ preventScroll: true });
+        });
+        cityDialog.addEventListener('pointerdown', event => {
+            if (!event.target.closest('.city-field, #city-options')) hideCityOptions();
+        });
+        $id('city-options').addEventListener('click', event => {
+            const option = event.target.closest('[role=option]');
+            if (option) useCityOption(option);
+        });
+        cityDialog.addEventListener('close', () => {
+            if (cityDialog.open) return;
+            resetCityDraft();
+        });
         $id('city-search').addEventListener('click', searchCity);
         $id('city-form').addEventListener('submit', event => {
             event.preventDefault();
@@ -7565,6 +7861,7 @@
         const content = document.getElementById('m-overlay-content');
         if (!overlay || !flipper || !content || overlay.open) return;
         overlayOpener = opener;
+        overlay.dataset.opportunityId = String(opp.id);
 
         const sal = cardPay(opp);
         const { place: loc, fullPlace } = cardLocation(opp, showOffice);
@@ -7601,8 +7898,9 @@
 
         const meta = document.createElement('div');
         meta.className = 'm-overlay-meta';
-        meta.textContent = [loc, sal, listingDate(opp), updateDate(opp), closingLabel(opp),
-            opp.is_active === false ? 'Closed' : ''].filter(Boolean).join(' · ');
+        const facts = [loc, sal, listingDate(opp), updateDate(opp)].filter(Boolean);
+        meta.textContent = [...facts, closingLabel(opp), opp.is_active === false ? 'Closed' : ''].filter(Boolean).join(' · ');
+        meta.dataset.afterDeadline = [...facts, 'Deadline passed'].join(' · ');
         body.appendChild(meta);
 
         const notice = availabilityNotice(opp);
@@ -7748,6 +8046,9 @@
         else refreshGuestStatuses();
     });
     window.addEventListener('pageshow', updateSelectionLinks);
+    document.addEventListener('close', () => {
+        if (retainedDeadline) refreshReturnedTab();
+    }, true);
     window.addEventListener('pageshow', refreshReturnedTab);
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden) {
