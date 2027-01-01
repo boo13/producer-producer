@@ -5,7 +5,7 @@
 
 // NOTE: `api.producer-producer.com` is DNS-only (grey-clouded) in Cloudflare so
 // browser fetch() is never bot-challenged; it must stay un-proxied.
-// It is listed first because `*.fly.dev` appears on tracker blocklists and
+// It leads the health probes because `*.fly.dev` appears on tracker blocklists and
 // gets silently blocked by some mobile content blockers.
 const DEFAULT_LOCAL_API_BASE_URLS = [
     'http://localhost:8080',
@@ -18,6 +18,10 @@ const DEFAULT_PRODUCTION_API_BASE_URLS = [
     'https://producer-producer-api.fly.dev',
     'https://api2.producer-producer.com',
 ];
+// For signed-out listings the first-party api2 domain serves the same
+// board. Keep the direct origin and the DNS-only domain as fallbacks. A
+// phone can block *.fly.dev, and the original domain can return a 503.
+const DEFAULT_PUBLIC_READ_URLS = [...DEFAULT_PRODUCTION_API_BASE_URLS].reverse();
 const REQUEST_TIMEOUT_MS = 12000;
 const HEALTHCHECK_TIMEOUT_MS = 2500;
 const FIRST_PUBLIC_READ_TIMEOUT_MS = 4500;
@@ -89,6 +93,13 @@ function getApiBaseUrls() {
     const runtimeConfigured = getRuntimeConfiguredBaseUrls();
     const localFallbacks = isLocalHost ? DEFAULT_LOCAL_API_BASE_URLS : [];
     return unique([...runtimeConfigured, ...DEFAULT_PRODUCTION_API_BASE_URLS, ...localFallbacks]);
+}
+
+function publicReadUrls(configured, selected) {
+    // Never add a host or override a custom list. Development hosts stay last.
+    const stock = DEFAULT_PRODUCTION_API_BASE_URLS.every((url, i) => configured[i] === url);
+    const urls = stock ? [...DEFAULT_PUBLIC_READ_URLS, ...configured.slice(DEFAULT_PUBLIC_READ_URLS.length)] : configured;
+    return selected ? [selected, ...urls.filter(url => url !== selected)] : urls;
 }
 
 function isNetworkError(error) {
@@ -304,7 +315,7 @@ class APIClient {
         // Regional jobs, older posts and tracked jobs can load in parallel.
         // Another request must not move this one past a host it hasn't tried
         // or back to one it already tried. Remember only a validated reply.
-        const publicHosts = publicRead ? [this.baseUrl, ...this.baseUrls.filter(url => url !== this.baseUrl)] : null;
+        const publicHosts = publicRead ? publicReadUrls(this.baseUrls, initialRead ? null : this.baseUrl) : null;
 
         for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
             const activeBaseUrl = publicRead ? publicHosts[attempt] : this.baseUrl;

@@ -73,7 +73,9 @@ async page => {
         check(olderRequests === before && !new URL(page.url()).searchParams.has('older'), 'Older requests started without a click');
         // A single 503 now recovers on another public host. Only a failure
         // across all hosts should require an explicit retry by the reader.
-        const hosts = await page.evaluate(() => window.api.baseUrls.slice());
+        // Signed-out pages use the second first-party host first. The
+        // health-probe order on the client stays independent of these reads.
+        const hosts = ['https://api2.producer-producer.com', 'https://producer-producer-api.fly.dev', 'https://api.producer-producer.com'];
         check(hosts.length === 3 && hosts.every(url => url.startsWith('https://')), 'Public fallback hosts missing');
         unavailable = mobile;
         dropPrimary = !mobile;

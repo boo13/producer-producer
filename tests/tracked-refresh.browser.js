@@ -108,7 +108,9 @@ async page => {
         await card(8).waitFor();
         requests = [];
         outage.extra.length = outage.older.length = 0;
-        const hosts = await page.evaluate(() => window.api.baseUrls.slice());
+        // Signed-out pages use the second first-party host first. The
+        // health-probe order on the client stays independent of these reads.
+        const hosts = ['https://api2.producer-producer.com', 'https://producer-producer-api.fly.dev', 'https://api.producer-producer.com'];
         unavailable = true;
         await refresh(mobile);
         const banner = page.locator(mobile ? '#m-error' : '#error-banner');

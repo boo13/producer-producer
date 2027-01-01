@@ -1,7 +1,7 @@
 // Full first page, compact records, and connection failures on public reads only.
 async page => {
     const origin = 'http://localhost:8080';
-    const hosts = ['api.producer-producer.com', 'producer-producer-api.fly.dev', 'api2.producer-producer.com'];
+    const hosts = ['api2.producer-producer.com', 'producer-producer-api.fly.dev', 'api.producer-producer.com'];
     const requests = [];
     const errors = [];
     const check = (value, reason) => { if (!value) throw new Error(reason); };
@@ -186,6 +186,25 @@ async page => {
     await page.goBack();
     await show(1);
     check(await cards.getAttribute('data-opportunity-id') === '101', 'Back lost the original job');
+    // A signed-out board can prefer api2 without changing the configurable
+    // client or the order of authenticated health checks. Intercept all calls.
+    scenario = 'healthy';
+    requests.length = 0;
+    const audit = await page.evaluate(async () => {
+        const Client = window.api.constructor;
+        const pinned = new Client();
+        pinned.baseUrls = [pinned.baseUrls[1], pinned.baseUrls[0]];
+        pinned.baseUrl = pinned.baseUrls[0];
+        await pinned.getOpportunityFeed();
+        const account = new Client();
+        account.token = 'synthetic-guest-routing-test';
+        await account.getOpportunityFeed();
+        return [pinned.baseUrl, account.baseUrl];
+    });
+    check(audit[0] === 'https://' + hosts[1] && audit[1] === 'https://' + hosts[2],
+        'Guest priority affected a custom base or a signed-in account');
+    check(contacted() === '1,2,2' && requests[1].path === '/health',
+        'A public read probed health or the signed-in request skipped it');
     check(!errors.length, errors.join(', '));
     return { checks: 'Compact pages, regional jobs, older posts, blocked hosts, direct links, rate limits and recovery after a connection drop' };
 }
