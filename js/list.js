@@ -349,6 +349,7 @@
         }
         closeOverlay();
         pendingExtraPages.clear();
+        if (activeAccount !== undefined) reader?.clear();
         activeAccount = account;
         accountStatusFailed = false;
         state.userConfig = null;
@@ -708,6 +709,7 @@
     }
 
     function resetBrowseFilters(scope) {
+        reader?.changedSort();
         state.search = '';
         state.category = 'all';
         state.sort = 'recommended';
@@ -3355,7 +3357,9 @@
             if (batch.length < PAGE_SIZE) break;
         }
 
-        return dedupeListings(items).map(checkedAvailability).map(rememberFeedWindow);
+        const feed = dedupeListings(items).map(checkedAvailability).map(rememberFeedWindow);
+        if (items.length >= PAGE_SIZE * MAX_PAGES) cappedOrderFeeds.add(feed);
+        return feed;
     }
 
     // Browsing and guest history can need the same page before either has
@@ -5849,7 +5853,7 @@
         return 1;
     }
 
-    function getFilteredListings({ ignoreScore = false, ignorePayFilter = false } = {}) {
+    function getFilteredListings({ ignoreScore = false, ignorePayFilter = false, sort = state.sort } = {}) {
         if (state.sharedId) return state.sharedJob ? [state.sharedJob] : [];
         const listings = availableListings();
         const query = searchIntent(state.search, listings);
@@ -5869,11 +5873,11 @@
             if (rank) ranks.set(opp, rank);
             return rank > 0;
         });
-        if (state.search.trim() && state.sort === 'recommended') {
+        if (state.search.trim() && sort === 'recommended') {
             if (query.recent) return sortListings(matches, query.recent.sort);
             return matches.sort((a, b) => ranks.get(b) - ranks.get(a));
         }
-        return sortListings(matches, state.sort, query);
+        return sortListings(matches, sort, query);
     }
 
     function browsingIsFiltered() {
@@ -6697,6 +6701,79 @@
         if (batch.childElementCount) host.appendChild(batch);
     }
 
+    // Optional ordering is a final presentation step. Counts, membership,
+    // search intent, status, filters, shared jobs and application links all
+    // continue to use the same recommended result and the same job objects.
+    let reader = null;
+    const cappedOrderFeeds = new WeakSet();
+
+    function orderScope(listings = getFilteredListings({ sort: 'recommended' })) {
+        const guest = activeAccount === null && window.api?.isAuthenticated?.() === false &&
+            window.api.token === null && window.api.user === null && state.statusFilter === 'all' && !state.sharedId;
+        const busy = loadingListings || loadingGuestHistory || loadingMoreJobs();
+        const main = state.listings;
+        const extra = [state.extraJobs, state.olderJobs];
+        const feeds = [main, ...extra.filter((batch, i) => needsExtraJobs(i ? 'olderJobs' : 'extraJobs'))];
+        let reason = '';
+        if (!guest) reason = 'My order is available on All jobs when browsing signed out.';
+        else if (state.search.trim()) reason = 'Clear the search to preview a custom order.';
+        else if (busy) reason = 'Waiting for the full list…';
+        else if (listingLoadFailed || guestHistoryIncomplete || failedAdditionalResults().length || accountStatusFailed ||
+            feeds.some(feed => !Array.isArray(feed) || cappedOrderFeeds.has(feed))) reason = 'Ordering paused. Refresh for the complete list.';
+        else if (!listings.length) reason = 'No jobs match your filters yet.';
+        return { ready: !reason, listings, mobile: state.isMobile, guest, busy, reason };
+    }
+
+    function orderFacts() {
+        const readerOrder = window.ppReaderOrder;
+        const source = {
+            description: listingDescription,
+            matches: matchesCategory,
+            ignore: line => categoryIntro.test(line) || employerIntro.test(line),
+        };
+        // Use the same closing labels and verified fields as the card. Neither a
+        // freshness timestamp nor an arbitrary date in the description qualifies.
+        const day = 86400000;
+        const now = Date.now();
+        const today = Math.floor(now / day);
+        function deadline(job) {
+            if (job.is_active !== true || deadlinePassed(job, now)) return null;
+            let stamp;
+            if (job.closing_at != null) {
+                if (!trustedDeadline('instant', job.closing_at)) return null;
+                stamp = listingTimestamp(job.closing_at);
+                if (stamp < now || stamp - now > 14 * day) return null;
+            } else {
+                const date = job.closing_date ?? window.ppAvailability?.employerDay?.(job, listingTimestamp);
+                if (!trustedDeadline('day', date)) return null;
+                stamp = listingTimestamp(date);
+                if (stamp < today * day || stamp > (today + 14) * day) return null;
+            }
+            const label = closingLabel(job);
+            if (!label.startsWith('Closes ')) return null;
+            return { day: Math.floor(stamp / day), label };
+        }
+        return { evidence: (job, topic) => readerOrder.evidence(job, topic, source), deadline };
+    }
+
+    function startReader() {
+        if (!window.ppReaderOrder || !$id('reader-dialog')) return;
+        reader = window.ppReaderOrder.setup({
+            inspect: orderScope,
+            facts: orderFacts,
+            repaint: () => { syncFilterControls(); renderListings(); },
+            currentSort: () => {
+                const select = document.querySelector('.listing-sort');
+                return { value: state.sort, label: [...select.options].find(o => o.value === state.sort)?.textContent || 'Recommended' };
+            },
+            useRecommended: sort => {
+                state.sort = sort;
+                updateFiltersInUrl();
+            },
+            focusSort: () => state.isMobile ? $id('show-filters') : $id('desktop-browse')?.querySelector('.listing-sort'),
+        });
+    }
+
     function renderListings({ more = false } = {}) {
         renderedAt = Date.now();
         if (!more) retainedDeadline = false;
@@ -6704,6 +6781,7 @@
         document.body.classList.toggle('is-shared-job', Boolean(state.sharedId));
         updateListingError();
         var filtered = getFilteredListings();
+        if (reader) filtered = reader.present(filtered);
         const dateSort = state.sort === 'recommended' && state.search ? searchDates(searchText(state.search))?.sort : '';
         const city = state.search && !state.sharedId && searchIntent(state.search).city;
         const searchCity = city && !familiarCities().has(city) ? city : '';
@@ -7086,6 +7164,7 @@
             mobileSearch.classList.toggle('has-short-label', Boolean(label));
         }
         document.querySelectorAll('.listing-sort').forEach(input => input.value = state.sort);
+        reader?.sync();
         document.querySelectorAll('.listing-reset').forEach(button => {
             button.disabled = !browsingIsFiltered() && state.sort === 'recommended' && state.locationScope === 'local';
         });
@@ -7266,6 +7345,13 @@
             const sort = root.querySelector('.listing-sort');
             const reset = root.querySelector('.listing-reset');
             sort.addEventListener('change', event => {
+                if (event.target.value === 'reader') {
+                    event.target.value = state.sort;
+                    reader?.sync();
+                    reader?.edit(event.target);
+                    return;
+                }
+                reader?.changedSort();
                 state.sort = event.target.value;
                 applyBrowseFilters();
             });
@@ -8104,6 +8190,7 @@
         $id('digest')?.addEventListener('close', clearDigestAnchor);
         $id('auth-dialog')?.addEventListener('close', clearDigestAnchor);
         changeAccount();
+        startReader();
         renderMobileFilters();
         addProducerSearches();
         updateMobileCounts();

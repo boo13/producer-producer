@@ -3002,3 +3002,166 @@ input {
     overflow-wrap: anywhere;
 }
 .pp-current-posting:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+
+/* The order editor is opt-in. Ordinary cards and the filter bar keep their
+   original dimensions until a reader has chosen an order. */
+#order-notice:not([hidden]) {
+    position: fixed;
+    z-index: 200;
+    left: 50%;
+    bottom: max(1rem, env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+    width: min(93vw, 27rem);
+    padding: .4rem .6rem .4rem 1rem;
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    color: var(--ink);
+    background: var(--paper);
+    box-shadow: 0 5px 22px #32281d29;
+    font: 500 .95rem/1.4 var(--font-sans);
+    display: flex;
+    align-items: center;
+    gap: .6rem;
+}
+#order-dismiss { flex-shrink: 0; min-width: 2.75rem; min-height: 2.75rem; margin-left: auto; }
+#reader-dialog {
+    width: min(94vw, 30rem);
+    max-height: min(93dvh, 49rem);
+    overscroll-behavior: contain;
+    line-height: 1.4;
+    color: var(--ink-body);
+    font: 400 .94rem/1.4 var(--font-sans);
+    overflow-wrap: anywhere;
+}
+#reader-dialog [hidden], .active-order[hidden] { display: none; }
+#reader-dialog .settings-close { min-width: 2.75rem; min-height: 2.75rem; }
+#reader-dialog .settings-heading { margin-bottom: .35rem; }
+#reader-dialog .settings-heading h2 { font-size: 2.04rem; color: var(--ink); line-height: 1.06; }
+#reader-dialog p { margin: .3rem 0 .55rem; }
+#reader-dialog #reader-intro, #reader-dialog #order-window, #order-send p {
+    color: var(--ink-mute);
+    font-size: .86rem;
+}
+.order-pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: .65rem;
+}
+#reader-form label:not(.order-check), #order-manual {
+    display: block;
+    color: var(--ink-body);
+    font: 500 .9rem/1.4 var(--font-sans);
+    margin: .5rem 0 .2rem;
+    min-width: 0;
+}
+#reader-form select, #order-address {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    border: 1px solid var(--ink-mute);
+    border-radius: 3px;
+    font: 400 1rem/1.25 var(--font-sans);
+    background-color: #fff8;
+    color: var(--ink);
+    margin-top: .23rem;
+    min-height: 2.75rem;
+    padding: .36rem;
+}
+.order-check {
+    display: flex;
+    align-items: center;
+    gap: .62rem;
+    min-height: 2.66rem;
+    cursor: pointer;
+}
+.order-check input { margin: 0; width: 1.08rem; height: 1.08rem; flex: 0 0 auto; accent-color: var(--ink); }
+.order-preview {
+    border-block: 1px solid var(--rule);
+    padding: .65rem 0 .32rem;
+    margin: .35rem 0;
+}
+#reader-dialog #order-count {
+    font: 600 .92rem/1.4 var(--font-sans);
+    color: var(--ink);
+    margin: 0;
+}
+#reader-dialog #order-example { font-size: .89rem; line-height: 1.36; }
+#reader-dialog summary, .active-order button {
+    color: var(--accent);
+    font: 500 .9rem/1.25 var(--font-sans);
+    cursor: pointer;
+    padding-block: .65rem;
+}
+#order-list { margin: 0 0 .5rem; padding-left: 1.5rem; font-size: .88rem; }
+#order-list li { padding-block: .5rem; scroll-margin-block: .8rem; }
+#order-list li + li { border-top: 1px solid var(--rule); }
+#order-list li::marker { color: var(--ink-mute); font: 500 .77rem var(--font-mono); }
+#order-list strong, #order-list span { display: block; }
+#order-list span { color: var(--ink-mute); margin-top: .22rem; }
+#reader-dialog .filter-footer {
+    padding: .5rem 0;
+    margin: 0;
+    border: none;
+    display: flex;
+    gap: .5rem;
+    flex-wrap: wrap;
+}
+#order-apply { flex: 1; min-height: 2.8rem; }
+#reader-dialog button:disabled { opacity: .6; cursor: default; }
+#order-send { margin-top: .4rem; }
+#order-send .order-copy { display: flex; flex-wrap: wrap; gap: .5rem; }
+#reader-dialog #order-message:empty { margin: 0; }
+#order-message { color: var(--accent); }
+.active-order {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .1rem .7rem;
+    font: 500 .86rem/1.22 var(--font-sans);
+    border-top: 1px solid var(--rule);
+    padding: .15rem 0;
+    color: var(--ink-body);
+}
+.active-order span { margin-right: auto; }
+.active-order button {
+    font-size: .86rem;
+    min-height: 2.63rem;
+    background: transparent;
+    border: 0;
+    padding: .45rem .1rem;
+}
+.active-order button:focus-visible, #reader-dialog summary:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+#order-phone { margin: 0 .9rem; padding: 0; flex-shrink: 0; gap: 0 .6rem; }
+@media (max-width: 510px) {
+    #reader-dialog { padding: .85rem; }
+    #reader-dialog .order-pair { grid-template-columns: minmax(0, 1fr); }
+    #reader-dialog .order-check { min-height: 2.75rem; }
+    #reader-dialog .filter-footer { padding-top: .35rem; }
+}
+
+#reader-dialog .order-secondary {
+    min-height: 2.75rem;
+    min-width: 3rem;
+    padding-inline: .78rem;
+    border: 1px solid var(--ink-mute);
+    border-radius: 3px;
+    color: var(--ink);
+    font: 500 .9rem var(--font-sans);
+    background: transparent;
+    cursor: pointer;
+}
+#order-tune > summary, #order-send > summary { padding-block: .84rem; }
+#reader-dialog #order-message, #reader-dialog .order-check { line-height: 1.35; }
+@media (max-width: 355px) {
+    #reader-dialog .settings-heading h2 { font-size: 1.65rem; }
+    #reader-dialog { padding: .68rem .75rem; }
+    #reader-dialog summary { font-size: .875rem; }
+    #reader-dialog .order-check { font-size: .9rem; }
+    #reader-form .filter-footer > button { min-height: 2.75rem; }
+}

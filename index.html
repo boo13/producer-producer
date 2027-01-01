@@ -30,7 +30,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=JetBrains+Mono:wght@400;500;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/list.css?v=d5c6b3f4377cad03">
+    <link rel="stylesheet" href="css/list.css?v=052668245ef4ab79">
     <noscript>
         <style>
             body { overflow: auto; }
@@ -107,6 +107,7 @@
                     <button type="button" id="skip-to-filters">Skip to filters</button>
                 </div>
 
+                <div id="order-wide" class="active-order" hidden></div>
                 <section class="company-list" id="company-list" aria-label="Job listings">
                     <div class="skeleton-list" id="skeleton-list">
                         <div class="skeleton-item"></div>
@@ -279,7 +280,8 @@
     <script defer src="js/auth.js?v=20260408"></script>
     <script defer src="js/availability.js?v=ff5eac6fcdc5842c"></script>
     <script defer src="js/job-labels.js?v=6928c4ac49bfb592"></script>
-    <script defer src="js/list.js?v=8bf063e907dd933e"></script>
+    <script defer src="js/reader-order.js?v=b9cb15b8c3e6152a"></script>
+    <script defer src="js/list.js?v=7726850d64abe461"></script>
     <script>
         (function () {
             document.addEventListener('keydown', function (e) {
@@ -312,8 +314,85 @@
         </span>
       </div>
       <div class="m-error is-hidden" id="m-error" role="alert"></div>
+      <div id="order-phone" class="active-order" hidden></div>
       <div class="m-feed paper-bg" id="m-feed"></div>
     </main>
+    <aside id="order-notice" hidden>
+        <span id="order-warning" role="status"></span>
+        <button class="settings-close" type="button" id="order-dismiss" aria-label="Dismiss order message">×</button>
+    </aside>
+    <dialog class="settings-dialog" id="reader-dialog" aria-labelledby="reader-title" aria-describedby="reader-intro">
+        <div class="settings-heading">
+            <h2 id="reader-title">My order</h2>
+            <button type="button" class="settings-close" aria-label="Cancel and close">×</button>
+        </div>
+        <p id="reader-intro"></p>
+        <form id="reader-form">
+            <div class="order-pair">
+                <label>Bring forward
+                    <select id="order-focus">
+                        <option value="none">No preference</option>
+                        <option value="podcast">Podcast</option>
+                        <option value="video">Video</option>
+                        <option value="news">News</option>
+                        <option value="social">Social</option>
+                    </select>
+                </label>
+                <label>Put later
+                    <select id="order-later">
+                        <option value="none">Nothing</option>
+                        <option value="marketing">Marketing &amp; sales titles</option>
+                        <option value="assistant">Assistant titles</option>
+                        <option value="social">Social titles</option>
+                        <option value="news">News titles</option>
+                        <option value="video">Video titles</option>
+                        <option value="podcast">Podcast titles</option>
+                    </select>
+                </label>
+            </div>
+            <details id="order-tune">
+                <summary id="order-options">Match details &amp; deadlines</summary>
+                <div id="order-evidence-group">
+                    <label>What counts
+                        <select id="order-evidence">
+                            <option value="work">Title or assigned work</option>
+                            <option value="experience">Also count experience</option>
+                            <option value="board">Any category match</option>
+                        </select>
+                    </label>
+                    <label class="order-check"><input type="checkbox" id="order-titles">Titles before other matches</label>
+                </div>
+                <label class="order-check"><input type="checkbox" id="order-soon">Earlier deadlines first in each group</label>
+                <p id="order-window" hidden>Only published deadlines in the next 14 days move up. Other jobs stay in their group.</p>
+            </details>
+            <section class="order-preview" aria-label="Preview on your board">
+                <p id="order-count" role="status" aria-live="polite" aria-atomic="true"></p>
+                <p id="order-example"></p>
+                <details id="order-changes">
+                    <summary>See why jobs move</summary>
+                    <ol id="order-list"></ol>
+                </details>
+            </section>
+            <label class="order-check"><input type="checkbox" id="order-remember">Remember on this browser</label>
+            <div class="filter-footer">
+                <button type="button" class="order-secondary" id="order-reset" hidden>Reset order</button>
+                <button type="submit" class="settings-done" id="order-apply">Apply order</button>
+            </div>
+        </form>
+        <details id="order-send">
+            <summary>Share this order</summary>
+            <p id="order-description"></p>
+            <p>The link shows your priorities. It leaves out your city, filters, jobs and activity.</p>
+            <div class="order-copy">
+                <button type="button" id="order-copy" class="order-secondary">Copy link</button>
+                <button type="button" id="order-native" class="order-secondary" hidden>Share…</button>
+            </div>
+            <label id="order-manual" hidden>Select and copy the link
+                <input readonly id="order-address" type="text" autocomplete="off" spellcheck="false">
+            </label>
+        </details>
+        <p id="order-message" role="status"></p>
+    </dialog>
     <dialog class="settings-dialog" id="share-jobs" aria-labelledby="share-jobs-title">
         <div class="settings-heading">
             <h2 id="share-jobs-title">Share jobs</h2>
