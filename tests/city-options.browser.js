@@ -96,6 +96,24 @@ async page => {
         };
         await card(1).waitFor();
         const start = page.url();
+        // Save while the suggestions are still visible. A centered modal can
+        // move the button out from under a finger between press and release.
+        await open();
+        await input.fill('Port');
+        await expanded(true);
+        const hit = await save.boundingBox();
+        await page.mouse.move(hit.x + hit.width / 2, hit.y + hit.height / 2);
+        await page.mouse.down();
+        const onSave = await save.evaluate((button, box) =>
+            button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)), hit);
+        await page.mouse.up();
+        check(onSave && !await dialog.isVisible() && await stored() === 'Port',
+            'Suggestions stole a single press on Save at ' + width);
+        await finish();
+        await open();
+        await page.click('#city-form .city-clear');
+        await finish();
+        check(await stored() === null && page.url() === start, 'Reset after saving with suggestions');
         await open();
         check(await focus() === 'work-city', 'No focus when opening city settings');
         await expanded(false);

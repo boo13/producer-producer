@@ -7226,7 +7226,9 @@
             else hideCityOptions();
             field.focus({ preventScroll: true });
         });
-        cityDialog.addEventListener('pointerdown', event => {
+        // Collapsing suggestions recenters the dialog. Wait until the press
+        // lands so Save, Clear and Find stay under the pointer through release.
+        cityDialog.addEventListener('click', event => {
             if (!event.target.closest('.city-field, #city-options')) hideCityOptions();
         });
         $id('city-options').addEventListener('click', event => {
