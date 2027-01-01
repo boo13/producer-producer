@@ -7,6 +7,7 @@
     const previous = 'https://api.producer-producer.com/jobs/';
     const details = 'https://api2.producer-producer.com/v1/opportunities/';
     const dates = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+    const linkProof = Symbol('employer posting update');
     let active;
 
     function postingLabel(value) {
@@ -47,6 +48,8 @@
         if (job?.id !== Number(id) || typeof job.is_active !== 'boolean' || typeof job.filter_status !== 'string') throw Error();
         if (!job.is_active || !['pass', 'exception'].includes(job.filter_status)) return null;
         if (window.ppAvailability?.withdrawn(job, timestamp)) return null;
+        const receipt = window.ppAvailability?.applicationUpdate?.(job, timestamp);
+        if (receipt) return { [linkProof]: receipt };
         if (job.closing_at) {
             const end = timestamp(job.closing_at);
             if (!Number.isFinite(end)) throw Error();
@@ -133,7 +136,7 @@
     // and worker slot as the preview. Never revive a withdrawn posting.
     async function outsideResult(id, signal) {
         const job = await publicDetail(id, signal);
-        if (!job) return job;
+        if (!job || job[linkProof]) return job;
         if (!clean(job.title) || !clean(job.url)) throw Error();
         const { sharedJobLabel, publicWorkdayReference } = window.ppJobLabels;
         const place = outsidePlace(job);
@@ -149,6 +152,9 @@
     }
 
     async function read(id, signal) {
+        // A preview, including a 404, cannot prove the status of the
+        // employer's new edition. Read the public record once in its place.
+        if (window.ppAvailability?.checkApplicationPreview?.(id)) return outsideResult(id, signal);
         const response = await readPublic(preview + id, signal);
         if ([500, 502, 503, 504].includes(response.status)) throw new PreviewUnavailable();
         if ((!response.ok && response.status !== 404) ||
@@ -230,9 +236,18 @@
                 if (retried) showUnavailable();
                 return;
             }
+            const receipt = job[linkProof];
+            if (receipt && !receipt.replacement) {
+                row.textContent = receipt.title + ' · Link unavailable';
+                return;
+            }
+            if (receipt && selection().includes(String(receipt.replacement))) {
+                row.textContent = receipt.title + ' · Reposted as ' + receipt.currentTitle + ' in this list';
+                return;
+            }
             const link = document.createElement('a');
-            link.href = '/?job=' + id;
-            link.textContent = job.title;
+            link.href = '/?job=' + (receipt?.replacement || id);
+            link.textContent = receipt ? 'Reposted · View ' + receipt.currentTitle : job.title;
             row.replaceChildren(link);
             if (job.description) {
                 const detail = document.createElement('p');

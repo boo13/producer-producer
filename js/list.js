@@ -4,6 +4,7 @@
     const { listingEmployer, sharedJobLabel, publicWorkdayReference, officeName, splitPlaces } = window.ppJobLabels;
     const DEFAULT_MIN_SCORE = 0;
     const BOARD_TITLE = document.title;
+    const linkProof = Symbol('employer posting update');
     const PAGE_SIZE = 100;
     const MAX_PAGES = 50;
     const CATEGORIES = ['all', 'producer', 'news', 'podcast', 'video', 'social'];
@@ -665,7 +666,7 @@
         listingLoadGeneration++;
         loadingListings = false;
         setLoading(false);
-        state.sharedId = state.sharedJob = null;
+        state.sharedId = state.sharedJob = state.sharedLinkIssue = null;
         document.title = BOARD_TITLE;
         updateFiltersInUrl(true);
         if (reloadFeed && (!state.listings.length || listingLoadFailed)) {
@@ -3268,6 +3269,8 @@
 
     function checkedAvailability(job) {
         if (job?.is_active !== true) return job;
+        const revision = window.ppAvailability?.applicationUpdate?.(job, listingTimestamp);
+        if (revision) return { ...job, is_active: false, [linkProof]: revision };
         if (window.ppAvailability?.withdrawn(job, listingTimestamp)) return { ...job, is_active: false };
         const mode = window.ppAvailability?.employerWorkplace?.(job, listingTimestamp);
         if (!mode) return job;
@@ -4108,7 +4111,8 @@
         }
         const status = document.createElement('span');
         status.className = 'pp-card-status';
-        if (opp.is_active === false) status.textContent = opp.unavailable ? 'Unavailable' : 'Closed';
+        if (opp[linkProof]) status.textContent = opp[linkProof].replacement ? 'Reposted' : 'Link unavailable';
+        else if (opp.is_active === false) status.textContent = opp.unavailable ? 'Unavailable' : 'Closed';
         else if (expired) status.textContent = 'Deadline passed';
         coRow.appendChild(status);
         titleArea.appendChild(title);
@@ -4230,7 +4234,9 @@
             body.appendChild(dept);
         }
         const notice = availabilityNotice(opp);
-        if (opp.is_active === true && expired) {
+        if (opp[linkProof]) {
+            appendPostingChange(body, opp[linkProof]);
+        } else if (opp.is_active === true && expired) {
             appendDataCell(body, 'pp-closed-note', 'The application deadline has passed.');
         } else if (notice) {
             appendDataCell(body, 'pp-department', notice);
@@ -5941,6 +5947,10 @@
             };
         }
         if (state.sharedId) {
+            if (state.sharedLinkIssue?.id === state.sharedId && !state.sharedJob) {
+                return { title: state.sharedLinkIssue.proof.replacement ? 'The employer reposted this job.' :
+                    'The employer’s application link is unavailable.', body: '' };
+            }
             if (state.sharedJob === undefined) return { title: 'This job is no longer on the board.', body: '' };
             return { title: state.sharedId === 'invalid' ? 'This job link is invalid.' : 'This job is no longer available.', body: '' };
         }
@@ -6419,6 +6429,24 @@
         return null;
     }
 
+    function appendPostingChange(body, receipt) {
+        appendDataCell(body, 'pp-closed-note', receipt.replacement
+            ? 'The employer reposted this job. Your history stays with the original.'
+            : 'The employer link was unavailable when we checked. Your history is still here.');
+        addCurrentPosting(body, receipt);
+    }
+
+    // Always check the replacement as a normal shared job. Never silently
+    // transfer a producer's save, application history or notes to another ID.
+    function addCurrentPosting(container, receipt) {
+        if (!Number.isSafeInteger(receipt?.replacement) || receipt.replacement < 1) return;
+        const link = document.createElement('a');
+        link.className = 'pp-current-posting';
+        link.href = '/?job=' + receipt.replacement;
+        link.textContent = 'View ' + receipt.currentTitle;
+        container.appendChild(link);
+    }
+
     function addBrowseAllButton(container) {
         if (!state.sharedId) return;
         const button = document.createElement('button');
@@ -6431,6 +6459,7 @@
             $id(state.isMobile ? 'mobile-browse' : 'desktop-browse')
                 ?.querySelector('.listing-search')?.focus({ preventScroll: true });
         });
+        if (closed && state.sharedLinkIssue?.id === state.sharedId) addCurrentPosting(container, state.sharedLinkIssue.proof);
         const related = relatedSearch(state.sharedJob);
         if (!related) return container.appendChild(button);
         const [label, query] = related;
@@ -6859,6 +6888,7 @@
                 throw new Error('Could not read the job response.');
             }
             const checked = checkedAvailability(job);
+            if (checked[linkProof] && ['pass', 'exception'].includes(job.filter_status)) return checked;
             if (checked.is_active && ['pass', 'exception'].includes(job.filter_status) && !deadlinePassed(job)) {
                 if (typeof job.title !== 'string' || !job.title.trim() || typeof job.url !== 'string' || !job.url.trim()) {
                     throw new Error('Could not read the job response.');
@@ -6902,6 +6932,7 @@
         if (linkStatus) linkStatus.textContent = '';
         resetGuestHistory();
         loadingListings = true;
+        state.sharedLinkIssue = null;
         listingLoadFailed = false;
         setLoading(true);
         clearError();
@@ -6909,8 +6940,10 @@
 
         try {
             if (sharedId) {
-                const job = await findSharedJob(sharedId);
+                let job = await findSharedJob(sharedId);
                 if (generation !== listingLoadGeneration || sharedId !== state.sharedId) return;
+                state.sharedLinkIssue = job?.[linkProof] ? { id: sharedId, proof: job[linkProof] } : null;
+                if (state.sharedLinkIssue) job = null;
                 state.sharedJob = job;
                 document.title = job ? sharedJobLabel(job) + ' · Producer-Producer' : BOARD_TITLE;
                 loadingListings = false;
@@ -7899,12 +7932,16 @@
         const meta = document.createElement('div');
         meta.className = 'm-overlay-meta';
         const facts = [loc, sal, listingDate(opp), updateDate(opp)].filter(Boolean);
-        meta.textContent = [...facts, closingLabel(opp), opp.is_active === false ? 'Closed' : ''].filter(Boolean).join(' · ');
+        const availability = opp[linkProof] ? (opp[linkProof].replacement ? 'Reposted' : 'Link unavailable')
+            : opp.is_active === false ? 'Closed' : '';
+        meta.textContent = [...facts, closingLabel(opp), availability].filter(Boolean).join(' · ');
         meta.dataset.afterDeadline = [...facts, 'Deadline passed'].join(' · ');
         body.appendChild(meta);
 
         const notice = availabilityNotice(opp);
-        if (opp.is_active === true && deadlinePassed(opp)) {
+        if (opp[linkProof]) {
+            appendPostingChange(body, opp[linkProof]);
+        } else if (opp.is_active === true && deadlinePassed(opp)) {
             appendDataCell(body, 'pp-closed-note', 'The application deadline has passed.');
         } else if (notice) appendDataCell(body, 'pp-department', notice);
         const apply = originalLink(opp, true);
@@ -8004,7 +8041,7 @@
     }
 
     function readBrowseUrl() {
-        state.sharedId = state.sharedJob = null;
+        state.sharedId = state.sharedJob = state.sharedLinkIssue = null;
         state.minScore = getInitialMinScore();
         state.category = getInitialCategory();
         const params = new URLSearchParams(window.location.search);

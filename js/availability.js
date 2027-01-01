@@ -26,6 +26,55 @@
         }],
     ]);
 
+    // Preserve the original saved ID. A missing target is not proof that an
+    // employer stopped hiring. A replacement must have the same employer job
+    // identity, not just a similar name, city, or application path.
+    // See tasks/verified-postings.py for the underlying receipt checks.
+    const applicationChecks = new Map([
+        // generated link checks start
+        [55505, {
+            url: "https://jobs.smartrecruiters.com/NBCUniversal3/744000167959129-producer-today?oga=true",
+            externalId: "744000167959129",
+            source: "smartrecruiters",
+            board: "NBCUniversal3",
+            title: "Producer, TODAY",
+            employer: "NBCUniversal",
+            posted: "2026-12-18",
+            checked: "2027-01-01T13:32:22.291Z",
+            status: "reissued",
+            replacement: 56796,
+            currentTitle: "Producer, TODAY (Nightside)",
+        }],
+        [56554, {
+            url: "https://careers.nike.com/sr-digital-producer-global-jordan-digital-creative-production/job/R-98735",
+            externalId: "R-98735",
+            source: "workday",
+            board: "https://nike.wd1.myworkdayjobs.com/wday/cxs/nike/nke",
+            title: "Sr Digital Producer, Global Jordan Digital Creative Production",
+            employer: "Nike",
+            posted: "2026-12-18",
+            checked: "2027-01-01T13:32:20.827Z",
+            status: "unreachable",
+        }],
+        // generated link checks end
+    ]);
+
+    for (const proof of applicationChecks.values()) Object.freeze(proof);
+
+    function applicationUpdate(job, timestamp) {
+        const proof = applicationChecks.get(job?.id);
+        if (!proof || job.url !== proof.url || job.source !== proof.source || job.source_company !== proof.board ||
+            String(job.external_id) !== proof.externalId || job.title !== proof.title || job.company_name !== proof.employer ||
+            typeof job.posted_date !== 'string' || job.posted_date.slice(0, 10) !== proof.posted ||
+            newerEmployerSignal(job, proof, timestamp)) return null;
+        return proof;
+    }
+
+    function checkApplicationPreview(id) {
+        // A cached preview cannot identify an employer URL or a requisition.
+        return applicationChecks.has(Number(id));
+    }
+
     // Dates checked on the public requisition, kept separately from closures.
     // Refresh with tasks/verified-dates.py. Never assign a time or hide a job
     // solely because an earlier copy of the employer page listed a day.
@@ -212,5 +261,5 @@
         return !/^\d{4}-\d{2}-\d{2}$/.test(posted || '') || posted <= proof.checked.slice(0, 10);
     }
 
-    window.ppAvailability = Object.freeze({ withdrawn, needsDetail, employerDay, employerWorkplace, checkWorkplacePreview });
+    window.ppAvailability = Object.freeze({ withdrawn, applicationUpdate, checkApplicationPreview, needsDetail, employerDay, employerWorkplace, checkWorkplacePreview });
 })();
