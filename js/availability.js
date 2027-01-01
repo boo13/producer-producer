@@ -24,6 +24,14 @@
             preview: 'Casting Director at Disney',
             checked: '2026-12-29T05:12:40.135Z',
         }],
+        // HTTP 410 at the exact Disney requisition. The remaining JobPosting
+        // metadata identified Remote Production Support at ESPN Productions.
+        [56235, {
+            url: 'https://join.disneycareers.com/global/en/job/10166212/Remote-Production-Support',
+            externalId: '10166212',
+            preview: 'Remote Production Support at Disney',
+            checked: '2027-01-01T14:45:33.000Z',
+        }],
     ]);
 
     // Preserve the original saved ID. A missing target is not proof that an

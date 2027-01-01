@@ -30,7 +30,15 @@ async browserPage => {
         posted_date: '2026-12-15T17:59:09Z', city: 'Los Angeles', state: 'CA', country: 'US',
         description: 'Work with other casting teams on this project.',
     };
-    for (const closed of [nfl, ae, disney]) {
+    const remoteProduction = {
+        ...disney, id: 56235, external_id: '10166212', title: 'Remote Production Support',
+        url: 'https://join.disneycareers.com/global/en/job/10166212/Remote-Production-Support',
+        posted_date: '2026-12-03T13:30:59Z', city: 'Bristol', state: 'CT',
+        description: 'Assist live sports and studio production crews.',
+    };
+    // Keep the simulated renewal strictly after all four employer checks.
+    const renewed = '2027-01-02';
+    for (const closed of [nfl, ae, disney, remoteProduction]) {
         const page = await browserPage.context().newPage();
         const open = { ...nfl, id: 50860, title: 'Associate, Post-Production Audio Mixer', external_id: '5445002008',
             url: 'https://job-boards.greenhouse.io/nflcareers/jobs/5445002008', first_seen: new Date().toISOString() };
@@ -140,9 +148,9 @@ async browserPage => {
             assert((await page.locator('#jobs').innerText()).includes('This job is no longer available.'), 'No closure notice');
         }
         for (const fields of [
-            { source_updated_at: '2026-12-29T06:00:00Z' }, { employer_verified_at: '2026-12-29T06:00:00Z' },
+            { source_updated_at: renewed + 'T06:00:00Z' }, { employer_verified_at: renewed + 'T06:00:00Z' },
             { url: 'https://example.invalid/jobs/alternate' }, { external_id: 'other-requisition' },
-            { posted_date: '2026-12-30T00:00:00Z' },
+            { posted_date: renewed + 'T00:00:00Z' },
         ]) {
             current = { ...closed, ...fields };
             await page.goto(host + '/?job=' + closed.id);
@@ -151,7 +159,7 @@ async browserPage => {
             await page.locator('#jobs a').nth(1).waitFor();
         }
         // A feed edit without a new employer signal cannot reopen a closed job.
-        current = { ...closed, updated_at: '2026-12-30T15:00:00Z', score: 100 };
+        current = { ...closed, updated_at: renewed + 'T15:00:00Z', score: 100 };
         posted = '2026-12-20';
         // Force the other, live listing to arrive first. Its link proves
         // nothing about the separate employer check on the withdrawn job.
@@ -177,7 +185,7 @@ async browserPage => {
         assert(!(await page.locator('#jobs').innerText()).includes('This job is no longer available.'),
             'A temporary detail failure was shown as a withdrawal');
         networkError = false;
-        posted = '2026-12-30';
+        posted = renewed;
         await page.reload();
         await page.locator('#jobs a').nth(1).waitFor();
         assert(errors.length === 0, errors.join(' / '));
