@@ -33,7 +33,7 @@ async page => {
         Object.defineProperty(navigator, 'share', { value: data => captureSystem(data) });
     });
     await page.addInitScript(n => { Date.now = () => n; }, fixed);
-    await page.route('**/*', async route => {
+    await page.context().route('**/*', async route => {
         const request = route.request(), url = new URL(request.url());
         if (url.origin === origin) {
             return route.continue();
@@ -132,6 +132,57 @@ async page => {
     await page.locator('#order-wide').waitFor();
     await page.locator('#order-wide button').last().click();
     check(!(await saved()) && (await ids()).join() === before.join(), 'Reset did not remove the saved order');
+
+    // Leave a local draft open while a producer chooses a different default in
+    // another tab. Apply and Undo must not write over that other tab's choice.
+    const peer = await page.context().newPage();
+    try {
+        const video = '3.video.work.keep.any.none';
+        const remember = page.locator('#order-remember');
+        const action = page.locator('#order-wide button').last();
+        await sort.selectOption('reader');
+        await editor.waitFor();
+        check(!await remember.isChecked(), 'New preview was already saved');
+        await peer.addInitScript(ms => { Date.now = () => ms; }, fixed);
+        await peer.setViewportSize({ width: 1180, height: 770 });
+        await peer.goto(origin + '/#order=' + video);
+        await peer.locator('#reader-dialog').waitFor();
+        await peer.locator('#order-remember').check();
+        await peer.locator('#order-apply').click();
+        check(await saved() === video, 'Second tab did not save');
+        await page.locator('#order-apply').click();
+        check(await saved() === video && (await ids())[0] === 4, 'Unsaved preview erased another tab’s choice');
+        await action.click();
+        check(await saved() === video && (await ids()).join() === before.join(), 'Undo changed the saved choice');
+
+        await go('/#order=' + rule);
+        await editor.waitFor();
+        await page.locator('#order-apply').click();
+        await page.locator('#order-wide button').first().click();
+        check(!await remember.isChecked(), 'A borrowed order turned into a saved preference');
+        await focus.selectOption('news');
+        await page.locator('#order-apply').click();
+        check(await saved() === video, 'Editing a borrowed order erased the local default');
+        await action.click();
+        await action.click();
+        check(await saved() === video, 'Reset of a temporary order erased the saved default');
+
+        await page.reload();
+        await page.locator('#order-wide button').first().click();
+        check(await remember.isChecked() && await focus.inputValue() === 'video', 'Saved order did not survive reload');
+        await focus.selectOption('podcast');
+        await peer.reload();
+        await peer.locator('#order-wide button').last().click();
+        check(!await saved(), 'Second tab could not clear its own preference');
+        await page.locator('#order-apply').click();
+        check(!await saved() && await page.locator('#order-notice').isVisible(), 'A stale draft revived a forgotten order');
+        await action.click();
+        check(!await saved(), 'Undo restored a stale preference');
+        await action.click();
+        check(!await saved() && !await action.isVisible(), 'Stale order could not be reset locally');
+    } finally {
+        await peer.close();
+    }
 
     await page.setViewportSize({ width: 320, height: 568 });
     await go('/#order=' + rule);

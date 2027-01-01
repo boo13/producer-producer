@@ -14,7 +14,9 @@ The preview uses the current city, filters and available jobs. Every job stays. 
 
 ## Applying and sharing
 
-**Apply order** changes this tab. **Undo** restores the previous order. **Reset order** also removes the remembered choice from this browser. The board only saves a guest order across reloads when you select **Remember on this browser**. Avoid that option on a shared device.
+**Apply order** changes this tab. **Undo** brings back the previous order. To make an order your default, choose **Remember on this browser**. Leave that off on a shared device.
+
+You can try a shared order and keep editing it in this tab. Reload to get your saved order back. Resetting a temporary order leaves your saved choice alone. To remove the saved choice, open that order and select **Reset order**. If you change your saved choice in a second tab, an older preview won’t overwrite it.
 
 Open **Share this order** to copy or send your current draft, even before applying. It encodes only the selected choices. Recipients get their own preview with their own results. A friend can close it, change a priority, apply it or send a different version back. Counts and positions can differ. Use the individual job's Share button instead to send a particular opening.
 

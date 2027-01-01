@@ -283,6 +283,7 @@
         const focus = item('focus'), later = item('later'), evidenceSelect = item('evidence');
         const titlesFirst = item('titles'), sooner = item('soon'), remember = item('remember');
         let active = '', previous = null, request = '', recipient = false;
+        let savedAtOpen = '', editingSaved = false;
         let openedBy, entered = false, effective = null, currentCode = '';
         let preview = null, link = '', ready = false, displayed = null;
         const read = () => {
@@ -399,7 +400,7 @@
             item('message').textContent = '';
             item('description').textContent = code ? describe(rule) : '';
             item('send').hidden = !code;
-            item('reset').hidden = !(active || read());
+            item('reset').hidden = !(active || editingSaved);
             preview = code && scope.ready ? plan(scope.listings, code, facts()) : null;
             // Resolve all ties against Recommended, even when opened from
             // another sort. Explain the move from the board the guest sees.
@@ -447,7 +448,8 @@
 
         function editOrder(opener, incoming = '') {
             if (editor.open) return;
-            const rule = decode(incoming || active || read() || '3.podcast.work.keep.any.none');
+            savedAtOpen = read();
+            const rule = decode(incoming || active || savedAtOpen || '3.podcast.work.keep.any.none');
             if (!rule) return;
             item('notice').hidden = true;
             recipient = Boolean(incoming);
@@ -460,7 +462,8 @@
             evidenceSelect.value = rule.evidence;
             titlesFirst.checked = rule.titles;
             sooner.checked = rule.soon;
-            remember.checked = !recipient && Boolean(read()) && (!active || read() === active);
+            editingSaved = !recipient && Boolean(savedAtOpen) && (!active || savedAtOpen === active);
+            remember.checked = editingSaved;
             item('send').open = item('changes').open = false;
             item('tune').open = !window.matchMedia('(max-width: 510px), (max-height: 710px)').matches &&
                 (rule.soon || rule.titles || rule.evidence !== 'work');
@@ -483,15 +486,18 @@
         function reset(undo) {
             const old = undo ? previous : null;
             const wrote = old?.saved !== undefined && old.saved !== null;
+            const stored = read();
+            const localOnly = !undo && stored && (editor.open ? !editingSaved || savedAtOpen !== stored : active !== stored);
             let warning = false;
-            if (wrote && read() === old.saved) warning = !persist(old.before);
-            if (!undo && read()) warning = !persist('');
+            if (wrote && stored === old.saved) warning = !persist(old.before);
+            if (!undo && stored && !localOnly) warning = !persist('');
             active = old?.code || '';
             previous = null;
             if (editor.open) editor.close('updated');
             if (old?.sort) useRecommended(old.sort);
             refresh();
             if (warning) warn('Order changed for this tab. Browser settings prevented updating the saved order.');
+            else if (localOnly) warn('Reset in this tab. Your saved order returns on reload.');
             else announce(active ? 'Restored your previous order.' : 'Restored ' + currentSort().label + '.');
         }
 
@@ -506,15 +512,20 @@
             }
             const choice = encode(preview.rule);
             const before = read();
-            const save = remember.checked ? choice : recipient ? before : '';
-            const ok = save === before || persist(save);
+            // An unchecked draft is local to this tab. Only unchecking a
+            // previously remembered order can remove it. Another tab may have
+            // changed the saved choice while the preview was open.
+            const save = remember.checked ? choice : editingSaved ? '' : before;
+            const conflict = save !== before && before !== savedAtOpen;
+            const ok = !conflict && (save === before || persist(save));
             previous = { code: active, sort: currentSort().value, before, saved: ok && save !== before ? save : null };
             active = choice;
             editor.close('updated');
             useRecommended('recommended');
             refresh();
-            if (!ok) warn('Applied in this tab. Browser settings blocked the save.');
-            else if (recipient && !remember.checked && before) {
+            if (conflict) warn('Applied in this tab. The saved order changed in another tab.');
+            else if (!ok) warn('Applied in this tab. Browser settings blocked the save.');
+            else if (!remember.checked && save) {
                 warn('Applied in this tab. Your saved order returns on reload.');
             } else announce(preview.changed + ' jobs moved. All ' + preview.rows.length + ' jobs kept.');
         }
@@ -636,8 +647,8 @@
             item('list').replaceChildren();
             item('address').value = '';
             preview = null;
-            recipient = false;
-            link = '';
+            recipient = editingSaved = false;
+            savedAtOpen = link = '';
             openedBy = null;
         });
         byId('reader-form').addEventListener('change', update);
