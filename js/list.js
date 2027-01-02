@@ -6925,7 +6925,8 @@
 
     function renderBrief(listings) {
         const browsing = state.statusFilter === 'all' && !state.sharedId;
-        els.siteIntro?.classList.toggle('is-local', browsing && state.locationScope === 'local');
+        const browsingNYC = browsing && state.locationScope === 'local';
+        els.siteIntro?.classList.toggle('is-local', browsingNYC);
         const dateActive = state.search === briefQuery;
         const ready = browsing && (!state.search || dateActive) && !loadingListings &&
             !listingLoadFailed && !loadingMoreJobs() && !failedAdditionalResults().length;

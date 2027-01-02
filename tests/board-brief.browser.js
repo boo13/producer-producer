@@ -98,7 +98,8 @@ async page => {
             });
             check(singleRow, 'The phone separated the count and weekly filter');
         } else {
-            check(morning.includes('nyc-morning.avif') && evening.includes('nyc-evening.avif'),
+            check(/nyc-morning\.avif\?v=[a-f0-9]{16}\b/.test(morning) &&
+                /nyc-evening\.avif\?v=[a-f0-9]{16}\b/.test(evening),
                 'The desktop skyline did not follow the system theme');
             check(await masthead.evaluate(el => {
                 const refresh = el.querySelector('.btn-refresh').getBoundingClientRect();

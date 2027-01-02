@@ -393,7 +393,7 @@ input {
         align-self: end;
         width: 100%;
         aspect-ratio: 530 / 172;
-        background: var(--paper) url("../assets/nyc-morning.avif") center / 100% 130% no-repeat;
+        background: var(--paper) url("../assets/nyc-morning.avif?v=f0a32fb723de77fd") center / 100% 130% no-repeat;
         background-blend-mode: darken;
         mask-image: radial-gradient(ellipse 54% 53% at 50% 55%, #000 67%, transparent 98%);
         pointer-events: none;
@@ -404,7 +404,7 @@ input {
     .site-intro.is-local::after {
         /* Lift the bridge out of the navy and soften the brightest window. */
         background: radial-gradient(ellipse 8% 34% at 31% 56%, #1728435e 21%, transparent 88%),
-            var(--paper) url("../assets/nyc-evening.avif") center / 100% 130% no-repeat;
+            var(--paper) url("../assets/nyc-evening.avif?v=bac98624774484ce") center / 100% 130% no-repeat;
         background-blend-mode: normal, lighten;
         mix-blend-mode: lighten;
         filter: brightness(1.24) saturate(.84);
