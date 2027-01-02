@@ -268,8 +268,15 @@ async (page) => {
     check(summary.includes('valid driver’s license') && await card(1).locator('.pp-bullets li').count() === 3,
         'Required license missing or too many highlights');
     check((await card(1).locator('.pp-apply-tip').textContent()).includes('six work samples'), 'Application requirements missing');
-    check(await card(1).locator('.pp-description').evaluate(el => getComputedStyle(el).userSelect) === 'text',
-        'Description cannot be copied');
+    // Check the selected words. WebKit can report "auto" on a paragraph
+    // even when the expanded card allows the text to be selected.
+    const paragraph = card(1).locator('.pp-description .listing-description').first();
+    await paragraph.dblclick({ position: { x: 10, y: 12 } });
+    check(await paragraph.evaluate(el => {
+        const selection = window.getSelection();
+        return el.contains(selection.anchorNode) && selection.toString().trim().length > 1;
+    }), 'Description text could not be selected');
+    await page.evaluate(() => window.getSelection().removeAllRanges());
     check(await card(1).locator('.pp-action-link').getAttribute('href') === jobs[0].url, 'Original link missing');
     await card(1).locator('.pp-match summary').click();
     check(await card(1).locator('.pp-match li').count() === 2, 'Missing explanations');
@@ -454,8 +461,23 @@ async (page) => {
     check(await page.locator('dialog[open]').getAttribute('aria-description') === 'Washington, DC · New York, NY',
         'Full posting did not describe the full location to screen readers');
     check(!(await page.locator('.m-overlay-bar-title').count()), 'Full posting repeated its label');
-    check(await page.locator('.m-overlay-meta').evaluate(el => getComputedStyle(el).color) === 'rgb(101, 93, 81)',
-        'Mobile location contrast regressed');
+    // Preserve the old location contrast (#655d51 on #f0e9d8 was 5.36:1)
+    // across both device appearances, without locking the board to one hue.
+    for (const colorScheme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme });
+        const contrast = await page.locator('dialog[open] .m-overlay-meta').evaluate(el => {
+            const luminance = rgb => {
+                const [r, g, b] = rgb.match(/\d+/g).map(n => Number(n) / 255)
+                    .map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4);
+                return .2126 * r + .7152 * g + .0722 * b;
+            };
+            const ink = luminance(getComputedStyle(el).color);
+            const paper = luminance(getComputedStyle(el.closest('dialog')).backgroundColor);
+            return (Math.max(ink, paper) + .05) / (Math.min(ink, paper) + .05);
+        });
+        check(contrast >= 5.35, 'Mobile location contrast regressed in ' + colorScheme + ': ' + contrast);
+    }
+    await page.emulateMedia({ colorScheme: null });
     check(!(await page.locator('dialog[open] .pp-bullets').count()), 'Full posting duplicated the preview');
     check(await page.textContent('dialog[open] .pp-qualification p') === 'Minimum of 5 years of production experience in a newsroom.',
         'Full posting omitted the experience requirement or repeated the section heading');
@@ -609,9 +631,10 @@ async (page) => {
     await page.setViewportSize({ width: 320, height: 640 });
     failBase = true;
     await page.goto('http://localhost:8080/');
-    await page.waitForSelector('#m-feed .m-empty-title');
-    check((await page.textContent('#m-feed')).includes('Loading jobs'), 'Loading looked like an empty feed');
-    await page.waitForFunction(() => document.querySelector('#m-results-caption')?.textContent === 'Loading…');
+    await page.waitForSelector('#m-feed .skeleton-list[aria-hidden="true"]');
+    check(await page.locator('#m-feed .m-empty').count() === 0, 'Loading looked like an empty feed');
+    check(await page.locator('#m-brief [role="status"]').isVisible() &&
+        await page.textContent('#m-results-caption') === 'Loading…', 'The loading status disappeared');
     while (!resumeBase) await new Promise(resolve => setTimeout(resolve, 10));
     resumeBase();
     await page.waitForSelector('#m-error .listing-retry');

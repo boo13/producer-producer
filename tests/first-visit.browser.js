@@ -46,7 +46,8 @@ async page => {
     check(await placeholders.count() === 5, 'Blank list or duplicate placeholders while loading');
     check(await page.locator('#company-list .empty-state').count() === 0, 'A loading list showed an empty state');
     await page.setViewportSize({ width: 390, height: 820 });
-    await page.locator('#m-feed .m-empty').waitFor();
+    await page.locator('#m-feed .skeleton-item').first().waitFor();
+    check(await page.locator('#skeleton-list').count() === 1, 'Duplicate loading IDs after a phone resize');
     await page.setViewportSize({ width: 768, height: 830 });
     await placeholders.first().waitFor();
     release();
