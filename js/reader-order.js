@@ -3,6 +3,9 @@
 (function (root) {
     'use strict';
 
+    const views = root.ppBoardViews || (typeof module !== 'undefined' ? require('./view-rules').ppBoardViews : null);
+    const expanded = rule => views && rule && (views.isRole(rule.focus) ||
+        ['remote', 'pay', 'recent', 'compact', 'hideDates', 'reasons'].some(key => rule[key] === true));
     const topics = ['none', 'podcast', 'video', 'news', 'social'];
     const later = [...topics, 'marketing', 'assistant'];
     const levels = ['work', 'experience', 'board'];
@@ -18,6 +21,10 @@
     // Rebuild the entire wire value, even for a link produced on this page.
     // No free text, URL parameters, job IDs, filters or account state.
     function encode(rule) {
+        if (expanded(rule)) {
+            const choice = views.tokens({ ...views.defaults, ...rule });
+            return choice ? '4.' + choice : '';
+        }
         if (!rule || !topics.includes(rule.focus) || !levels.includes(rule.evidence) ||
             !later.includes(rule.later) || typeof rule.soon !== 'boolean' || typeof rule.titles !== 'boolean') return '';
         if (rule.focus === 'none' && (rule.titles || rule.evidence !== 'work' || (!rule.soon && rule.later === 'none'))) return '';
@@ -26,6 +33,10 @@
     }
 
     function decode(raw) {
+        if (views && typeof raw === 'string' && raw.startsWith('4.')) {
+            const rule = views.readTokens(raw.slice(2));
+            return rule && raw === encode(rule) ? rule : null;
+        }
         if (typeof raw !== 'string' || raw.length > 77) return null;
         const value = prior.get(raw) || raw;
         const [, focus, evidence, first, dates, low] = value.split('.');
@@ -33,7 +44,7 @@
         return encode(rule) === value && value ? rule : null;
     }
 
-    const names = { podcast: 'Podcast', video: 'Video', news: 'News', social: 'Social',
+    const names = views?.names || { podcast: 'Podcast', video: 'Video', news: 'News', social: 'Social',
         marketing: 'Marketing & sales', assistant: 'Assistant' };
     const titles = {
         podcast: /\b(?:podcasts?|podcasting|vodcasts?)\b/i,
@@ -63,10 +74,16 @@
             const lower = rule.later !== 'none' && titles[rule.later].test(job.title);
             const due = rule.soon ? facts.deadline(job) : null;
             const group = first ? title ? 0 : 1 : lower ? 3 : 2;
-            rows.push({ job, from: rows.length + 1, group, first, lower, proof, due });
+            // Keep the listing's own remote designation, including any
+            // geographic restrictions. A mention in the description isn't enough.
+            const remote = rule.remote && job.is_remote === true ? 1 : 0;
+            const paid = rule.pay && facts.paid(job) ? 1 : 0;
+            const recent = rule.recent && facts.recent(job) ? 1 : 0;
+            rows.push({ job, from: rows.length + 1, group, first, lower, proof, due, remote, paid, recent });
         }
         rows.sort((a, b) => a.group - b.group ||
-            (a.due?.day ?? Infinity) - (b.due?.day ?? Infinity) || a.from - b.from);
+            (a.due?.day ?? Infinity) - (b.due?.day ?? Infinity) ||
+            b.remote - a.remote || b.paid - a.paid || b.recent - a.recent || a.from - b.from);
         let changed = 0;
         for (let index = 0; index < rows.length; index++) {
             const row = rows[index];
@@ -262,6 +279,14 @@
     }
 
     function evidence(job, topic, source) {
+        if (views?.isRole(topic)) {
+            // These roles match the title itself. Never infer a profession
+            // from a job description mentioning someone else's position.
+            const title = job.title;
+            const token = titles[topic] || new RegExp('\\b' + topic + 's?\\b', 'i');
+            return token.test(title) ?
+                { kind: 'title', label: names[topic] + ' in the title', quote: title } : null;
+        }
         if (!topic || topic === 'none' || !topics.includes(topic)) return null;
         if (titles[topic].test(job.title)) return { kind: 'title', label: 'In the title', quote: job.title };
         if (!source.matches(job, topic)) return null;
@@ -278,6 +303,16 @@
         const editor = byId('reader-dialog');
         if (!editor?.showModal || !byId('reader-form')) return null;
         const bars = [item('wide'), item('phone')];
+        const extra = views ? ['remote', 'pay', 'recent', 'compact', 'hideDates', 'reasons'] : [];
+        const view = key => byId('view-' + key);
+        const isTopic = name => topics.includes(name) && name !== 'none';
+        if (views) {
+            const group = document.createElement('optgroup');
+            group.label = 'Job titles';
+            for (const key of views.focuses.filter(views.isRole)) group.append(new Option(names[key], key));
+            item('focus').append(group);
+        }
+        let agentDraft = null, recommended = null;
         const key = 'pp_guest_reader_order';
         const base = 'https://producer-producer.com/#order=';
         const focus = item('focus'), later = item('later'), evidenceSelect = item('evidence');
@@ -318,9 +353,11 @@
         // The fragment never goes into the HTTP request. Consume just our
         // own namespace, preserving unrelated anchors and browser history.
         function receive() {
-            if (!location.hash.startsWith('#order=')) return;
+            const portable = location.hash.startsWith('#view=');
+            if (!portable && !location.hash.startsWith('#order=')) return;
             request = '';
-            const code = encode(decode(location.hash.slice(7)));
+            const code = portable ? encode(views?.readTokens(location.hash.slice(6))) :
+                encode(decode(location.hash.slice(7)));
             const url = new URL(location.href);
             url.hash = '';
             try { history.replaceState(history.state, '', url); } catch { return; }
@@ -334,18 +371,30 @@
 
         const choices = () => ({
             focus: focus.value, later: later.value,
-            evidence: focus.value === 'none' ? 'work' : evidenceSelect.value,
-            titles: focus.value !== 'none' && titlesFirst.checked, soon: sooner.checked,
+            evidence: isTopic(focus.value) ? evidenceSelect.value : 'work',
+            titles: isTopic(focus.value) && titlesFirst.checked, soon: sooner.checked,
+            ...Object.fromEntries(extra.map(key => [key, Boolean(view(key)?.checked)])),
         });
+
+        function fill(rule) {
+            focus.value = rule.focus;
+            later.value = rule.later;
+            evidenceSelect.value = rule.evidence;
+            titlesFirst.checked = rule.titles;
+            sooner.checked = rule.soon;
+            for (const key of extra) if (view(key)) view(key).checked = Boolean(rule[key]);
+        }
 
         function describe(rule) {
             const parts = [];
             if (rule.focus !== 'none') {
-                parts.push(names[rule.focus] + ' first (' + evidenceSelect.selectedOptions[0].textContent.toLowerCase() + ')');
+                parts.push(names[rule.focus] + ' first (' + (isTopic(rule.focus) ?
+                    evidenceSelect.selectedOptions[0].textContent.toLowerCase() : 'job titles') + ')');
                 if (rule.titles) parts.push('titles first');
             }
             if (rule.later !== 'none') parts.push(later.selectedOptions[0].textContent + ' last');
             if (rule.soon) parts.push('earlier deadlines first within groups (14 days)');
+            for (const key of extra) if (rule[key]) parts.push(views.toggles[key][1]);
             return parts.join(' · ');
         }
 
@@ -356,6 +405,9 @@
                 if (row.lower) reasons.push(names[rule.focus] + ' takes priority over ' + names[rule.later].toLowerCase());
             } else if (row.lower) reasons.push(names[rule.later] + ' in the title');
             if (row.due) reasons.push(row.due.label);
+            if (row.remote) reasons.push('Marked remote');
+            if (row.paid) reasons.push('Listed pay');
+            if (row.recent) reasons.push('Added in the past 7 days');
             if (row.proof && !row.first) reasons.push(row.proof.label + ' · outside your choice');
             if (!reasons.length) reasons.push('Keeps its order with the other jobs in this group');
             return reasons.join('. ');
@@ -381,20 +433,23 @@
         }
 
         function update() {
+            agentDraft = null;
             const scope = inspect();
             for (const option of later.options) option.disabled = focus.value !== 'none' && option.value === focus.value;
             if (later.selectedOptions[0]?.disabled) later.value = 'none';
-            item('evidence-group').hidden = focus.value === 'none';
+            item('evidence-group').hidden = !isTopic(focus.value);
             item('window').hidden = !sooner.checked;
             const rule = choices();
+            const extras = extra.filter(key => rule[key]);
             const enabled = [];
             if (rule.evidence === 'experience') enabled.push('Experience included');
             if (rule.evidence === 'board') enabled.push('All category matches');
             if (rule.titles) enabled.push('Titles first');
             if (rule.soon) enabled.push('Next 14 days');
-            item('options').textContent = enabled.join(' · ') || 'Match details & deadlines';
+            for (const key of extras) enabled.push(views.toggles[key][1]);
+            item('options').textContent = enabled.join(' · ') || 'Priorities & layout';
             const code = encode(rule);
-            link = code ? base + code : '';
+            link = code ? (code.startsWith('4.') ? views.link(rule) : base + code) : '';
             item('manual').hidden = true;
             item('address').value = '';
             item('message').textContent = '';
@@ -404,7 +459,7 @@
             preview = code && scope.ready ? plan(scope.listings, code, facts()) : null;
             // Resolve all ties against Recommended, even when opened from
             // another sort. Explain the move from the board the guest sees.
-            if (preview && displayed && code !== currentCode) {
+            if (preview && displayed && (recipient || code !== currentCode)) {
                 const positions = new Map(displayed.map((job, i) => [job.id, i + 1]));
                 if (positions.size !== preview.rows.length || preview.rows.some(row => !positions.has(row.job.id))) {
                     preview = null;
@@ -433,40 +488,44 @@
             if (rule.focus !== 'none') parts.push(matched + ' first');
             if (rule.later !== 'none') parts.push(low + ' later');
             if (rule.soon && (due || !parts.length)) parts.push(due + ' closing soon');
+            if (rule.remote) parts.push(rows.filter(row => row.remote).length + ' marked remote');
+            if (rule.pay) parts.push(rows.filter(row => row.paid).length + ' with pay');
+            if (rule.recent) parts.push(rows.filter(row => row.recent).length + ' recent');
             parts.push('All ' + rows.length + ' kept');
             item('count').textContent = parts.join(' · ');
             const example = rows.find(row => row.first && row.to < row.from) ||
-                rows.find(row => row.due && row.to < row.from) || rows.find(row => row.group === 3 && row.to > row.from);
+                rows.find(row => row.due && row.to < row.from) || rows.find(row => row.group === 3 && row.to > row.from) ||
+                rows.find(row => (row.remote || row.paid || row.recent) && row.to < row.from);
             if (example) {
                 const cue = example.proof?.kind === 'title' ? '' : ' · ' + explain(example, rule);
                 item('example').textContent = example.from + ' → ' + example.to + ' · ' + example.job.title + cue;
             } else {
-                item('example').textContent = preview.changed ? preview.changed + ' positions change.' : 'The order is already the same here.';
+                item('example').textContent = !preview.changed && (rule.compact || rule.hideDates || rule.reasons) ?
+                    'Layout changes only. Open a job to see all details.' : preview.changed ? preview.changed + ' positions change.' : 'The order is already the same here.';
             }
             showList();
         }
 
-        function editOrder(opener, incoming = '') {
+        function editOrder(opener, incoming = '', agent = false, fromJob = false) {
             if (editor.open) return;
             savedAtOpen = read();
             const rule = decode(incoming || active || savedAtOpen || '3.podcast.work.keep.any.none');
             if (!rule) return;
             item('notice').hidden = true;
             recipient = Boolean(incoming);
-            byId('reader-title').textContent = recipient ? 'Shared order' : 'My order';
-            byId('reader-intro').textContent = recipient ?
-                'Close to keep your order.' :
-                'Preview how your jobs will move.';
-            focus.value = rule.focus;
-            later.value = rule.later;
-            evidenceSelect.value = rule.evidence;
-            titlesFirst.checked = rule.titles;
-            sooner.checked = rule.soon;
+            byId('reader-title').textContent = agent || fromJob ? 'Preview order' : recipient ? 'Shared order' : 'My order';
+            byId('reader-intro').textContent = agent ? 'This tab only. Close to keep your board as it is.' :
+                fromJob ? 'Based on the job you chose. Check the match before applying.' :
+                recipient ? 'Close to keep your order.' : 'Preview how your jobs will move.';
+            fill(rule);
+            resetStudio();
             editingSaved = !recipient && Boolean(savedAtOpen) && (!active || savedAtOpen === active);
             remember.checked = editingSaved;
             item('send').open = item('changes').open = false;
-            item('tune').open = !window.matchMedia('(max-width: 510px), (max-height: 710px)').matches &&
-                (rule.soon || rule.titles || rule.evidence !== 'work');
+            // A shared or tool preview should show the result and decision
+            // immediately. Details are available to edit on every screen size.
+            item('tune').open = !recipient && !window.matchMedia('(max-width: 510px), (max-height: 710px)').matches &&
+                (rule.soon || rule.titles || rule.evidence !== 'work' || extra.some(key => rule[key]));
             item('native').hidden = typeof navigator.share !== 'function';
             openedBy = opener;
             byId('m-filter-dialog')?.close();
@@ -501,16 +560,37 @@
             else announce(active ? 'Restored your previous order.' : 'Restored ' + currentSort().label + '.');
         }
 
+        function unchanged(before, after) {
+            if (!before || !after || encode(before.rule) !== encode(after.rule) ||
+                before.rows.length !== after.rows.length) return false;
+            return before.rows.every((row, index) => {
+                const next = after.rows[index];
+                return row.job === next.job && row.from === next.from && row.group === next.group &&
+                    row.remote === next.remote && row.paid === next.paid && row.recent === next.recent && row.lower === next.lower &&
+                    row.due?.day === next.due?.day && row.due?.label === next.due?.label &&
+                    row.proof?.kind === next.proof?.kind && row.proof?.quote === next.proof?.quote;
+            });
+        }
+
         function apply(event) {
-            event.preventDefault();
+            event?.preventDefault();
+            const automatic = !event;
+            if (automatic && (remember.checked || editingSaved || !agentDraft || !editor.open)) return false;
             const old = preview;
             update();
-            if (!old || !preview || encode(old.rule) !== encode(preview.rule) || old.rows.length !== preview.rows.length || old.rows.some((row, index) =>
-                row.job !== preview.rows[index].job || row.from !== preview.rows[index].from)) {
+            // A timer can change the deadline or age bucket without changing
+            // a single row's position. Recheck the evidence, not just the IDs.
+            if (!unchanged(old, preview)) {
                 item('message').textContent = 'The jobs changed. Check the new preview before applying.';
-                return;
+                return false;
             }
             const choice = encode(preview.rule);
+            // Keep the original Undo when an agent repeats the very same
+            // request. A redundant confirmation cannot replace its history.
+            if (automatic && effective && choice === currentCode) {
+                editor.close('updated');
+                return true;
+            }
             const before = read();
             // An unchecked draft is local to this tab. Only unchecking a
             // previously remembered order can remove it. Another tab may have
@@ -518,7 +598,7 @@
             const save = remember.checked ? choice : editingSaved ? '' : before;
             const conflict = save !== before && before !== savedAtOpen;
             const ok = !conflict && (save === before || persist(save));
-            previous = { code: active, sort: currentSort().value, before, saved: ok && save !== before ? save : null };
+            previous = { code: active, sort: currentSort().value, automatic, before, saved: ok && save !== before ? save : null };
             active = choice;
             editor.close('updated');
             useRecommended('recommended');
@@ -528,6 +608,7 @@
             else if (!remember.checked && save) {
                 warn('Applied in this tab. Your saved order returns on reload.');
             } else announce(preview.changed + ' jobs moved. All ' + preview.rows.length + ' jobs kept.');
+            return true;
         }
 
         function clear() {
@@ -535,7 +616,7 @@
             request = active = '';
             item('notice').hidden = true;
             entered = true;
-            previous = effective = displayed = preview = null;
+            previous = effective = recommended = displayed = preview = agentDraft = null;
             ready = false;
             currentCode = '';
             openedBy = null;
@@ -546,8 +627,10 @@
             const count = result.rows.length;
             const rule = result.rule;
             const label = rule.focus !== 'none' ? names[rule.focus] + ' first' :
-                rule.later !== 'none' ? names[rule.later] + ' later' : 'Closing soon';
-            const status = result.changed ? label + ' · ' + count + ' kept' : 'Same order · ' + count + ' kept';
+                rule.later !== 'none' ? names[rule.later] + ' later' : rule.soon ? 'Closing soon' :
+                    rule.remote ? 'Remote first' : rule.pay ? 'Pay first' : rule.recent ? 'Recent first' : 'My layout';
+            const status = result.changed || rule.compact || rule.hideDates || rule.reasons ?
+                label + ' · ' + count + ' kept' : 'Same order · ' + count + ' kept';
             const host = bars[scope.mobile ? 1 : 0];
             for (const bar of bars) bar.hidden = bar !== host;
             const undo = previous ? 'Undo' : 'Reset';
@@ -591,7 +674,11 @@
             }
             ready = scope.ready;
             currentCode = ready && currentSort().value === 'recommended' ? active : '';
-            effective = currentCode && plan(listings, currentCode, facts());
+            effective = currentCode ? plan(listings, currentCode, facts()) : null;
+            // The feed can currently be showing Newest or Pay. Preserve that
+            // visible order for 'like', and compare freshness against the same
+            // Recommended input that the preview will use.
+            recommended = ready ? (currentSort().value === 'recommended' ? listings : inspect().listings) : null;
             displayed = ready ? effective?.jobs || listings : null;
             if (effective) badge(effective, scope);
             else bars.forEach(bar => bar.hidden = true);
@@ -617,7 +704,7 @@
         function shareAddress() {
             // Generate from the visible choices, never location.href or filters.
             const code = encode(choices());
-            return code ? base + code : '';
+            return code ? (code.startsWith('4.') ? views.link(choices()) : base + code) : '';
         }
 
         async function send(native) {
@@ -640,8 +727,197 @@
             }
         }
 
+        // Local controls are deliberately separate from the tool adapter.
+        // A typed shortcut, a personal name and a stored default stay local.
+        // A partial asset response should leave the existing order controls
+        // usable. Reveal new controls only after their behavior is available.
+        if (views && view('studio')) {
+            editor.querySelectorAll('[data-needs-views]').forEach(el => { el.hidden = false; });
+        }
+        const library = views?.shelf(() => inspect([]).guest ? 'pp_guest_board_views' : '');
+        function loadLibrary(selected = '') {
+            const entries = library?.get() || [];
+            const select = view('library');
+            select.replaceChildren(new Option('Choose a saved view…', ''));
+            for (const entry of entries) select.add(new Option(entry.name, entry.view));
+            view('library-row').hidden = view('library-label').hidden = !entries.length;
+            const chosen = [...select.options].find(o => o.text === selected);
+            select.value = chosen?.value || '';
+            view('remove').hidden = !select.value;
+        }
+        function resetStudio() {
+            if (!views || !view('studio')) return;
+            view('studio').open = view('file').open = false;
+            view('input').value = view('name').value = '';
+            view('error').textContent = view('status').textContent = '';
+            // A tool preview needs no named preferences. Read them only
+            // after the person chooses to use the library in this dialog.
+            view('library').replaceChildren();
+            view('library-row').hidden = view('library-label').hidden = true;
+        }
+        function showRule(rule) {
+            if (!rule) {
+                view('error').textContent = 'Try “Podcast first, pay first, compact” or use the controls. Nothing changed.';
+                return;
+            }
+            fill(rule);
+            update();
+            item('tune').open = false;
+            view('studio').open = false;
+            view('error').textContent = '';
+            view('input').value = '';
+            item('count').scrollIntoView({ block: 'nearest' });
+            focus.focus({ preventScroll: true });
+        }
+        if (views && view('studio')) {
+            view('studio').hidden = false;
+            view('studio').addEventListener('toggle', () => {
+                if (view('studio').open && !view('library').options.length) loadLibrary();
+            });
+            view('command').addEventListener('submit', event => {
+                event.preventDefault();
+                showRule(views.parse(view('input').value));
+            });
+            view('starters').addEventListener('click', event => {
+                const button = event.target.closest('[data-recipe]');
+                if (button) showRule(views.readTokens(button.dataset.recipe));
+            });
+            view('library').addEventListener('change', event => {
+                const entry = event.target.selectedOptions[0];
+                view('remove').hidden = !entry?.value;
+                view('name').value = entry?.value ? entry.text : '';
+                if (entry?.value) showRule(views.readTokens(entry.value));
+            });
+            view('save').addEventListener('submit', event => {
+                event.preventDefault();
+                const label = view('name').value.trim();
+                const selected = view('library').selectedOptions[0];
+                const known = selected?.text === label ? selected.value : '';
+                const value = views.tokens(choices());
+                const error = !value ? 'Choose a priority or layout first.' : library.write(label, value, known);
+                view('status').textContent = error || 'Saved on this browser. Find it under Shortcuts.';
+                if (!error) loadLibrary(label);
+            });
+            view('remove').addEventListener('click', () => {
+                const selected = view('library').selectedOptions[0];
+                if (!selected?.value || !window.confirm('Remove “' + selected.text + '” from this browser?')) return;
+                const error = library.write(selected.text, '', selected.value);
+                view('error').textContent = error || 'Removed from this browser.';
+                if (!error) { loadLibrary(); view('name').value = ''; }
+            });
+            // Editing any control, including a preference outside the main
+            // form, makes the draft human-owned. A tool can no longer commit it.
+            editor.addEventListener('input', () => { agentDraft = null; });
+        }
+
+        // A site tool can only operate on a complete, already rendered guest
+        // board. Never close another dialog, overwrite a human draft, or touch a
+        // saved choice. Recheck this boundary on every call, including Undo.
+        function allowed() {
+            if (!ready || !displayed || !recommended || request || document.querySelector('dialog[open]:not(#reader-dialog)')) return false;
+            if (editor.open && (!agentDraft || agentDraft !== preview || remember.checked || editingSaved ||
+                encode(choices()) !== encode(preview.rule))) return false;
+            const scope = inspect();
+            return scope.ready && scope.guest && displayed.length === scope.listings.length &&
+                scope.listings.every((job, i) => job === recommended[i]);
+        }
+
+        const board = {
+            current() {
+                if (!allowed()) return null;
+                return { active: { ...views.defaults, ...(effective?.rule || {}) }, total: displayed.length,
+                    pending: editor.open ? preview.rule : null, base: currentSort().value === 'recommended' ? 'recommended' : 'other' };
+            },
+            similar(position) {
+                const job = displayed[position - 1], source = facts();
+                if (!job) return null;
+                // Only recommend clear assignments or a literal profession.
+                // A passing mention or experience requirement is not evidence.
+                for (const key of views.focuses.filter(views.isTopic)) {
+                    if (['title', 'duty'].includes(source.evidence(job, key)?.kind)) return key;
+                }
+                return views.focuses.find(key => views.isRole(key) && source.evidence(job, key));
+            },
+            preview(rule) {
+                if (!allowed()) return null;
+                if (editor.open) {
+                    fill(rule);
+                    update();
+                    editor.scrollTop = 0;
+                } else editOrder(null, encode(rule), true);
+                if (!editor.open || !preview || encode(rule) !== encode(preview.rule)) return null;
+                agentDraft = preview;
+                return preview;
+            },
+            summary() { return [describe(preview.rule), item('count').textContent].join('. '); },
+            draft() { return editor.open && allowed() ? agentDraft : null; },
+            apply: () => apply(),
+            discard: () => editor.close(),
+            canUndo: () => Boolean(previous?.automatic && previous.saved === null && effective && !editor.open && allowed()),
+            undo: () => reset(true),
+        };
+
+        // The same single-example action is available without an assistant.
+        // Build it lazily, below the details of an intentionally opened job.
+        function offerSimilar(job, body) {
+            const index = displayed?.indexOf(job) ?? -1;
+            if (index < 0 || !views || !allowed()) return;
+            const key = board.similar(index + 1);
+            if (!key || effective?.rule?.focus === key) return;
+            const priority = names[key].toLowerCase() + (views.isRole(key) ? ' titles' : ' jobs');
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'view-similar';
+            button.setAttribute('aria-haspopup', 'dialog');
+            button.textContent = 'Preview ' + priority + ' first';
+            button.addEventListener('click', () => {
+                const position = displayed?.indexOf(job) ?? -1;
+                if (position < 0 || !allowed() || editor.open || board.similar(position + 1) !== key) return;
+                const current = { ...views.defaults, ...(effective?.rule || {}) };
+                const rule = views.compose({ focus: key, ...(current.later === key ? { later: 'none' } : {}) }, current);
+                if (rule) editOrder(button, encode(rule), false, true);
+            });
+            body.append(button);
+        }
+
+        function annotate(host, card, job, index) {
+            // Page annotations refer to a visible position, not an identifier,
+            // account, location or arbitrary text supplied by the employer.
+            if (displayed?.[index] === job) {
+                host.setAttribute('oai-annotation-container', '');
+                card.setAttribute('oai-annotatable', 'Job ' + (index + 1));
+                card.setAttribute('oai-annotation-metadata', JSON.stringify({ like: index + 1 }));
+            } else {
+                host.removeAttribute('oai-annotation-container');
+                card.removeAttribute('oai-annotatable');
+                card.removeAttribute('oai-annotation-metadata');
+            }
+            const row = effective?.rows?.[index];
+            const rule = row?.job === job && effective.rule;
+            card.classList.toggle('view-compact', Boolean(rule?.compact));
+            card.classList.toggle('view-no-dates', Boolean(rule?.hideDates));
+            const old = card.querySelector('.view-reason');
+            if (!rule?.reasons) { old?.remove(); return; }
+            const notes = [];
+            if (row.first) notes.push(views.isRole(rule.focus) ? row.proof.label :
+                names[rule.focus] + ' · ' + row.proof.label.toLowerCase());
+            else if (row.lower) notes.push(names[rule.later] + ' later');
+            if (row.due) notes.push(row.due.label);
+            if (row.remote) notes.push('Marked remote');
+            if (row.paid) notes.push('Pay listed');
+            if (row.recent) notes.push('Added in the past 7 days');
+            if (!notes.length) { old?.remove(); return; }
+            const reason = old || document.createElement('p');
+            reason.className = 'view-reason';
+            reason.textContent = notes.join(' · ');
+            if (!old) card.querySelector('.pp-title-area')?.append(reason);
+        }
+
         editor.querySelector('.settings-close').addEventListener('click', () => editor.close());
         editor.addEventListener('close', () => {
+            // A close event can arrive after a new preview has already opened.
+            if (editor.open) return;
+            agentDraft = null;
             if (editor.returnValue !== 'updated') (openedBy?.isConnected && openedBy.offsetWidth ? openedBy : focusSort())?.focus({ preventScroll: true });
             editor.returnValue = '';
             item('list').replaceChildren();
@@ -657,13 +933,14 @@
         item('reset').addEventListener('click', () => reset(false));
         item('copy').addEventListener('click', () => send(false));
         item('native').addEventListener('click', () => send(true));
+        root.ppViewTools?.register(views, board);
         receive();
         window.addEventListener('hashchange', () => {
             receive();
             if (request) repaint();
         });
         return {
-            present, sync, clear,
+            present, sync, clear, annotate, offerSimilar,
             changedSort() { active = ''; previous = effective = null; },
             edit: editOrder,
         };

@@ -4095,7 +4095,7 @@
         if (primary && !sameDay && !dates.includes(primary)) dates.push(primary);
         for (const date of dates.filter(Boolean)) {
             const visible = date === primary || (sameDay && date === posted);
-            appendDataCell(coRow, 'pp-co-tag' + (visible ? '' : ' detail-only'), date);
+            appendDataCell(coRow, 'pp-co-tag pp-view-date' + (visible ? '' : ' detail-only'), date);
             if (!visible) continue;
             const tag = coRow.lastElementChild;
             const year = ', ' + new Date().getUTCFullYear();
@@ -4262,6 +4262,7 @@
             // Construct controls only for an opened job, using its current status.
             body.prepend(buildFeedActions(opp));
             appendRoleDetails(opp, body, mode, showOffice, sharedHighlights);
+            reader?.offerSimilar?.(opp, body);
         }
         function toggleDetails() {
             const expanded = !body.classList.contains('is-open');
@@ -6686,12 +6687,14 @@
                 previous.reference === reference && previous.excerpt === excerpt &&
                 previous.dateSort === dateSort && previous.searchCity === searchCity) {
                 existing.delete(job);
+                reader?.annotate?.(host, old, job, index);
                 return old;
             }
             const reopen = old?.classList.contains('is-expanded') && {
                 full: old.querySelector('details.pp-full-description')?.open,
             };
             const card = createListingCard(job, mode, office, dateSort, searchCity, reopen);
+            reader?.annotate?.(host, card, job, index);
             if (waiting) pendingCards.set(card, { job, office, repeated, reference, excerpt, dateSort, searchCity });
             if (!state.isMobile && index < 6 && !more) card.style.animationDelay = index * 25 + 'ms';
             return card;
@@ -6763,7 +6766,11 @@
             if (!label.startsWith('Closes ')) return null;
             return { day: Math.floor(stamp / day), label };
         }
-        return { evidence: (job, topic) => readerOrder.evidence(job, topic, source), deadline };
+        const window7 = searchDates(briefQuery);
+        return { evidence: (job, topic) => readerOrder.evidence(job, topic, source), deadline,
+            paid: job => matchesPay(job, { listed: 'pay' }),
+            recent: job => inDateWindow(job, window7),
+        };
     }
 
     function startReader() {
