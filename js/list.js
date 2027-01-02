@@ -93,6 +93,7 @@
         statusChips: $id('status-chips'),
         statusFilterGroup: $id('status-filter-group'),
         refreshBtn: $id('refresh-btn'),
+        siteIntro: $id('site-intro'),
         resultsCaption: $id('results-caption'),
         errorBanner: $id('error-banner'),
         summaryTotal: $id('summary-total'),
@@ -6924,6 +6925,7 @@
 
     function renderBrief(listings) {
         const browsing = state.statusFilter === 'all' && !state.sharedId;
+        els.siteIntro?.classList.toggle('is-local', browsing && state.locationScope === 'local');
         const dateActive = state.search === briefQuery;
         const ready = browsing && (!state.search || dateActive) && !loadingListings &&
             !listingLoadFailed && !loadingMoreJobs() && !failedAdditionalResults().length;

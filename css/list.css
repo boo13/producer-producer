@@ -30,8 +30,6 @@
     --grid-max: 1152px;
     --font-sans: 'DM Sans', Arial, system-ui, sans-serif;
     --paper: #fffdfa;
-    --skyline: url("../assets/nyc-morning.avif");
-    --skyline-blend: darken;
     --card: #fff;
     --ink: #1e2a41;
     --ink-body: #37435a;
@@ -83,8 +81,6 @@
     .board {
         color-scheme: dark;
         --paper: #142036;
-        --skyline: url("../assets/nyc-evening.avif");
-        --skyline-blend: lighten;
         --card: #1a2943;
         --ink: #f3f0e9;
         --ink-body: #d4deef;
@@ -298,7 +294,6 @@ input {
 }
 
 .btn-refresh {
-    margin-inline-start: auto;
     border: none;
     background: transparent;
     color: var(--ink-mute);
@@ -367,14 +362,14 @@ input {
 .site-intro {
     grid-column: 1 / -1;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) min(35%, 23rem);
+    grid-template-columns: minmax(0, 1fr);
     align-items: center;
-    margin: 1.5rem 0 1.7rem;
-    gap: .42rem 1rem;
+    margin: 1rem 0 .9rem;
+    gap: .19rem 1rem;
 }
 
 .intro-brand {
-    font: 400 clamp(2.45rem, 4.54vw, 3.85rem)/1.07 var(--font-serif);
+    font: 400 clamp(2.25rem, 3.59vw, 2.95rem)/1.07 var(--font-serif);
     letter-spacing: -.013em;
     margin: 0;
     color: var(--ink);
@@ -385,19 +380,36 @@ input {
     font-weight: 400;
 }
 
-.site-intro::after,
-.m-brief::after {
-    content: "";
-    grid-area: 1 / 2 / 3 / 3;
-    justify-self: end;
-    width: 100%;
-    max-width: 25rem;
-    aspect-ratio: 530 / 172;
-    /* Let the unpainted edges of the watercolor blend into the page. */
-    background: var(--paper) var(--skyline) center / 100% 130% no-repeat;
-    background-blend-mode: var(--skyline-blend);
-    mask-image: radial-gradient(ellipse 54% 53% at 50% 55%, #000 67%, transparent 98%);
-    pointer-events: none;
+/* Align the local illustration with Location. Leave both images off small
+   screens, including phones turned sideways. */
+@media (min-width: 768px) and (min-height: 480px) {
+    .site-intro.is-local {
+        grid-template-columns: minmax(0, 1fr) clamp(11.5rem, 24vw, 15.5rem);
+    }
+
+    .site-intro.is-local::after {
+        content: "";
+        grid-area: 1 / 2 / 3 / 3;
+        align-self: end;
+        width: 100%;
+        aspect-ratio: 530 / 172;
+        background: var(--paper) url("../assets/nyc-morning.avif") center / 100% 130% no-repeat;
+        background-blend-mode: darken;
+        mask-image: radial-gradient(ellipse 54% 53% at 50% 55%, #000 67%, transparent 98%);
+        pointer-events: none;
+    }
+}
+
+@media (min-width: 768px) and (min-height: 480px) and (prefers-color-scheme: dark) {
+    .site-intro.is-local::after {
+        /* Lift the bridge out of the navy and soften the brightest window. */
+        background: radial-gradient(ellipse 8% 34% at 31% 56%, #1728435e 21%, transparent 88%),
+            var(--paper) url("../assets/nyc-evening.avif") center / 100% 130% no-repeat;
+        background-blend-mode: normal, lighten;
+        mix-blend-mode: lighten;
+        filter: brightness(1.24) saturate(.84);
+        mask-image: radial-gradient(ellipse 47% 51% at 51% 55%, #000 49%, transparent 94%);
+    }
 }
 
 .results-group {
@@ -408,7 +420,7 @@ input {
 }
 
 .brief-link {
-    font: 500 .95rem var(--font-sans);
+    font: 600 .95rem var(--font-sans);
     letter-spacing: -.01em;
     padding: 0;
     min-height: 2.45rem;
@@ -426,10 +438,6 @@ input {
 }
 
 @media (min-width: 768px) and (max-width: 1024px) {
-    .site-intro {
-        grid-template-columns: minmax(0, 1fr) 33%;
-    }
-
     .results-group {
         gap: 0 .65rem;
     }
@@ -2475,27 +2483,27 @@ input {
     opacity: .55;
 }
 
-/* Reserve space for the count and shortcut while the first jobs load.
-   Both rows can grow for long counts and larger text. */
+/* One line for the count, area and weekly filter. Reserve its tap height
+   even before the feed resolves. Let longer totals and larger type wrap. */
 .m-brief {
-    --count-size: 2.26rem;
-    --tap-size: 2.35rem;
-    display: grid;
-    /* Keep room for the count and area before giving extra width to the skyline. */
-    grid-template-columns: fit-content(62%) minmax(0, 1fr);
-    grid-template-rows: minmax(calc(var(--count-size) * 1.05), auto) minmax(var(--tap-size), auto);
+    --count-size: 1.85rem;
+    --brief-target: 2.5rem;
+    display: flex;
+    flex-shrink: 0;
+    flex-wrap: wrap;
     align-items: center;
-    gap: .08rem .45rem;
-    padding: .3rem var(--gutter) .125rem;
+    justify-content: space-between;
+    gap: .125rem .55rem;
+    padding: .3rem var(--gutter) .5rem;
+    overflow-wrap: anywhere;
 }
 
-.m-brief::after {
-    max-width: 15rem;
-    margin-top: -.12rem;
+.m-brief:not(.is-filtered) .m-callsheet-label {
+    min-height: var(--brief-target);
 }
 
-.m-brief:has(.brief-link[hidden]) .m-callsheet-label {
-    grid-row: 1 / -1;
+.m-brief:not(.is-filtered) #m-results-place {
+    padding-top: .37rem;
 }
 
 .m-callsheet-label {
@@ -2519,10 +2527,10 @@ input {
 }
 
 .m-brief .brief-link {
-    justify-self: start;
     max-width: 100%;
-    font-size: .9rem;
-    min-height: var(--tap-size);
+    font-size: .89rem;
+    min-height: var(--brief-target);
+    text-underline-offset: .18em;
 }
 
 .m-callsheet-row {
@@ -2587,10 +2595,10 @@ input {
     font-size: 1rem;
 }
 
-/* Native pickers stay in charge. Reserve a fixed space for the arrow so
-   enlarging text leaves room for the selected label on a narrow phone. */
+/* Keep the same surface and arrow on both layouts. Use a fixed allowance
+   for the arrow so larger label text still fits on narrow phones. */
 @media (forced-colors: none) {
-    .m-filters select {
+    .board :is(.listing-sort, .location-select) {
         appearance: none;
         padding-inline: min(.65rem, 2.6vw) 27px;
         background-image:
@@ -3144,18 +3152,8 @@ input {
 }
 
 .m-brief.is-filtered {
-    display: flex;
-    flex-shrink: 0;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: .12rem .65rem;
     min-height: 2.25rem;
     padding-block: .08rem;
-    overflow-wrap: anywhere;
-}
-
-.m-brief.is-filtered::after {
-    display: none;
 }
 
 .m-brief.is-filtered .m-callsheet-label {
@@ -3199,33 +3197,11 @@ input {
     }
 }
 
-/* Keep a small illustration in portrait Safari when its toolbars are open.
-   On landscape or with large text the results take priority. */
-@media (max-width: 767px) and (max-height: 43rem),
-       (max-width: 22rem) {
-    .m-brief {
+@media (max-width: 767px) and (max-height: 43rem), (max-width: 22.75rem) {
+    .m-brief:not(.is-filtered) {
         --count-size: 1.84rem;
-        --tap-size: 2.25rem;
-        grid-template-columns: fit-content(61%) minmax(0, 1fr);
+        --brief-target: 2.25rem;
         padding-block: .05rem 0;
-    }
-
-    .m-brief::after {
-        max-width: 13.5rem;
-    }
-}
-
-@media (max-width: 767px) and (max-height: 34rem),
-       (max-width: 19rem) {
-    .m-brief {
-        display: flex;
-        flex-wrap: wrap;
-        justify-content: space-between;
-        gap: 0 .75rem;
-    }
-
-    .m-brief::after {
-        display: none;
     }
 }
 

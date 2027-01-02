@@ -19,9 +19,9 @@ Use the same signed-out public sample and fixed browser dimensions when comparin
 
 ## Choice
 
-![The same phone header in morning and evening themes. A watercolor of the New York skyline and Brooklyn Bridge sits to the right of the job count.](nyc-watercolor.png)
+![The NYC board with a small morning watercolor above Location and links to recent jobs and pay beside the total.](nyc-watercolor.png)
 
-A New York watercolor sits beside the job count on phones and the headline on larger screens. In light mode the skyline has blue shadows and warm brick. In dark mode window light spills onto the river. The two paintings follow the reader’s device theme. The art gives way to results on short phones, shared jobs and phone searches.
+Keep the job total, area and seven-day shortcut together on a phone. Leave space for longer counts and larger text to wrap. On wider screens, align a small New York watercolor above Location on the NYC board. Leave it out of remote, all-location, saved and shared views. Group refresh with the job counts. The morning and evening paintings follow the reader’s system theme.
 
 Use a serif for the name, totals and reading view. Set the jobs in a sans serif. Align employer, date, role, pay and unusual requirements in that order on a phone. Let long titles wrap. Use the right side of a wide list for pay and exceptions so a reader can compare several offers without opening them. A familiar city belongs in the scope at the top. A commute, a shift change or a different city can still matter in the row.
 
@@ -33,9 +33,10 @@ Use a serif for the name, totals and reading view. Set the jobs in a sans serif.
 | Soft cards | The color wash softened the page. Separate rounded cards took too much vertical space. |
 | Coast | Plain rules made scanning easier. The location and count got squeezed against the status tabs. |
 | Serif job titles | Expressive on a single job. Long, similar titles made the next employer harder to pick out. |
-| Sunrise | A larger landscape worked on a wide screen. On a phone a small illustration beside the count kept the first job close. |
+| Sunrise | A wide landscape softened the page but left less space for jobs. |
 | Moonrise | Keep the same reading order and swap the sky, sea and ink with the system theme. Avoid a new preference or a timer. |
-| New York watercolor | Use the same viewpoint at morning and evening. Let the count and area take the space they need before sizing the painting. |
+| Watercolor beside the phone count | The seven-day shortcut took a second line. With the count and shortcut on one line, the first job starts 31 CSS pixels higher on the 390 × 844 sample. |
+| Watercolor above Location | On a larger screen the bridge and skyline give the NYC view a sense of place. The open space next to the heading keeps attention on the totals. |
 
 ### What the counts mean
 
@@ -47,19 +48,19 @@ In the signed-out January 1 sample for the NYC area, 54 of 71 jobs were new to t
 
 Complete, closed job rows are counted after loading the same 71 jobs in the same order with the site fonts, system text at 100% and no filters. A partially visible row does not count.
 
-| CSS viewport | Earlier board | Watercolor board |
-| --- | ---: | ---: |
-| 320 × 568 | 2 | 3 |
-| 375 × 667 | 3 | 4 |
-| 390 × 844 | 5 | 5 |
-| 425 × 911 | 5 | 5 |
-| 768 × 1024 | 5 | 5 |
-| 1009 × 800 | 4 | 5 |
-| 1024 × 768 | 4 | 4 |
-| 1320 × 892 | 4 | 5 |
-| 1440 × 956 | 5 | 6 |
+| CSS viewport | Earlier board | Watercolor draft | After review |
+| --- | ---: | ---: | ---: |
+| 320 × 568 | 2 | 3 | 3 |
+| 375 × 667 | 3 | 4 | 4 |
+| 390 × 844 | 5 | 5 | 5 |
+| 425 × 911 | 5 | 5 | 6 |
+| 768 × 1024 | 5 | 5 | 5 |
+| 1009 × 800 | 4 | 5 | 5 |
+| 1024 × 768 | 4 | 4 | 5 |
+| 1320 × 892 | 4 | 5 | 6 |
+| 1440 × 956 | 5 | 6 | 7 |
 
-These measurements describe the sample in Chromium. Replacing the sailboat with the watercolor left the first row at the same height and the same jobs in view at all nine sizes. Job length, the browser’s toolbars and text settings all affect how many rows fit. This is a layout comparison. It does not establish how quickly people read or whether they apply.
+Chromium showed one more complete listing than the watercolor draft at four sizes and the same count at the other five. Job length, browser toolbars and text settings affect how many rows fit. The comparison measures layout only.
 
 ### Review the interactions
 
@@ -68,6 +69,6 @@ These measurements describe the sample in Chromium. Replacing the sailboat with 
 3. Save a job. Undo. Change My order and return to the list. Open a job from a direct link and return to all jobs.
 4. Try both system themes, keyboard-only browsing, a narrow phone, larger text and a slow feed. Hold back the fonts. Search and the status tabs should stay put while the list arrives.
 
-Each watercolor is a decorative CSS background. A phone downloads one local image for its current theme (49 KB for morning or 37 KB for evening). Listings stay in place while it loads or if the image is unavailable. Fonts and job data are unchanged. The updated CSS URL appears in the other page templates because they share that file. No change is needed to the API, imports or account setup.
+The paintings load only on the local board at least 768 CSS pixels wide and 480 pixels high. The page requests one local AVIF for the current theme (49 KB for morning or 37 KB for evening). Smaller views skip both downloads. Listings stay in place while the painting loads or if it is unavailable. The other pages share the board stylesheet and use its updated URL. The fonts, feed, imports and account setup stay the same.
 
-Run the checks on the board branch with the project’s `playwright-cli` runner. The new `tests/board-brief.browser.js` holds the initial feed on each layout. It checks the date boundary, target sizes, keyboard focus while applying and clearing dates, counts, combined filters, searches, saved jobs and the absence of extra feed requests.
+Run the checks with the project’s `playwright-cli` runner. The `tests/board-brief.browser.js` test holds back the initial feed to check loading and covers both themes, portrait and landscape layouts, image requests, location changes, the seven-day boundary, keyboard focus, target sizes, combined filters, searches, saved jobs and repeat feed requests.

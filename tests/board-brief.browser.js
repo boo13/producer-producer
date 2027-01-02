@@ -20,6 +20,11 @@ async page => {
     }));
     const check = (value, message) => { if (!value) throw Error(message); };
     const errors = [];
+    const images = [];
+    page.on('request', request => {
+        const file = new URL(request.url()).pathname;
+        if (file.startsWith('/assets/nyc-')) images.push(file);
+    });
     const requests = [];
     let firstFeed;
     page.setDefaultTimeout(5500);
@@ -83,7 +88,24 @@ async page => {
         const morning = await painting();
         await page.emulateMedia({ colorScheme: 'dark' });
         const evening = await painting();
-        check(morning !== 'none' && evening !== 'none' && morning !== evening, 'The skyline did not follow the system theme');
+        if (mobile) {
+            check(morning === 'none' && evening === 'none' && !images.length,
+                'A phone displayed or downloaded the desktop watercolor');
+            const singleRow = await masthead.evaluate(el => {
+                const count = el.querySelector('.m-callsheet-label').getBoundingClientRect();
+                const link = el.querySelector('.brief-link').getBoundingClientRect();
+                return count.right < link.left && count.top < link.bottom && link.top < count.bottom;
+            });
+            check(singleRow, 'The phone separated the count and weekly filter');
+        } else {
+            check(morning.includes('nyc-morning.avif') && evening.includes('nyc-evening.avif'),
+                'The desktop skyline did not follow the system theme');
+            check(await masthead.evaluate(el => {
+                const refresh = el.querySelector('.btn-refresh').getBoundingClientRect();
+                const pay = el.querySelector('#list-pay-brief').getBoundingClientRect();
+                return refresh.left - pay.right < 32 && refresh.left >= pay.right;
+            }), 'Refresh is detached from the result controls');
+        }
         check(Math.abs(await topOfList() - pendingTop) < 1, 'Changing appearance moved the jobs');
         await page.emulateMedia({ colorScheme: 'light' });
         const totalRecent = () => page.textContent('#summary-7d');
@@ -165,8 +187,20 @@ async page => {
         await page.waitForFunction(() => new URL(location.href).searchParams.get('q') === 'Producer');
         check(!await page.locator('[data-brief]:visible').count(), 'A shortcut could overwrite a typed search');
         if (!mobile) check(await totalRecent() === '3', 'Summary recent count disappeared during search');
+        if (mobile) {
+            // A landscape phone can cross the desktop width breakpoint.
+            await page.setViewportSize({ width: 844, height: 390 });
+            await page.locator('#company-list .pp-card-toggle').first().waitFor();
+            check(!images.length, 'Turning the phone sideways fetched a watercolor');
+            await page.setViewportSize({ width, height: 844 });
+        } else {
+            await page.goto(origin + '/?locations=remote');
+            await page.waitForFunction(() => document.getElementById('listing-location').value === 'remote');
+            check(await painting() === 'none', 'Remote-only jobs showed a New York skyline');
+        }
         await page.goto(origin + '/?locations=extended');
         await list.locator('[data-opportunity-id="7"]').waitFor();
+        check(await painting() === 'none', 'All locations still looks like New York');
         check(await recent.textContent() === '4 added in 7 days', 'Count ignored other markets');
         await recent.click();
         await checkList('1,2,4,7');
