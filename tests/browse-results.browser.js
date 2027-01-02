@@ -268,8 +268,15 @@ async (page) => {
     check(summary.includes('valid driver’s license') && await card(1).locator('.pp-bullets li').count() === 3,
         'Required license missing or too many highlights');
     check((await card(1).locator('.pp-apply-tip').textContent()).includes('six work samples'), 'Application requirements missing');
-    check(await card(1).locator('.pp-description').evaluate(el => getComputedStyle(el).userSelect) === 'text',
-        'Description cannot be copied');
+    // Check the selected words. WebKit can report "auto" on a paragraph
+    // even when the expanded card allows the text to be selected.
+    const paragraph = card(1).locator('.pp-description .listing-description').first();
+    await paragraph.dblclick({ position: { x: 10, y: 12 } });
+    check(await paragraph.evaluate(el => {
+        const selection = window.getSelection();
+        return el.contains(selection.anchorNode) && selection.toString().trim().length > 1;
+    }), 'Description text could not be selected');
+    await page.evaluate(() => window.getSelection().removeAllRanges());
     check(await card(1).locator('.pp-action-link').getAttribute('href') === jobs[0].url, 'Original link missing');
     await card(1).locator('.pp-match summary').click();
     check(await card(1).locator('.pp-match li').count() === 2, 'Missing explanations');

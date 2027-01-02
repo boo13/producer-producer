@@ -101,11 +101,35 @@ async page => {
                 'Search and Filters need equal phone targets');
             await page.evaluate(() => document.documentElement.style.fontSize = '200%');
             await page.setViewportSize({ width: 320, height: 568 });
+            await search.fill('podcast');
+            await page.waitForFunction(() => new URL(location.href).searchParams.get('q') === 'podcast');
+            check(await search.evaluate(input => {
+                const place = document.getElementById('m-results-place').getBoundingClientRect();
+                return input.scrollWidth <= input.clientWidth + 1 &&
+                    place.bottom <= input.getBoundingClientRect().top;
+            }), 'Enlarged text clipped the search or covered the city');
+            await search.fill('');
+            await page.waitForFunction(() => !new URL(location.href).searchParams.has('q'));
             await page.locator('#show-filters').click();
             const filters = page.locator('#m-filter-dialog[open]');
             check(await filters.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth &&
                 [...dialog.querySelectorAll('button, select')].every(button => !button.clientWidth ||
                     button.scrollWidth <= button.clientWidth + 1)), 'Some filter text overflows at 200%');
+            const clipped = await filters.locator('.listing-sort').evaluate(select => {
+                const css = getComputedStyle(select);
+                const room = select.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+                const label = document.createElement('span');
+                label.style.cssText = 'position:fixed;visibility:hidden;white-space:nowrap;width:max-content';
+                label.style.font = css.fontWeight + ' ' + css.fontSize + ' ' + css.fontFamily;
+                document.body.appendChild(label);
+                const tooWide = [...select.options].some(option => {
+                    label.textContent = option.label;
+                    return label.getBoundingClientRect().width > room + 1;
+                });
+                label.remove();
+                return tooWide;
+            });
+            check(!clipped, 'A sort label is cut off at 200%');
             await filters.locator('.settings-done').click();
             await page.evaluate(() => document.documentElement.style.removeProperty('font-size'));
             await page.setViewportSize({ width, height: 844 });
