@@ -19,7 +19,9 @@ Use the same signed-out public sample and fixed browser dimensions when comparin
 
 ## Choice
 
-Sunrise and Moonrise use an original drawing of a sailboat, hills and water. The reader’s device chooses the light or dark palette. The small landscape sits beside the count on phones and the headline on larger screens. It gives way to the results on short screens, shared jobs, and phone searches.
+![The same phone header in morning and evening themes. A watercolor of the New York skyline and Brooklyn Bridge sits to the right of the job count.](nyc-watercolor.png)
+
+A New York watercolor sits beside the job count on phones and the headline on larger screens. In light mode the skyline has blue shadows and warm brick. In dark mode window light spills onto the river. The two paintings follow the reader’s device theme. The art gives way to results on short phones, shared jobs and phone searches.
 
 Use a serif for the name, totals and reading view. Set the jobs in a sans serif. Align employer, date, role, pay and unusual requirements in that order on a phone. Let long titles wrap. Use the right side of a wide list for pay and exceptions so a reader can compare several offers without opening them. A familiar city belongs in the scope at the top. A commute, a shift change or a different city can still matter in the row.
 
@@ -33,6 +35,7 @@ Use a serif for the name, totals and reading view. Set the jobs in a sans serif.
 | Serif job titles | Expressive on a single job. Long, similar titles made the next employer harder to pick out. |
 | Sunrise | A larger landscape worked on a wide screen. On a phone a small illustration beside the count kept the first job close. |
 | Moonrise | Keep the same reading order and swap the sky, sea and ink with the system theme. Avoid a new preference or a timer. |
+| New York watercolor | Use the same viewpoint at morning and evening. Let the count and area take the space they need before sizing the painting. |
 
 ### What the counts mean
 
@@ -44,7 +47,7 @@ In the signed-out January 1 sample for the NYC area, 54 of 71 jobs were new to t
 
 Complete, closed job rows are counted after loading the same 71 jobs in the same order with the site fonts, system text at 100% and no filters. A partially visible row does not count.
 
-| CSS viewport | Earlier board | Morning board |
+| CSS viewport | Earlier board | Watercolor board |
 | --- | ---: | ---: |
 | 320 × 568 | 2 | 3 |
 | 375 × 667 | 3 | 4 |
@@ -56,7 +59,7 @@ Complete, closed job rows are counted after loading the same 71 jobs in the same
 | 1320 × 892 | 4 | 5 |
 | 1440 × 956 | 5 | 6 |
 
-These measurements describe the sample in Chromium. Job length, the browser’s toolbars and text settings all affect how many rows fit. This is a layout comparison. It does not establish how quickly people read or whether they apply.
+These measurements describe the sample in Chromium. Replacing the sailboat with the watercolor left the first row at the same height and the same jobs in view at all nine sizes. Job length, the browser’s toolbars and text settings all affect how many rows fit. This is a layout comparison. It does not establish how quickly people read or whether they apply.
 
 ### Review the interactions
 
@@ -65,6 +68,6 @@ These measurements describe the sample in Chromium. Job length, the browser’s 
 3. Save a job. Undo. Change My order and return to the list. Open a job from a direct link and return to all jobs.
 4. Try both system themes, keyboard-only browsing, a narrow phone, larger text and a slow feed. Hold back the fonts. Search and the status tabs should stay put while the list arrives.
 
-The two local illustrations are decorative. The board uses the existing fonts and feed. The updated CSS URL appears in the other page templates because they share that file. No change is needed to the API, imports or account setup.
+Each watercolor is a decorative CSS background. A phone downloads one local image for its current theme (49 KB for morning or 37 KB for evening). Listings stay in place while it loads or if the image is unavailable. Fonts and job data are unchanged. The updated CSS URL appears in the other page templates because they share that file. No change is needed to the API, imports or account setup.
 
 Run the checks on the board branch with the project’s `playwright-cli` runner. The new `tests/board-brief.browser.js` holds the initial feed on each layout. It checks the date boundary, target sizes, keyboard focus while applying and clearing dates, counts, combined filters, searches, saved jobs and the absence of extra feed requests.

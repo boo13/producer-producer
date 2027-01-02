@@ -56,6 +56,11 @@ async page => {
         let release;
         firstFeed = new Promise(resolve => { release = resolve; });
         await page.goto(origin);
+        const masthead = page.locator(mobile ? '#m-brief' : '.site-intro');
+        const painting = () => masthead.evaluate(el => {
+            const art = getComputedStyle(el, '::after');
+            return art.display === 'none' ? 'none' : art.backgroundImage;
+        });
         const topOfList = () => list.evaluate(el => el.getBoundingClientRect().top);
         const pendingRows = list.locator('.skeleton-list[aria-hidden="true"]');
         await pendingRows.waitFor();
@@ -74,6 +79,13 @@ async page => {
         }
         await checkList('1,2,3,4,5,6');
         const initial = requests.length;
+        await page.emulateMedia({ colorScheme: 'light' });
+        const morning = await painting();
+        await page.emulateMedia({ colorScheme: 'dark' });
+        const evening = await painting();
+        check(morning !== 'none' && evening !== 'none' && morning !== evening, 'The skyline did not follow the system theme');
+        check(Math.abs(await topOfList() - pendingTop) < 1, 'Changing appearance moved the jobs');
+        await page.emulateMedia({ colorScheme: 'light' });
         const totalRecent = () => page.textContent('#summary-7d');
         if (!mobile) check(await totalRecent() === '3', 'Summary recent count disagrees with shortcut');
         check(await recent.textContent() === '3 added in 7 days', 'Count must use first_seen, not posted_date');
@@ -81,6 +93,7 @@ async page => {
         await recent.press('Enter');
         await checkList('1,2,4');
         if (!mobile) check(await totalRecent() === '3', 'Recent summary went to zero when filtered');
+        if (mobile) check(await painting() === 'none', 'Phone search left space for the skyline');
         check(await search.inputValue() === 'recently added', 'Date is not editable');
         check(await dateOff.evaluate(el => el === document.activeElement), 'Keyboard focus lost while filtering');
         check(new URL(page.url()).searchParams.get('q') === 'recently added', 'Cannot share the date');

@@ -30,6 +30,8 @@
     --grid-max: 1152px;
     --font-sans: 'DM Sans', Arial, system-ui, sans-serif;
     --paper: #fffdfa;
+    --skyline: url("../assets/nyc-morning.avif");
+    --skyline-blend: darken;
     --card: #fff;
     --ink: #1e2a41;
     --ink-body: #37435a;
@@ -81,6 +83,8 @@
     .board {
         color-scheme: dark;
         --paper: #142036;
+        --skyline: url("../assets/nyc-evening.avif");
+        --skyline-blend: lighten;
         --card: #1a2943;
         --ink: #f3f0e9;
         --ink-body: #d4deef;
@@ -94,11 +98,6 @@
         --link: #b8cdfd;
         --wash: #253a58;
         --stroke: #7388a8;
-    }
-
-    .board .site-intro::after,
-    .board .m-brief::after {
-        background-image: url("../assets/moonrise.svg");
     }
 
     .board .auth-dialog-backdrop,
@@ -394,7 +393,11 @@ input {
     width: 100%;
     max-width: 25rem;
     aspect-ratio: 530 / 172;
-    background: url("../assets/sunrise.svg") center / contain no-repeat;
+    /* Let the unpainted edges of the watercolor blend into the page. */
+    background: var(--paper) var(--skyline) center / 100% 130% no-repeat;
+    background-blend-mode: var(--skyline-blend);
+    mask-image: radial-gradient(ellipse 54% 53% at 50% 55%, #000 67%, transparent 98%);
+    pointer-events: none;
 }
 
 .results-group {
@@ -2478,7 +2481,8 @@ input {
     --count-size: 2.26rem;
     --tap-size: 2.35rem;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 44%;
+    /* Keep room for the count and area before giving extra width to the skyline. */
+    grid-template-columns: fit-content(62%) minmax(0, 1fr);
     grid-template-rows: minmax(calc(var(--count-size) * 1.05), auto) minmax(var(--tap-size), auto);
     align-items: center;
     gap: .08rem .45rem;
@@ -3129,10 +3133,6 @@ input {
         column-gap: .4rem;
     }
 
-    .m-brief {
-        grid-template-columns: minmax(0, 1fr) 38%;
-    }
-
     /* Keep row heights steady as a phone's browser toolbars come and go. */
     .m-feed .pp-card-head {
         padding-block: .75rem;
@@ -3206,8 +3206,12 @@ input {
     .m-brief {
         --count-size: 1.84rem;
         --tap-size: 2.25rem;
-        grid-template-columns: minmax(0, 1fr) 39%;
+        grid-template-columns: fit-content(61%) minmax(0, 1fr);
         padding-block: .05rem 0;
+    }
+
+    .m-brief::after {
+        max-width: 13.5rem;
     }
 }
 
