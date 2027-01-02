@@ -4,6 +4,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#142036" media="(prefers-color-scheme: dark)">
+    <meta name="theme-color" content="#fffdfa">
     <meta name="pp-api-base-url" content="https://api.producer-producer.com,https://producer-producer-api.fly.dev,https://api2.producer-producer.com">
     <meta name="description" content="A curated board for media producers and editors. Compare pay, shifts and office days for New York, remote and regional jobs in news, video, audio and social.">
     <meta property="og:title" content="Producer-Producer — Jobs for media producers">
@@ -30,7 +32,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=JetBrains+Mono:wght@400;500;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/list.css?v=052668245ef4ab79">
+    <link rel="stylesheet" href="css/list.css?v=9d409c26dbae40b1">
     <noscript>
         <style>
             body { overflow: auto; }
@@ -39,7 +41,7 @@
     </noscript>
 </head>
 
-<body>
+<body class="board">
     <noscript>
         <div class="legal-page">
             <main class="legal-card">
@@ -72,12 +74,12 @@
 
     <header class="header">
         <div class="header-inner">
-            <a class="site-wordmark" href="/">Producer-Producer</a>
+            <a class="site-wordmark" href="/">Producer<span>-</span>Producer</a>
             <div class="header-controls">
                 <button type="button" id="show-alerts" class="header-alerts" aria-haspopup="dialog">Email alerts</button>
                 <span class="user-greeting is-hidden" id="user-greeting"></span>
                 <button type="button" class="btn header-sign-out is-hidden" id="sign-out-btn">Sign out</button>
-                <button type="button" class="btn header-sign-in" id="sign-in-btn" aria-haspopup="dialog">Sign in →</button>
+                <button type="button" class="btn header-sign-in" id="sign-in-btn" aria-haspopup="dialog">Sign in</button>
             </div>
         </div>
     </header>
@@ -87,10 +89,16 @@
     <main class="listings-page">
 
         <section class="site-intro">
-            <h1 class="intro-brand">Jobs for media producers</h1>
+            <h1 class="intro-brand">Jobs for <em>media producers</em></h1>
             <div class="results-group">
                 <span class="results-caption" id="results-caption" role="status">Loading jobs…</span>
-                <button type="button" class="btn-refresh" id="refresh-btn" aria-label="Refresh listings">↻</button>
+                <button type="button" class="brief-link" data-brief="recent" hidden></button>
+                <button type="button" class="brief-link" id="list-pay-brief" data-brief="pay" hidden></button>
+                <button type="button" class="btn-refresh" id="refresh-btn" aria-label="Refresh listings">
+                    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M20 10a8 8 0 1 0 0 4M20 4v6h-6"/>
+                    </svg>
+                </button>
             </div>
         </section>
 
@@ -109,7 +117,7 @@
 
                 <div id="order-wide" class="active-order" hidden></div>
                 <section class="company-list" id="company-list" aria-label="Job listings">
-                    <div class="skeleton-list" id="skeleton-list">
+                    <div class="skeleton-list" id="skeleton-list" aria-hidden="true">
                         <div class="skeleton-item"></div>
                         <div class="skeleton-item"></div>
                         <div class="skeleton-item"></div>
@@ -281,7 +289,7 @@
     <script defer src="js/availability.js?v=ff5eac6fcdc5842c"></script>
     <script defer src="js/job-labels.js?v=6928c4ac49bfb592"></script>
     <script defer src="js/reader-order.js?v=d91a02320609cc15"></script>
-    <script defer src="js/list.js?v=7726850d64abe461"></script>
+    <script defer src="js/list.js?v=e0380d707dd96c20"></script>
     <script>
         (function () {
             document.addEventListener('keydown', function (e) {
@@ -298,20 +306,23 @@
     <main id="mobile-app" class="mobile-app" aria-label="Jobs for media producers">
       <h1 class="visually-hidden">Jobs for media producers</h1>
       <div class="m-header paper-bg">
-        <div class="m-wordmark">producer<span class="m-wordmark-dot">·</span>producer</div>
+        <div class="m-wordmark">Producer<span>-</span>Producer</div>
         <div class="m-account-controls">
           <button type="button" class="m-sign-in-btn" id="m-sign-in-btn" aria-haspopup="dialog">Sign in</button>
           <button type="button" class="m-digest-btn" id="m-digest-btn" aria-haspopup="dialog" aria-label="Email alerts">Alerts</button>
           <button type="button" class="m-avatar paper-dark is-hidden" id="m-account-btn" aria-label="Sign out"></button>
         </div>
       </div>
+      <div class="m-brief" id="m-brief" aria-busy="true">
+        <span class="m-callsheet-label" role="status">
+          <span id="m-results-caption">Loading…</span>
+          <span id="m-results-place"></span>
+        </span>
+        <button type="button" class="brief-link" data-brief="recent" hidden></button>
+      </div>
       <div class="paper-bg" id="mobile-browse"></div>
       <div class="m-callsheet-row paper-bg">
         <div id="m-status-tabs" class="status-chips"></div>
-        <span class="m-callsheet-label" role="status">
-          <span id="m-results-place"></span>
-          <span id="m-results-caption">Loading…</span>
-        </span>
       </div>
       <div class="m-error is-hidden" id="m-error" role="alert"></div>
       <div id="order-phone" class="active-order" hidden></div>

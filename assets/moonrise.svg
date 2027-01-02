@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 530 172" fill="none">
+  <defs>
+    <linearGradient id="night" x1="1" y1="0" x2=".08" y2=".4">
+      <stop stop-color="#454a75"/>
+      <stop offset="1" stop-color="#152238"/>
+    </linearGradient>
+    <linearGradient id="moon" x1=".2" y1="0" x2=".3" y2="1">
+      <stop stop-color="#fff3cf"/><stop offset="1" stop-color="#ffbe83"/>
+    </linearGradient>
+  </defs>
+  <path fill="#3c4562" d="M22 87c136-4 102-26 161-12l24 6-32 3 14 2zm187 0 49-4 6 4zM420 52l36-2 14 3-69 1z"/>
+  <path fill="#546285" d="M120 58h54l10 2h-27l-39-1zm199 9c24-5 50-4 78-10q22-8 50-2l34 7-103 4 15 2z"/>
+  <g fill="#d5dbf5">
+    <circle cx="97" cy="69" r="1.75"/><circle cx="162" cy="28" r="1.4"/><circle cx="236" cy="49" r="2.15"/>
+    <circle cx="121" cy="37" r="1.7"/><circle cx="285" cy="8" r="1.1"/><circle cx="270" cy="81" r="1.4"/>
+    <circle cx="201" cy="54" r="1.2"/><circle cx="399" cy="39" r="1.55"/><circle cx="421" cy="18" r="2"/>
+    <path d="M227 18l1.5 6 5 2-5 1.5-1.5 6-1.5-6-5-1.5 5-2zM373 20l1 4 4 1-4 1-1 4-1-4-4-1 4-1zM182 49l1 4 4 1-4 1-1 4-1-4-4-1 4-1z"/>
+  </g>
+  <path d="M306 24a41 41 0 1 0 31 52 42 42 0 0 1-31-52Z" fill="url(#moon)"/>
+  <path d="M4 106c80 2 133-16 153-18 24-2 49 5 70 12 62 10 98 8 160-10l67 1 58 35-304 45Z" fill="url(#night)"/>
+  <path d="M77 105q59-5 131-18c35-4 43 19 92 14 38-2 81-42 117-37l71 42-230 3Z" fill="#59698e"/>
+  <path d="M524 16c-48 9-74 25-93 31-30 10-45 20-65 31-11 6-32 15-41 20l-21 9h200Z" fill="#899dc8"/>
+  <path d="M451 83q-25-11-44 4c-17 12-47 15-69 20l128-1Z" fill="#697dae"/>
+  <path d="M524 30c-22 42-64 38-73 55-5 8-29 18-42 22h109z" fill="#435783"/>
+  <path d="M527 99c-21 6-38 4-61 14-16 7-69 11-87 32 48-9 97-5 146-24Z" fill="#475b86"/>
+  <path d="M528 117c-22-3-43 18-73 15s-58 11-107 20c33-1 64 4 99-3q35-5 81-5Z" fill="#2c3e5d"/>
+  <path d="M44 107h480m-424 6h47m25 0h69m-114 6h26m20 2h87m-59 5h17m61 4h24m-9 5h17m-7 7h10m65-28h45m-26 3h32" stroke="#7486ab" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M273 107h50m-53 4h18m4 1h25m-31 4h34m-36 4h15m-5 5h18m-27 5h20m-11 5h23m-29 5h14m-5 7h6" stroke="#ffd297" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M158 105h22l-6 4h-12Z" fill="#98aad0"/>
+  <path d="M168 86l-2 17h-7z" fill="#849aca"/>
+  <path d="M170 88l8 15h-9Z" fill="#ffe9bd"/>
+</svg>

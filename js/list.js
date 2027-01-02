@@ -522,6 +522,11 @@
             const feed = $id('m-feed');
             const inset = toast.offsetHeight + parseFloat(getComputedStyle(toast).bottom) + 6;
             feed.style.marginBottom = inset + 'px';
+            // With large text the header can scroll as well. Make room for
+            // the full results pane before bringing the selected action in.
+            if (feed.getBoundingClientRect().bottom > toast.getBoundingClientRect().top) {
+                feed.parentElement.scrollTop = feed.parentElement.scrollHeight;
+            }
             const actions = btn?.closest('.pp-actions');
             const target = actions?.isConnected
                 ? (actions.offsetHeight <= feed.clientHeight ? actions : btn)
@@ -4352,7 +4357,7 @@
             var bulletsLabel = document.createElement('div');
             bulletsLabel.className = 'pp-section-lbl';
             markHeading(bulletsLabel);
-            bulletsLabel.textContent = 'AT A GLANCE';
+            bulletsLabel.textContent = 'At a glance';
             body.appendChild(bulletsLabel);
 
             var ul = document.createElement('ul');
@@ -4850,6 +4855,11 @@
 
     function queryReference(literal) {
         return /^(?:req ?\d+|r ?\d{3,})$/.test(literal) ? literal.replace(' ', '') : '';
+    }
+
+    function inDateWindow(job, range) {
+        const stamp = listingTimestamp(job[range.field]);
+        return stamp >= range.start && stamp < range.end;
     }
 
     function searchDates(literal) {
@@ -5589,10 +5599,7 @@
             return publicWorkdayReference(opp).toLowerCase().replace('-', '') === intent.reference ? 6 : 0;
         }
         const contains = containsTerm;
-        if (intent.recent) {
-            const stamp = listingTimestamp(opp[intent.recent.field]);
-            if (!(stamp >= intent.recent.start && stamp < intent.recent.end)) return 0;
-        }
+        if (intent.recent && !inDateWindow(opp, intent.recent)) return 0;
         if (!intent.city && !intent.region && !intent.company && !intent.program && !intent.conditions.length) {
             if (!query) return 1;
             if (advertisedRoles.has(query)) {
@@ -6347,6 +6354,8 @@
             });
             row.appendChild(button);
         };
+        // On phones, put the active date beside the other removable filters.
+        if (state.search === briefQuery) add('Last 7 days', toggleBriefDate);
         if (state.category !== 'all') add(CATEGORY_LABELS[state.category], () => setCategory('all'));
         if (state.minScore) add('Score ' + state.minScore + '+', () => commitMinScore(0));
         if (state.payListed && !pay) add('Pay listed', toggleListedPay);
@@ -6795,10 +6804,8 @@
         visibleReferences = queryReference(searchText(state.search))
             ? new Set(filtered.map(opp => opp.id)) : distinguishReferences(filtered);
         updateResultsCaption(filtered.length);
-        if (!state.isMobile) {
-            updateSearchLink(filtered);
-            renderVisibleCounts(filtered);
-        }
+        renderBrief(filtered);
+        if (!state.isMobile) updateSearchLink(filtered);
 
         if (state.isMobile) {
             clearListingList();
@@ -6808,6 +6815,15 @@
             addBrowseAllButton(feed);
             updateSearchLink(filtered);
 
+            // Show the loading message once in the phone header. Shared jobs
+            // hide the header and need their own status in the list.
+            if (loadingListings && !state.sharedId && !filtered.length && els.skeletonList) {
+                const pending = els.skeletonList.cloneNode(true);
+                pending.removeAttribute('id');
+                pending.classList.remove('is-hidden');
+                feed.append(pending);
+                return;
+            }
             if (!filtered.length) {
                 var emptyCopy = getEmptyStateCopy();
                 var empty = document.createElement('div');
@@ -6883,25 +6899,60 @@
                 (loadingMoreJobs() ? ' · Loading more jobs…' : locations + older);
         }
         if ($id('m-results-caption')) {
-            $id('m-results-caption').textContent = state.sharedId ? '' : loadingListings || loadingGuestHistory || loadingMoreJobs()
-                ? 'Loading…' : countText;
+            const busy = loadingListings || loadingGuestHistory || loadingMoreJobs();
+            $id('m-brief').setAttribute('aria-busy', String(busy));
+            $id('m-results-caption').textContent = state.sharedId ? '' : busy ? 'Loading…' : countText;
             const place = status !== 'all' || state.sharedId ? '' :
                 state.locationScope === 'local' ? 'NYC area' : state.locationScope === 'remote' ? 'Remote' : 'All locations';
             $id('m-results-place').textContent = place;
         }
     }
 
-    function renderVisibleCounts(listings) {
+    const briefQuery = 'recently added';
+
+    // Use the search field and its shareable URL. Don't replace a typed query.
+    function toggleBriefDate(event) {
+        if (state.search && state.search !== briefQuery) return;
+        state.search = state.search ? '' : briefQuery;
+        applyBrowseFilters();
+        if (state.isMobile && state.search && event?.detail === 0) {
+            // The mobile shortcut has moved to the first active filter. Keep
+            // keyboard focus there instead of dropping back to the document.
+            $id('m-feed').querySelector('.pp-active-filter')?.focus({ preventScroll: true });
+        }
+    }
+
+    function renderBrief(listings) {
+        const browsing = state.statusFilter === 'all' && !state.sharedId;
+        const dateActive = state.search === briefQuery;
+        const ready = browsing && (!state.search || dateActive) && !loadingListings &&
+            !listingLoadFailed && !loadingMoreJobs() && !failedAdditionalResults().length;
+        const recentWindow = searchDates(briefQuery);
+        // The desktop totals also describe typed searches, saved lists and
+        // the results after following a shortcut, even when the link is gone.
+        const recent = listings.filter(job => inDateWindow(job, recentWindow)).length;
+
+        // No extra fetch. Count the same jobs and apply the same rules as
+        // search. A thin market can have no additions in the past week.
+        for (const button of document.querySelectorAll('[data-brief="recent"]')) {
+            button.hidden = dateActive ? !browsing || state.isMobile : !ready || !recent;
+            button.textContent = dateActive ? 'Clear date filter' : fmtInteger(recent) + ' added in 7 days';
+            button.title = dateActive ? '' : 'Show jobs first added here in the last seven days. Employer posting dates can be earlier.';
+        }
+        if (state.isMobile) {
+            $id('m-brief').classList.toggle('is-filtered', !browsing || Boolean(state.search) || listingLoadFailed);
+            return;
+        }
+
+        const paid = listings.filter(job => matchesPay(job, { listed: 'pay' })).length;
+        const pay = $id('list-pay-brief');
+        pay.hidden = !ready || (!state.payListed && (!paid || paid === listings.length));
+        pay.textContent = state.payListed ? 'Clear pay filter' : fmtInteger(paid) + ' with pay listed';
         const employers = new Set(listings.map(job => job.company_name?.trim()).filter(Boolean));
-        const paid = listings.filter(listedPayKind);
-        const recent = listings.filter(job => {
-            const age = jobAge(job);
-            return age !== null && age < 7;
-        });
         if (els.summaryTotal) els.summaryTotal.textContent = fmtInteger(listings.length);
         if (els.summaryCompanies) els.summaryCompanies.textContent = fmtInteger(employers.size);
-        if (els.summaryNew) els.summaryNew.textContent = fmtInteger(paid.length);
-        if (els.summary7d) els.summary7d.textContent = fmtInteger(recent.length);
+        if (els.summaryNew) els.summaryNew.textContent = fmtInteger(paid);
+        if (els.summary7d) els.summary7d.textContent = fmtInteger(recent);
         $id('featured-companies')?.classList.toggle('is-hidden', state.statusFilter !== 'all');
     }
 
@@ -7283,6 +7334,8 @@
     }
 
     function bindEvents() {
+        document.querySelectorAll('[data-brief="recent"]').forEach(button => button.addEventListener('click', toggleBriefDate));
+        $id('list-pay-brief').addEventListener('click', toggleListedPay);
         const template = $id('browse-controls');
         const mobileDialog = $id('m-filter-dialog');
         const cityDialog = $id('city-dialog');
@@ -7997,7 +8050,7 @@
         const backBtn = document.createElement('button');
         backBtn.className = 'm-overlay-back';
         backBtn.type = 'button';
-        backBtn.innerHTML = '<span class="m-overlay-back-icon">↺</span><span class="m-overlay-back-lbl">Back to card</span>';
+        backBtn.innerHTML = '<span aria-hidden="true" class="m-overlay-back-icon">←</span>Back to card';
         backBtn.addEventListener('click', closeOverlay);
 
         bar.appendChild(backBtn);
