@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#fffdfa">
+    <title>Organize your board with ChatGPT · Producer-Producer</title>
+    <meta name="description" content="Preview an order for media jobs with ChatGPT, build a view by hand or send a colleague a layout that keeps every job.">
+    <link rel="canonical" href="https://producer-producer.com/views/">
+    <link rel="icon" href="/favicon.ico">
+    <link rel="stylesheet" href="/css/list.css?v=218e083f4438ffe7">
+    <link rel="stylesheet" href="/css/view-guide.css?v=66ae9a9d2c34272a">
+    <script defer src="/js/view-rules.js?v=bcb74f281545b91e"></script>
+    <script defer src="/js/view-guide.js?v=580e44f32780df21"></script>
+</head>
+<body class="board guide">
+<main>
+    <header><a href="/">← Producer-Producer</a></header>
+    <h1>Make the board yours.</h1>
+    <p class="lead">Tell ChatGPT which jobs you want to read first. Try the order, see why jobs move and undo it in one step. Every job stays.</p>
+    <nav aria-label="Choose a browser">
+        <a href="#desktop">ChatGPT desktop</a>
+        <a href="#phone">Phone or separate chat</a>
+    </nav>
+    <section>
+        <h2 id="desktop">With the board open in ChatGPT</h2>
+        <p>Open <a href="/">Producer-Producer</a> in the built-in browser of the ChatGPT desktop app. Use <strong>All jobs</strong> while signed out. Clear any text search and wait for the full list. Choose <strong>Site tools</strong> in the address bar to check availability. Then try this in chat.</p>
+        <blockquote>Put podcast work first and marketing titles last. Within each group, bring jobs with listed pay forward. Make the rows compact and show me why jobs moved. Let me look before you apply it.</blockquote>
+        <p>Try a follow-up like “Keep that order, but move posting dates into the details.” Say “Apply that here” or use <strong>Apply order</strong>. Say “Undo that change” or press <strong>Undo</strong> on the board.</p>
+        <p class="aside">If you can point to a card in ChatGPT, ask “Give jobs like this one priority.” The board looks for one topic or profession. Check the choice in the preview.</p>
+    </section>
+    <section>
+        <h2 id="phone">On your phone or in a separate chat</h2>
+        <p>Copy this prompt into ChatGPT and add what you want. Open the link it gives you in your usual browser to review the order. ChatGPT can’t change an open Safari tab from a separate chat.</p>
+        <div id="prompt" hidden>
+            <label for="instructions">Instructions for ChatGPT</label>
+            <textarea id="instructions" rows="5" readonly spellcheck="false"></textarea>
+            <div class="actions">
+                <button type="button" id="copy">Copy prompt</button>
+                <span id="feedback" role="status"></span>
+            </div>
+        </div>
+        <a class="example" href="/#view=podcast.pay.compact.reasons.later-marketing">Preview the podcast example →</a>
+        <p class="aside">If a chat app drops the part after #, copy the full link. On the board, choose <strong>Sort → My order… → Shortcuts &amp; links</strong> and paste it there. On phones, start in <strong>Filters</strong>.</p>
+    </section>
+    <section>
+        <h2>What stays yours</h2>
+        <p>The board never sends a prompt to an AI service. ChatGPT handles what you put in chat. Site tools can change the order and layout in this tab. They have no controls for saved jobs, applications, sign-in or account settings.</p>
+        <p>A link carries the order and layout. People who open it see a preview with their own filters and jobs. Only you can choose <strong>Remember on this browser</strong> or save a named view in the editor.</p>
+        <p><a href="https://help.openai.com/en/articles/20001423-using-site-tools-in-the-chatgpt-desktop-app" rel="noreferrer">Check ChatGPT site tool availability ↗</a></p>
+    </section>
+    <footer><a href="/">Back to all jobs →</a></footer>
+</main>
+</body>
+</html>

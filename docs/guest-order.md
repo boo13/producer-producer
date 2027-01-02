@@ -8,7 +8,7 @@ To make one from scratch, open **Sort** and choose **My order**. On a phone, ope
 
 ## An example for an audio producer
 
-Choose Podcast, put marketing and sales titles later, and open **Match details & deadlines**. Try titles first and earlier deadlines. A producer role that explicitly assigns editing a show can come forward even when its title omits the format. To see jobs that mention prior experience, broaden **What counts**. The broadest setting includes category matches such as an employer listing podcasts among several channels.
+Choose Podcast, put marketing and sales titles later, and open **Priorities & layout**. Try titles first and earlier deadlines. A producer role that explicitly assigns editing a show can come forward even when its title omits the format. To see jobs that mention prior experience, broaden **What counts**. The broadest setting includes category matches such as an employer listing podcasts among several channels.
 
 The preview uses the current city, filters and available jobs. Every job stays. A first choice takes priority over a conflicting title. Earlier deadlines move up inside each group, using only published closing dates in the next 14 days. Jobs tied on these choices keep their recommended order.
 
@@ -19,6 +19,10 @@ The preview uses the current city, filters and available jobs. Every job stays. 
 You can try a shared order and keep editing it in this tab. Reload to get your saved order back. Resetting a temporary order leaves your saved choice alone. To remove the saved choice, open that order and select **Reset order**. If you change your saved choice in a second tab, an older preview won’t overwrite it.
 
 Open **Share this order** to copy or send your current draft, even before applying. It encodes only the selected choices. Recipients get their own preview with their own results. A friend can close it, change a priority, apply it or send a different version back. Counts and positions can differ. Use the individual job's Share button instead to send a particular opening.
+
+## Editing a view with ChatGPT
+
+[Open the phone and desktop guide](https://producer-producer.com/views/) or [read the tool contract](site-tools.md). **Priorities & layout** includes groups, evidence, dates, listed pay, compact rows and match explanations. **Shortcuts & links** opens saved views and local shortcuts. You can preview a view directly from a supported job’s expanded details.
 
 ## Release checks
 

@@ -3454,7 +3454,7 @@ input {
     margin: .5rem 0 .2rem;
     min-width: 0;
 }
-#reader-form select, #order-address {
+#reader-form select, #order-address, #view-library, #view-studio input, #view-name {
     display: block;
     width: 100%;
     min-width: 0;
@@ -3563,4 +3563,85 @@ input {
     #reader-dialog summary { font-size: .875rem; }
     #reader-dialog .order-check { font-size: .9rem; }
     #reader-form .filter-footer > button { min-height: 2.75rem; }
+}
+
+/* The view controls stay in My order. Nothing is added to the main toolbar. */
+#view-studio > summary, #view-file > summary, .view-guide {
+    display: block;
+    min-height: 2.75rem;
+    padding-block: .8rem;
+}
+#view-studio > summary, #view-file > summary { display: list-item; }
+#reader-dialog .view-guide, #view-hint, #view-file p, #view-library-label, .view-switches + p {
+    color: var(--ink-mute);
+    font: 400 .87rem/1.4 var(--font-sans);
+}
+#reader-dialog .view-guide { width: fit-content; text-underline-offset: .2em; color: var(--accent); }
+#view-studio p:empty, #view-file p:empty { display: none; }
+.view-line, #view-library-row, .view-starters { display: flex; align-items: center; gap: .5rem; }
+#view-library-row, .view-starters { margin-bottom: .65rem; }
+#reader-dialog :is(.view-line, #view-library-row) :is(input, select) { flex: 1; width: 0; margin: 0; padding-inline: .6rem; }
+#view-input { margin: .25rem 0; }
+.view-line, .view-starters { margin-top: .35rem; }
+.view-starters { flex-wrap: wrap; }
+.view-starters button {
+    background: transparent;
+    min-height: 2.75rem;
+    border: 1px solid var(--rule);
+    border-radius: .35rem;
+    padding: .35rem .6rem;
+    color: var(--ink);
+    font: 500 .875rem/1.3 var(--font-sans);
+    cursor: pointer;
+}
+#reader-dialog :is(.view-starters button, .view-line input, .view-guide):focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+#view-options[open], #view-studio[open], #view-file[open] { padding-bottom: .45rem; }
+#reader-dialog .view-switches { display: grid; gap: .15rem .6rem; }
+#reader-dialog .view-switches .order-check { min-height: 2.75rem; }
+@media (min-width: 470px) {
+    #reader-dialog .view-switches { grid-template-columns: 1fr 1fr; }
+}
+.view-compact:not(.is-expanded) .pp-card-head { padding-block: .76rem; gap: .15rem; }
+.view-compact:not(.is-expanded) .pp-title-area { gap: .13rem; }
+.view-compact:not(.is-expanded) .pp-card-toggle::after { top: 1.15rem; }
+@media (max-width: 760px) {
+    .m-feed .view-compact:not(.is-expanded) .pp-card-head { padding-block: .52rem; }
+}
+.view-no-dates:not(.is-expanded) .pp-view-date { display: none; }
+.view-reason {
+    margin: 0;
+    color: var(--ink-mute);
+    font: 500 .855rem/1.38 var(--font-sans);
+}
+
+/* Keep Apply within reach while long explanations scroll. The details
+   below the form remain fully reachable without a floating overlay. */
+#reader-dialog { scroll-padding-bottom: 4rem; }
+#reader-dialog .filter-footer {
+    position: sticky;
+    bottom: -.1rem;
+    z-index: 2;
+    background: var(--paper);
+}
+@media (max-width: 510px), (max-height: 710px) {
+    #reader-dialog .order-preview { padding-block: .4rem .12rem; }
+    #reader-dialog .order-pair { gap: .1rem; }
+    #reader-dialog #order-example { margin-bottom: .12rem; }
+}
+
+.view-similar {
+    display: block;
+    min-height: 2.75rem;
+    margin: .8rem 0 0;
+    padding: .5rem 0;
+    font: 500 .91rem/1.4 var(--font-sans);
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: .2em;
+    background: transparent;
+    border: 0;
+    cursor: pointer;
 }

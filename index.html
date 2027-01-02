@@ -32,7 +32,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=JetBrains+Mono:wght@400;500;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/list.css?v=c7be63bc77a855c7">
+    <link rel="help" href="/views/" title="Organize jobs with ChatGPT">
+    <link rel="stylesheet" href="css/list.css?v=218e083f4438ffe7">
     <noscript>
         <style>
             body { overflow: auto; }
@@ -288,8 +289,10 @@
     <script defer src="js/auth.js?v=20260408"></script>
     <script defer src="js/availability.js?v=ff5eac6fcdc5842c"></script>
     <script defer src="js/job-labels.js?v=6928c4ac49bfb592"></script>
-    <script defer src="js/reader-order.js?v=d91a02320609cc15"></script>
-    <script defer src="js/list.js?v=707b4efc463a46b0"></script>
+    <script defer src="js/view-rules.js?v=bcb74f281545b91e"></script>
+    <script defer src="js/view-tools.js?v=1402901e12b019fb"></script>
+    <script defer src="js/reader-order.js?v=bf9226b9dc2c2590"></script>
+    <script defer src="js/list.js?v=1875c351460a8673"></script>
     <script>
         (function () {
             document.addEventListener('keydown', function (e) {
@@ -362,7 +365,7 @@
                 </label>
             </div>
             <details id="order-tune">
-                <summary id="order-options">Match details &amp; deadlines</summary>
+                <summary id="order-options">Priorities &amp; layout</summary>
                 <div id="order-evidence-group">
                     <label>What counts
                         <select id="order-evidence">
@@ -375,6 +378,15 @@
                 </div>
                 <label class="order-check"><input type="checkbox" id="order-soon">Earlier deadlines first in each group</label>
                 <p id="order-window" hidden>Only published deadlines in the next 14 days move up. Other jobs stay in their group.</p>
+                <div class="view-switches" data-needs-views hidden>
+                    <label class="order-check"><input type="checkbox" id="view-remote">Remote listings first</label>
+                    <label class="order-check"><input type="checkbox" id="view-pay">Listed pay first</label>
+                    <label class="order-check"><input type="checkbox" id="view-recent">Past 7 days first</label>
+                    <label class="order-check"><input type="checkbox" id="view-compact">Compact rows</label>
+                    <label class="order-check"><input type="checkbox" id="view-hideDates">Post dates in details</label>
+                    <label class="order-check"><input type="checkbox" id="view-reasons">Show reasons on cards</label>
+                </div>
+                <p data-needs-views hidden>Within groups, deadlines come first, then remote listings, listed pay and recent jobs. Deadlines and work requirements stay visible.</p>
             </details>
             <section class="order-preview" aria-label="Preview on your board">
                 <p id="order-count" role="status" aria-live="polite" aria-atomic="true"></p>
@@ -390,10 +402,47 @@
                 <button type="submit" class="settings-done" id="order-apply">Apply order</button>
             </div>
         </form>
+        <details id="view-studio" hidden>
+            <summary>Shortcuts &amp; links</summary>
+            <div class="view-recipes">
+                <label for="view-library" id="view-library-label" hidden>Saved views on this browser</label>
+                <div id="view-library-row" hidden>
+                    <select id="view-library" aria-labelledby="view-library-label"></select>
+                    <button type="button" class="order-secondary" id="view-remove" hidden>Remove</button>
+                </div>
+                <div class="view-starters" id="view-starters">
+                    <button type="button" data-recipe="podcast.titles.reasons">Audio desk</button>
+                    <button type="button" data-recipe="video.pay.later-marketing">Video work</button>
+                    <button type="button" data-recipe="soon.pay.compact.no-dates">Quick scan</button>
+                </div>
+            </div>
+            <form id="view-command">
+                <label for="view-input">Describe a view or paste a ChatGPT link</label>
+                <div class="view-line">
+                    <input type="text" id="view-input" maxlength="280" aria-describedby="view-hint view-error"
+                        placeholder="Podcast first, compact" enterkeyhint="go" autocomplete="off" spellcheck="false">
+                    <button type="submit" class="order-secondary">Preview</button>
+                </div>
+                <p id="view-error" role="status" aria-live="polite"></p>
+            </form>
+            <p id="view-hint">Separate choices with commas. This stays in your browser.</p>
+        </details>
+        <details id="view-file" data-needs-views hidden>
+            <summary>Save a named view</summary>
+            <p>Keep these choices on this browser, separate from your default.</p>
+            <form id="view-save">
+                <label class="visually-hidden" for="view-name">View name</label>
+                <div class="view-line">
+                    <input id="view-name" type="text" autocomplete="off" placeholder="e.g. Morning brief" maxlength="36" required>
+                    <button class="order-secondary" type="submit" id="view-file-button">Save view</button>
+                </div>
+                <p id="view-status" role="status"></p>
+            </form>
+        </details>
         <details id="order-send">
             <summary>Share this order</summary>
             <p id="order-description"></p>
-            <p>The link shows your priorities. It leaves out your city, filters, jobs and activity.</p>
+            <p>The link shows your priorities and layout. It leaves out your city, filters, jobs and activity.</p>
             <div class="order-copy">
                 <button type="button" id="order-copy" class="order-secondary">Copy link</button>
                 <button type="button" id="order-native" class="order-secondary" hidden>Share…</button>
@@ -403,6 +452,7 @@
             </label>
         </details>
         <p id="order-message" role="status"></p>
+        <a class="view-guide" href="/views/" target="_blank" rel="noopener noreferrer">Organize with ChatGPT <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 10 10 2M3 2h7v7" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></a>
     </dialog>
     <dialog class="settings-dialog" id="share-jobs" aria-labelledby="share-jobs-title">
         <div class="settings-heading">
